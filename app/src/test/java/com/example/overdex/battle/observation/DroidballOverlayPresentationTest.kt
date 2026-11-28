@@ -1,5 +1,8 @@
 package com.example.overdex.battle.observation
 
+import com.example.overdex.data.matchup.TypeEffectivenessEngine
+import com.example.overdex.model.Effectiveness
+import com.example.overdex.model.Pokemon
 import com.example.overdex.model.PokemonType
 import org.junit.After
 import org.junit.Before
@@ -12,6 +15,34 @@ import org.junit.Test
 class DroidballOverlayPresentationTest {
     @Before fun beginWithNoDisplayPermission() {
         DroidballOverlayPresentation.reset()
+    }
+
+    @Test fun `incoming ground damage agrees with the Pokedex and Team Review when the defender changes`() {
+        val ground = PokemonType.GROUND
+        val hud = DroidballOverlayPresentation
+        hud.recordOpponentSpecies("Rhyperior", 464, listOf("Mud-Slap" to ground), listOf("Earthquake" to ground))
+        val defenders = listOf(
+            listOf(PokemonType.POISON, PokemonType.FLYING) to 0.625, // Golbat
+            listOf(PokemonType.GRASS) to 0.625, // Ordinary resistance
+            listOf(PokemonType.GRASS, PokemonType.POISON) to 1.0, // Weakness cancels resistance
+            listOf(PokemonType.FLYING) to 0.390625,
+        )
+        for ((types, expected) in defenders) {
+            val defender = Pokemon(1, "defender", types, "", fastMoves = emptyList(), chargedMoves = emptyList())
+            val detail = defender.getWeaknesses()
+            assertEquals(expected, detail.getOrDefault(ground, 1.0), 0.0)
+            assertEquals(expected != 1.0, ground in detail)
+            val expectedRating = when (expected) {
+                1.0 -> Effectiveness.NEUTRAL
+                0.390625 -> Effectiveness.IMMUNE
+                else -> Effectiveness.NOT_VERY_EFFECTIVE
+            }
+            assertEquals(expectedRating, TypeEffectivenessEngine.getEffectiveness(ground, types))
+            hud.setActivePlayerTypes(types)
+            val incoming = requireNotNull(hud.activeOpponentMovePossibilities.value)
+            assertEquals(expected, incoming.fastMoves.single().effectivenessMultiplier, 0.0)
+            assertEquals(expected, incoming.chargedMoves.single().effectivenessMultiplier, 0.0)
+        }
     }
 
     @Test fun `charge text protection is presentation only and clears on terminal phase or reset`() {

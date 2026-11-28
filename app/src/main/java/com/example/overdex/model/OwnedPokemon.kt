@@ -18,6 +18,7 @@ import java.util.UUID
  * @property chargedMove1 The name of the specimen's first charged move.
  * @property chargedMove2 The name of the specimen's second charged move (if unlocked).
  */
+@kotlinx.serialization.Serializable
 data class OwnedPokemon(
     val id: String = UUID.randomUUID().toString(),
     val speciesId: Int,

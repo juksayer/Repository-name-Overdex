@@ -387,6 +387,26 @@ Label the fallback as last-witnessed credit. It does not establish
 a missing faint, the attack's finishing impact time, or measured zero HP.
 A trainer can separately record a witnessed finish that the archive missed.
 
+### Terminal KO credit when the move is unknown
+
+When independent source evidence establishes a faint, a native count of one
+Poké Ball identifies the last Pokémon, and one opposing appearance is known
+throughout the supported faint window, completed Replay can credit that Pokémon
+even without a cry. The existing move-level and recorded credit paths take
+precedence. Credit cites the appearance and the faint evidence and leaves the
+move and reception time unknown. It supplies no attack animation.
+
+A contradictory result, a recipient replacement, an established concession,
+a connection interruption in the window, or a withdrawn decision blocks this
+fallback. An unresolved or changing opposing appearance leaves ownership open.
+An independently linked hit already in flight keeps the performer established
+at the attack's source time. When that Pokémon switches before impact, a
+recipient's terminal damage tick cited by the Fast Move, or a complete charged
+impact linked to the performed charge, can carry that ownership through the
+switch. The recipient must still be the same appearance. A competing attack
+from the incoming Pokémon leaves the finishing move unresolved. The projectile
+can land while the replacement is on screen. A win alone establishes the match result.
+
 ### Save the opposing Pokémon at a confirmed final cry
 
 If a confirmed final departure cry establishes a faint and the source-time

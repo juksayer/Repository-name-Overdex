@@ -91,7 +91,10 @@ fun rememberDirectoryOwnedPokemonEditor(
         OwnedPokemonField.CHARGED_MOVE_1, OwnedPokemonField.CHARGED_MOVE_2)
     val isText = editing in setOf(OwnedPokemonField.SPECIES, OwnedPokemonField.NICKNAME,
         OwnedPokemonField.CP, OwnedPokemonField.TEAMS)
-    val inBranch = tree.selectedPath == ADD_PATH || tree.selectedPath.startsWith("$ADD_PATH/")
+    // The legacy editor only owns inputs when the directory actually contains
+    // its editable branch; the public Add Pokémon action belongs to the router.
+    val inBranch = tree.visibleNodes.any { it.path == ADD_PATH && it.node is DirectoryNode } &&
+        (tree.selectedPath == ADD_PATH || tree.selectedPath.startsWith("$ADD_PATH/"))
 
     fun finishField() {
         editing = null

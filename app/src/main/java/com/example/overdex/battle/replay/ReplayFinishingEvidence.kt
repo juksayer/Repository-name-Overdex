@@ -127,7 +127,7 @@ internal class ReplayFinishingEvidence(
                 } ?: return@mapNotNull null
                 val hitAt = damage.monotonicTimeNanos!!
                 val start = maxOf(hitAt - 300_000_000L,
-                    appearanceAt(use.attackingSide, hitAt), appearanceAt(use.damagedSide, hitAt))
+                    appearanceAt(use.attackingSide, at), appearanceAt(use.damagedSide, hitAt))
                 val end = minOf(nextAppearance(use.attackingSide, hitAt) ?: Long.MAX_VALUE,
                     nextAppearance(use.damagedSide, hitAt) ?: Long.MAX_VALUE, hitAt + 120_000_000L)
                 val actor = actorAt(use.attackingSide, at) ?: return@mapNotNull null
@@ -621,17 +621,20 @@ internal class ReplayFinishingEvidence(
                 p.damagedSide == faint.side && p.beforeFraction in Float.MIN_VALUE..1f &&
                     p.afterFraction == 0f && p.lostFraction in Float.MIN_VALUE..1f &&
                     time in (at - HP_CONFIRMATION_TAIL)..(at + HP_CONFIRMATION_TAIL) &&
-                    qualifiedReception(faint, use.side, owner, time) && reliable(a) &&
+                    faint.recordedAtNanos - time in 0..MAX_FAINT_CONFIRMATION &&
+                    recipientPresent(faint, at, time) && reliable(a) &&
                     hp.acceptsSingleHit(a) && (orange?.monotonicTimeNanos == time || qualifiedEmpty(faint.side, time, faint.appearanceAtNanos).isNotEmpty())
             }.singleOrNull() ?: return null
         val time = receipt.monotonicTimeNanos!!
         if (cycle.impactAtNanos > faint.recordedAtNanos ||
-            !sameExchange(use.side, owner, faint, cycle.startedAtNanos, cycle.impactAtNanos)) return null
+            owner == Long.MIN_VALUE || appearanceAt(use.side, cycle.startedAtNanos) != owner ||
+            !recipientPresent(faint, cycle.startedAtNanos, cycle.impactAtNanos)) return null
         return ReplayFinishingFastAssociation(use.side, attacker.speciesName, faint.side, faint.speciesName,
             faint.appearanceAtNanos, use.moveName, time, at, faint.recordedAtNanos,
             use.articleIds.sorted(), emptyList(), faint.sourceArticleIds.sorted(), owner,
             ReplayFinishingReception(time, listOfNotNull(receipt.articleId, orange?.articleId) + qualifiedEmpty(faint.side, time, faint.appearanceAtNanos)),
-            if (orange?.monotonicTimeNanos == time) DepartureCryFaint.IMPACT else "SOURCE_LINKED_FAST_MOVE_DAMAGE_TO_ZERO")
+            if (orange?.monotonicTimeNanos == time && appearanceAt(use.side, time) == owner)
+                DepartureCryFaint.IMPACT else LiveFinishingHitResolver.DIRECT_FAST)
     }
 
     /** Once the departure cry has independently established a last-active faint, a
@@ -736,25 +739,27 @@ internal class ReplayFinishingEvidence(
             a.sourceId == "CHARGED_IMPACT_${faint.side}_HP_BAR_FRAME_WITNESS" &&
                 time in charge.sourceAtNanos..(charge.sourceAtNanos + MAX_CHARGE_IMPACT) &&
                 faint.recordedAtNanos - time in 0..MAX_FAINT_CONFIRMATION &&
-                sameExchange(charge.side, owner, faint, time, time) &&
+                recipientPresent(faint, charge.sourceAtNanos, time) &&
                 // A preparation cue can span multiple phases; match the completed use itself.
                 (a.evidenceReferences.orEmpty() + a.predecessorIds).any { it in ids } &&
                 a.articleId in qualifiedEmpty(faint.side, time, faint.appearanceAtNanos)
         }
         val measured = measurements.firstOrNull()
-        if (measured == null && !terminal && orange == null) return null
-        val receipt = orange?.let { ReplayFinishingReception(it.monotonicTimeNanos!!, listOf(it.articleId)) } ?: measured?.let {
+        val linkedOrange = orange?.takeIf { sameExchange(charge.side, owner, faint, charge.sourceAtNanos, it.monotonicTimeNanos!!) }
+        if (measured == null && !terminal && linkedOrange == null) return null
+        val receipt = linkedOrange?.let { ReplayFinishingReception(it.monotonicTimeNanos!!, listOf(it.articleId)) } ?: measured?.let {
             val time = it.monotonicTimeNanos!!
             ReplayFinishingReception(time, qualifiedEmpty(faint.side, time, faint.appearanceAtNanos))
         }
         val landing = receipt?.atNanos ?: faint.presentationAtNanos
         if (landing < charge.preparationAtNanos ||
-            !sameExchange(charge.side, owner, faint, charge.preparationAtNanos, landing)) return null
+            !recipientPresent(faint, charge.preparationAtNanos, landing) ||
+            (measured == null && appearanceAt(charge.side, landing) != owner)) return null
         return ReplayFinishingChargeAssociation(charge.side, attacker.speciesName, owner,
             faint.side, faint.speciesName, faint.appearanceAtNanos, charge.moveName, charge.sourceAtNanos,
             faint.recordedAtNanos, landing, faint.replacementAtNanos, (charge.articleIds + ids).sorted(),
             faint.sourceArticleIds.sorted(), shieldProof.orEmpty(),
-            if (orange != null) DepartureCryFaint.IMPACT else if (receipt == null) TerminalChargedFaintResolver.BASIS else "PHASE_LINKED_CHARGED_IMPACT_TO_ZERO",
+            if (linkedOrange != null) DepartureCryFaint.IMPACT else if (receipt == null) TerminalChargedFaintResolver.BASIS else LiveFinishingHitResolver.PHASE_CHARGE,
             receipt)
     }
 
@@ -797,10 +802,13 @@ internal class ReplayFinishingEvidence(
     fun rejectionReason(link: ReplayFinishingAttribution, knockouts: List<ReplayKnockout>): String? {
         val receipt = link.reception?.atNanos ?: link.landingAtNanos
         val owner = link.attackerAppearanceAtNanos
+        val switchedInFlight = appearanceAt(link.attackingSide, receipt) != owner
+        val directReception = link.reception != null && receipt > link.moveSourceAtNanos &&
+            (link.basis == LiveFinishingHitResolver.DIRECT_FAST || link.basis == LiveFinishingHitResolver.PHASE_CHARGE)
         if (knockouts.any { it.side == link.attackingSide && it.appearanceAtNanos == owner &&
                 it.presentationAtNanos <= receipt } ||
             appearanceAt(link.attackingSide, link.moveSourceAtNanos) != owner ||
-            appearanceAt(link.attackingSide, receipt) != owner ||
+            (switchedInFlight && !directReception) ||
             appearanceAt(link.recipientSide, link.moveSourceAtNanos) != link.recipientAppearanceAtNanos ||
             appearanceAt(link.recipientSide, receipt) != link.recipientAppearanceAtNanos) return "The active appearances changed or the attacker had already fainted."
         val next = nextAppearance(link.recipientSide, receipt)
@@ -848,11 +856,14 @@ internal class ReplayFinishingEvidence(
         val knownChargeClaims = otherCharges.flatMap { other ->
             chargeEvidence.getValue(other).map { it to other }
         }.groupBy({ it.first }, { it.second })
+        // A replacement may have performed a competing move before the measured hit landed.
+        fun competingAppearance(at: Long) = appearanceAt(link.attackingSide, at) == owner ||
+            (switchedInFlight && at in link.moveSourceAtNanos..receipt)
         val uncontested = claims.none { claim ->
             claim.articleId !in ownIds && claim.atNanos in from..competingUntil &&
                 (claim.attackingSide !in SIDES || claim.attackingSide == link.attackingSide) &&
                 (claim.damagedSide !in SIDES || claim.damagedSide == link.recipientSide) &&
-                appearanceAt(link.attackingSide, claim.atNanos) == owner &&
+                competingAppearance(claim.atNanos) &&
                 appearanceAt(link.recipientSide, claim.atNanos) == link.recipientAppearanceAtNanos &&
                 when (claim.kind) {
                     "FAST_USE" -> byId[claim.articleId]?.fastOccurrenceId() !in fastOccurrences &&
@@ -868,13 +879,13 @@ internal class ReplayFinishingEvidence(
                 }
         } && fast.none {
             it !== cycle && it.witness.side == link.attackingSide && it.impactAtNanos in competingFrom..competingUntil &&
-                appearanceAt(link.attackingSide, it.impactAtNanos) == owner &&
+                competingAppearance(it.impactAtNanos) &&
                 appearanceAt(link.recipientSide, it.impactAtNanos) == link.recipientAppearanceAtNanos &&
                 it.witness.articleIds.none(ownIds::contains)
         } && otherCharges.none { other ->
             val overlaps = (other.side == link.attackingSide || other.side !in SIDES || !other.uniquelyOwned) &&
                 other.sourceAtNanos <= competingUntil && other.impactAtNanos >= competingFrom &&
-                appearanceAt(link.attackingSide, other.sourceAtNanos) == owner &&
+                competingAppearance(other.sourceAtNanos) &&
                 appearanceAt(link.recipientSide, other.sourceAtNanos) == link.recipientAppearanceAtNanos
             if (!overlaps) return@none false
             // A living bar between this charge's impact and the independently
@@ -1010,13 +1021,12 @@ internal class ReplayFinishingEvidence(
         count?.takeIf { it in 0..2 }?.let { Triple(time, it, a.articleId) }
     }
 
-    private fun qualifiedReception(faint: ReplayKnockout, side: String, owner: Long, at: Long): Boolean =
-        faint.recordedAtNanos - at in 0..MAX_FAINT_CONFIRMATION &&
-            sameExchange(side, owner, faint, at, at)
-
     private fun sameExchange(side: String, owner: Long, faint: ReplayKnockout, from: Long, at: Long): Boolean =
         owner != Long.MIN_VALUE && appearanceAt(side, from) == owner && appearanceAt(side, at) == owner &&
-            appearanceAt(faint.side, from) == faint.appearanceAtNanos &&
+            recipientPresent(faint, from, at)
+
+    private fun recipientPresent(faint: ReplayKnockout, from: Long, at: Long): Boolean =
+        appearanceAt(faint.side, from) == faint.appearanceAtNanos &&
             appearanceAt(faint.side, at) == faint.appearanceAtNanos &&
             actorAt(faint.side, at)?.let { speciesKey(it.speciesName) == speciesKey(faint.speciesName) } == true
 

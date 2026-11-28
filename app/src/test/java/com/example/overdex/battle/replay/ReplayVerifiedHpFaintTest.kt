@@ -8,6 +8,85 @@ import org.junit.Test
 import javax.imageio.ImageIO
 
 class ReplayVerifiedHpFaintTest {
+    @Test fun `terminal HP loss credits the only opposing appearance without a cry or move`() {
+        val archive = terminalOwnerFixture()
+        val model = MatchReplayModel(archive)
+        val faint = model.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }
+        ReplayKoScore.check("no-cry terminal loss", model, faint, "Tinkaton", "Golbat", null)
+        assertEquals("OPPONENT", faint.side)
+        assertNull(faint.finishingAttribution)
+        assertEquals(1, model.eventMarkers.count { it.lastWitnessedAttack?.ownerOnly == true })
+        val credit = requireNotNull(faint.lastWitnessedAttack)
+        assertTrue(credit.ownerOnly)
+        assertEquals("Golbat", credit.attackerSpeciesName)
+        assertNull(credit.moveName)
+        assertTrue(credit.sourceArticleIds.containsAll(listOf("empty", "golbat")))
+        assertTrue(faint.label.contains("KO credited to Golbat · move unknown"))
+        assertTrue(model.sceneAt(faint.atNanos).fastMoveActions.isEmpty())
+        assertTrue(model.sceneAt(faint.atNanos).chargedMoveActions.isEmpty())
+    }
+
+    @Test fun `an attacker switch inside the faint window leaves owner unknown without hit evidence`() {
+        val archive = terminalOwnerFixture()
+        val switch = event("new-player", (RED_AT + EMPTY_AT) / 2,
+            ArchivedActivePokemonSpeciesWitnessed("PLAYER", "Camerupt", 323), "PLAYER_SPECIES_OVERLAY_PIPELINE")
+        val model = MatchReplayModel(archive.copy(articles = (archive.articles + switch).reversed()))
+        val faint = model.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }
+        ReplayKoScore.check("attacker switched, hit unknown", model, faint, "Tinkaton", null, null)
+        assertNull(faint.lastWitnessedAttack)
+        assertNull(faint.finishingAttribution)
+    }
+
+    @Test fun `conflicting same-time appearances never choose an attacker by delivery order`() {
+        val archive = terminalOwnerFixture()
+        val conflict = event("competing-player", 56 * S, ArchivedActivePokemonSpeciesWitnessed("PLAYER", "Camerupt", 323),
+            "PLAYER_SPECIES_OVERLAY_PIPELINE")
+        val rows = archive.articles + conflict
+        for (ordered in listOf(rows, rows.reversed())) {
+            val model = MatchReplayModel(archive.copy(articles = ordered))
+            val faint = model.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }
+            ReplayKoScore.check("same-time attacker conflict", model, faint, "Tinkaton", null, null)
+            assertNull(faint.lastWitnessedAttack)
+        }
+    }
+
+    @Test fun `contradictory result or replacement prevents terminal ownership`() {
+        val archive = terminalOwnerFixture()
+        val controls = listOf(
+            event("loss", EMPTY_AT + S, ArchivedMatchEnded("LOSS")),
+            event("replacement", EMPTY_AT + S, ArchivedActivePokemonSpeciesWitnessed("OPPONENT", "Carbink", 703),
+                "OPPONENT_SPECIES_OVERLAY_PIPELINE"),
+        )
+        for (control in controls) {
+            val model = MatchReplayModel(archive.copy(articles = archive.articles + control))
+            assertTrue(model.eventMarkers.none { it.lastWitnessedAttack?.ownerOnly == true })
+        }
+    }
+
+    @Test fun `a result or living recall supplies no finishing claim`() {
+        val archive = terminalOwnerFixture()
+        val living = archive.articles.filterNot { it.articleId == "empty" }
+        val win = event("win", EMPTY_AT + S, ArchivedMatchEnded("WIN"))
+        val recall = event("recall", EMPTY_AT, ArchivedActivePokemonSpeciesWitnessed("OPPONENT", "Carbink", 703),
+            "OPPONENT_SPECIES_OVERLAY_PIPELINE")
+        for ((label, signal) in listOf("result only" to win, "living recall" to recall)) {
+            val model = MatchReplayModel(archive.copy(articles = living + signal))
+            val faint = model.eventMarkers.filter { it.kind == ReplayEventMarkerKind.FAINT }
+            assertTrue(faint.isEmpty())
+            ReplayKoScore.check(label, model, null, null, null, null)
+        }
+    }
+
+    private fun terminalOwnerFixture(): MatchArchive {
+        val base = recorded("OPPONENT")
+        return base.copy(articles = base.articles + listOf(
+            event("golbat", 56 * S, ArchivedActivePokemonSpeciesWitnessed("PLAYER", "Golbat", 42),
+                "PLAYER_SPECIES_OVERLAY_PIPELINE"),
+            event("last-ball", 58 * S, ArchivedOpponentBattleResourceCountMeasured("POKE_BALLS", 1, 3),
+                "OPPONENT_POKE_BALLS_WITNESS"),
+        ))
+    }
+
     @Test fun `an unsupported archived terminal inference cannot suppress independent empty HP proof`() {
         val base=recorded("OPPONENT")
         val input=base.copy(articles=base.articles+event("old-terminal-claim",EMPTY_AT,

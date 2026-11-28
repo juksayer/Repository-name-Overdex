@@ -728,21 +728,59 @@ class MatchReplayModel(
             is ReplayFaintTiming.Window -> timing.by.atNanos
             else -> knockout.recordedAtNanos
         }
-        val counts = actionArticles.mapNotNull { row ->
-            if (row.monotonicTimeNanos!! > by) return@mapNotNull null
-            when (val p = row.payload) {
-                is ArchivedOpponentBattleResourceCountMeasured -> p.visibleCount.takeIf {
-                    victim == "OPPONENT" && row.sourceId == "OPPONENT_POKE_BALLS_WITNESS" &&
-                        p.resource == "POKE_BALLS" && p.maximumCount == 3
-                }
-                is ArchivedPlayerPokeBallCountMeasured -> p.visibleCount.takeIf {
-                    victim == "PLAYER" && row.sourceId == "PLAYER_POKE_BALLS_WITNESS" && p.maximumCount == 3
-                }
-                else -> null
-            }
+        val lastCount = actionArticles.lastOrNull { row ->
+            row.monotonicTimeNanos!! <= by && nativeBallCount(victim, row) != null
         }
-        if (knockout.basis != DepartureCryFaint.LAST && counts.lastOrNull() != 1) return null
+        val onLastPokemon = lastCount?.let { nativeBallCount(victim, it) == 1 } == true
+        if (knockout.basis != DepartureCryFaint.LAST && !onLastPokemon) return null
         return lastWitnessedAttack(victim, knockout.appearanceAtNanos, by, knockout.appearanceAtNanos)
+            ?: lastCount?.takeIf { onLastPokemon }?.let { terminalAppearanceOwner(knockout, it, by) }
+    }
+
+    private fun nativeBallCount(side: String, row: ArchivedRealityArticle): Int? = when (val payload = row.payload) {
+        is ArchivedOpponentBattleResourceCountMeasured -> payload.visibleCount.takeIf {
+            side == "OPPONENT" && row.sourceId == "OPPONENT_POKE_BALLS_WITNESS" &&
+                payload.resource == "POKE_BALLS" && payload.maximumCount == 3
+        }
+        is ArchivedPlayerPokeBallCountMeasured -> payload.visibleCount.takeIf {
+            side == "PLAYER" && row.sourceId == "PLAYER_POKE_BALLS_WITNESS" && payload.maximumCount == 3
+        }
+        else -> null
+    }
+
+    /** Credit the opposing appearance when the loss is established and the actual attack remains unknown. */
+    private fun terminalAppearanceOwner(
+        knockout: ReplayKnockout, lastCount: ArchivedRealityArticle, by: Long,
+    ): ReplayLastWitnessedAttack? {
+        if (playerConcession != null || knockout.sourceArticleIds.any(withdrawnFaintCredits::contains) ||
+            matchEndNanos?.let { by > it } == true) return null
+
+        // Zero HP bounds when the faint was seen. An earlier supported live
+        // reading, or the appearance itself, bounds when it could have happened.
+        val after = when (val timing = knockout.timing) {
+            is ReplayFaintTiming.Window -> timing.after
+            is ReplayFaintTiming.ZeroHp -> knockout.sourceArticleIds.mapNotNull(replayArticlesById::get)
+                .filter { row ->
+                    val bar = row.payload as? ArchivedActiveHpBarMeasured
+                    bar?.side == knockout.side && bar.filledFraction > 0f && row.monotonicTimeNanos!! < by
+                }.maxByOrNull { it.monotonicTimeNanos!! }
+                ?.let { ReplayTimeBound(it.monotonicTimeNanos!!, it.articleId) }
+            else -> return null
+        }
+        val from = maxOf(after?.atNanos ?: knockout.appearanceAtNanos, knockout.appearanceAtNanos)
+        if (from > by || actionArticles.any { it.monotonicTimeNanos!! in from..by && isReplayConnectionInterruption(it) }) {
+            return null
+        }
+        val attacker = oppositeSide(knockout.side)
+        val appearance = appearanceAt(attacker, from)
+        val owner = identityTrackFor(attacker).stableObservation(from, by) ?: return null
+        if (presentedKnockouts.any { it.side == attacker && it.appearanceAtNanos == appearance &&
+                it.presentationAtNanos <= by }) return null
+
+        val sources = knockout.sourceArticleIds + listOfNotNull(after?.articleId, owner.articleId, lastCount.articleId) +
+            owner.evidenceArticleIds
+        return ReplayLastWitnessedAttack(by, owner.speciesName, null, false, sources.distinct(),
+            ownerOnly = true, attackerAppearanceAtNanos = appearance)
     }
 
     private fun lastWitnessedAttack(
@@ -1136,10 +1174,12 @@ class MatchReplayModel(
             val actor = if (action.side == "PLAYER") player else opponent
             val faintAt = actor?.knockoutPresentationAtNanos
             if (actor?.isFainted == true && faintAt != null && action.startedAtNanos >= faintAt) return@mapNotNull null
-            if (association != null && (appearanceAt(association.attackingSide, monotonicTimeNanos) != association.attackerAppearanceAtNanos ||
-                    appearanceAt(association.recipientSide, monotonicTimeNanos) != association.recipientAppearanceAtNanos)) return@mapNotNull null
-            action.takeIf { canPerformReplayAction(it.side, it.startedAtNanos, monotonicTimeNanos) }?.copy(
-                finishingAssociation = association)
+            val inFlight = switchedFinisherInFlight(association, monotonicTimeNanos)
+            if (association != null && ((!inFlight && appearanceAt(association.attackingSide, monotonicTimeNanos) != association.attackerAppearanceAtNanos) ||
+                    appearanceAt(association.recipientSide, monotonicTimeNanos) != association.recipientAppearanceAtNanos))
+                return@mapNotNull null
+            if (!inFlight && !canPerformReplayAction(action.side, action.startedAtNanos, monotonicTimeNanos)) return@mapNotNull null
+            action.copy(finishingAssociation = association, performerOnField = !inFlight)
         }.groupBy { it.side }.values.flatMap { actions ->
             // Hold the arriving icon briefly before drawing that side's next
             // cycle. Unknown-duration archives retain independently observed hits.
@@ -1170,9 +1210,11 @@ class MatchReplayModel(
                 use.shieldPromptAtNanos != null && use.side == "OPPONENT" &&
                 monotonicTimeNanos >= use.sourceAtNanos && combatantFor(use.side, use.preparationAtNanos) == null &&
                 combatantFor(use.side, use.sourceAtNanos) != null) use.sourceAtNanos else use.preparationAtNanos
-            if (!canPerformReplayAction(use.side, ownershipAt, monotonicTimeNanos)) return@mapNotNull null
-            if (association != null && (appearanceAt(association.attackingSide, monotonicTimeNanos) != association.attackerAppearanceAtNanos ||
-                    appearanceAt(association.recipientSide, monotonicTimeNanos) != association.recipientAppearanceAtNanos)) return@mapNotNull null
+            val inFlight = switchedFinisherInFlight(association, monotonicTimeNanos)
+            if (!inFlight && !canPerformReplayAction(use.side, ownershipAt, monotonicTimeNanos)) return@mapNotNull null
+            if (association != null && ((!inFlight && appearanceAt(association.attackingSide, monotonicTimeNanos) != association.attackerAppearanceAtNanos) ||
+                    appearanceAt(association.recipientSide, monotonicTimeNanos) != association.recipientAppearanceAtNanos))
+                return@mapNotNull null
             // The grade's brief text may expire, but its growth lasts through
             // this charge's release. Cursor lookup also restores reverse scrubs.
             val milestone = visualReplayQteMilestones.lastOrNull {
@@ -1198,6 +1240,7 @@ class MatchReplayModel(
                 // reconstructed action has already been released; the marker retains its source.
                 announcementAtNanos = minOf(recordedUse.animationAtNanos, association?.landingAtNanos ?: Long.MAX_VALUE),
                 hitsProtectShield = shielded,
+                performerOnField = !inFlight,
             )
         }
 
@@ -2247,6 +2290,13 @@ class MatchReplayModel(
         }
     }
 
+    private fun switchedFinisherInFlight(link: ReplayFinishingAttribution?, cursor: Long): Boolean {
+        val hit = link?.reception ?: return false
+        val owner = link.attackerAppearanceAtNanos
+        return cursor >= link.moveSourceAtNanos && appearanceAt(link.attackingSide, cursor) != owner &&
+            appearanceAt(link.attackingSide, hit.atNanos) != owner
+    }
+
     private fun canPerformReplayAction(side: String, startedAt: Long, cursor: Long): Boolean {
         if (!side.isBattleSide()) return true
         val before = combatantFor(side, startedAt)
@@ -3038,6 +3088,17 @@ private class ReplayIdentityTrack private constructor(
     private val visibleFromNanos: Long,
     private val unresolved: List<ReplayIdentityGap>,
 ) {
+    fun stableObservation(from: Long, through: Long): ReplayIdentityObservation? {
+        if (from < visibleFromNanos || unresolved.any { it.times.first <= through && it.times.last >= from }) return null
+        // A backfilled opening sprite does not establish source-time ownership.
+        val owner = observations.lastOrNull { it.atNanos <= from } ?: return null
+        if (owner.articleId == null && owner.evidenceArticleIds.isEmpty()) return null
+        val species = normalize(owner.speciesName)
+        // Also check for competing readings at the anchor itself.
+        if (observations.any { it.atNanos in owner.atNanos..through && normalize(it.speciesName) != species }) return null
+        return owner
+    }
+
     fun entranceWindows(): List<Triple<Long, ReplayIdentityObservation, ReplayIdentityObservation>> = unresolved.mapNotNull { gap ->
         val last = gap.times.last
         if (last == Long.MAX_VALUE || last - gap.times.first > 40_000_000_000L) return@mapNotNull null
@@ -3473,6 +3534,7 @@ data class ReplayFastMoveAction(
     /** Source times of attached HP damage observations; impactAtNanos is presentation timing. */
     val damageObservationTimesNanos: Set<Long> = emptySet(),
     val finishingAssociation: ReplayFinishingFastAssociation? = null,
+    val performerOnField: Boolean = true,
 )
 
 data class ReplayChargedMoveAction(
@@ -3492,6 +3554,7 @@ data class ReplayChargedMoveAction(
     /** Source-aligned banner boundary, even if the projectile was fitted to a separate impact. */
     val announcementAtNanos: Long = startedAtNanos,
     val hitsProtectShield: Boolean = false,
+    val performerOnField: Boolean = true,
 )
 
 data class ReplayProtectShield(val defendingSide: String, val nanosSinceImpact: Long) {

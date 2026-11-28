@@ -54,6 +54,10 @@ class GuidedRegistrationController(
     private val gameMaster: GameMasterLoader,
     private val isOverdexVisible: () -> Boolean,
 ) {
+    val teamImport = TeamImportStore(context, gameMaster, PokedexDatabase.getDatabase(context).ownedPokemonDao())
+    @Volatile var teamMode = false
+        private set
+    @Volatile private var teamReadAfter = Long.MAX_VALUE
     val alignment = RegistrationLiveAlignment(context)
     private val _fieldReview = MutableStateFlow<RegistrationFieldReview?>(null)
     val fieldReview = _fieldReview.asStateFlow()
@@ -76,10 +80,51 @@ class GuidedRegistrationController(
     private val _state = MutableStateFlow(GuidedRegistrationState())
     val state = _state.asStateFlow()
     val readyToScan: Boolean get() = catalogue != null && !state.value.loading
-    val wantsFrames: Boolean get() = state.value.scanning && !isOverdexVisible() && !cry.value.busy &&
-        fieldReview.value?.busy == true && System.nanoTime() >= readAfterNanos &&
-        state.value.draft?.saved != true && state.value.draft?.boundaryConflict != true
+    val wantsFrames: Boolean get() {
+        if (!state.value.scanning || isOverdexVisible()) return false
+        if (teamMode) return teamImport.session.value?.let { !it.complete && !it.draft.boundaryConflict } == true &&
+            System.nanoTime() >= teamReadAfter && !teamImport.readyToKeep
+        return !cry.value.busy && fieldReview.value?.busy == true && System.nanoTime() >= readAfterNanos &&
+            state.value.draft?.saved != true && state.value.draft?.boundaryConflict != true
+    }
 
+    fun prepareTeam(startedAt: Long) = mutate {
+        if (teamImport.session.value.let { it == null || it.savedAt != null }) {
+            teamImport.write(TeamImport(startedAt = startedAt), requireNotNull(catalogue))
+        }
+    }
+
+    private fun changeSlot(id: String, change: (TeamImport) -> TeamImport) = mutate {
+        val old = teamImport.session.value?.takeIf { it.draft.cardId == id && !it.complete } ?: return@mutate
+        teamImport.write(change(old), requireNotNull(catalogue))
+        teamReadAfter = System.nanoTime()
+        teamImport.repeatHeader.value = false
+    }
+
+    fun keepTeamCard(id: String) = changeSlot(id) { s -> s.keep(requireNotNull(teamImport.currentCard())) }
+    fun useBinderCard(id: String, card: com.example.overdex.model.OwnedPokemon) = changeSlot(id) { it.keep(card, fromBinder = true) }
+    fun undoTeamPick(id: String) = mutate {
+        val s = teamImport.session.value?.takeIf { it.draft.cardId == id && it.cards.isNotEmpty() && it.savedAt == null } ?: return@mutate
+        val last = s.cards.last()
+        teamImport.write(s.copy(cards = s.cards.dropLast(1), binderIds = s.binderIds - last.id,
+            draft = RegistrationDraft(), selectedForm = null, sameHeaderAllowed = false, reviewAt = null), requireNotNull(catalogue))
+        teamReadAfter = System.nanoTime()
+        teamImport.repeatHeader.value = false
+    }
+    fun allowMatchingHeader(id: String) = changeSlot(id) { it.copy(sameHeaderAllowed = true) }
+    fun rescanTeamSlot(id: String) = changeSlot(id) { it.copy(draft = RegistrationDraft(), selectedForm = null) }
+    fun chooseTeamSpecies(id: String, species: Int) = changeSlot(id) { it.copy(draft = it.draft.copy(confirmedSpeciesId = species), selectedForm = null) }
+    fun teamSpeciesChoices(query: String) = catalogue?.species.orEmpty().asSequence()
+        .filter { query.isNotBlank() && it.name.contains(query.trim(), ignoreCase = true) }
+        .take(12).toList()
+    fun chooseTeamForm(id: String, name: String) = changeSlot(id) { it.copy(selectedForm = name) }
+    fun markTeamReviewed(at: Long) = mutate {
+        val s = teamImport.session.value ?: return@mutate
+        if (s.complete && s.reviewAt == null) teamImport.write(s.copy(reviewAt = at), requireNotNull(catalogue))
+    }
+    fun saveImportedTeam(save: (TeamImport) -> Unit) = mutate {
+        teamImport.save(save, requireNotNull(catalogue))
+    }
     /** Called only after the service has removed every secure guide and hidden its control panel. */
     fun onGuidesHidden() { if (fieldReview.value?.busy == true) readAfterNanos = System.nanoTime() + 350_000_000L }
 
@@ -146,6 +191,7 @@ class GuidedRegistrationController(
                     check(entries.isNotEmpty()) { "The Pokédex is still loading. Reopen registration shortly." }
                     catalogue = buildRegistrationCatalogue(entries, gameMaster.allPokemon(), gameMaster::getMove)
                     val draft = if (draftFile.baseFile.exists()) json.decodeFromString<RegistrationDraft>(draftFile.readFully().toString(Charsets.UTF_8)) else null
+                    teamImport.restore(requireNotNull(catalogue))
                     _state.value = GuidedRegistrationState(draft = draft, resolution = draft?.resolve(requireNotNull(catalogue)), loading = false)
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
@@ -263,14 +309,17 @@ class GuidedRegistrationController(
         acceptDraft(draft.accept(read, System.currentTimeMillis(), width, height, sourceId, confirmedByUser = true))
     }
 
-    fun start() {
+    fun start(team: Boolean = false) {
         if (job?.isActive == true) return
+        teamMode = team
+        teamReadAfter = System.nanoTime()
         job = scope.launch(Dispatchers.IO) {
             try {
                 mutex.withLock {
                     if (catalogue == null) return@launch
                     _state.value = _state.value.copy(scanning = true, error = null)
-                    if (_state.value.draft == null) {
+                    if (team && teamImport.session.value == null) teamImport.write(TeamImport(), requireNotNull(catalogue))
+                    if (!team && _state.value.draft == null) {
                         val draft = RegistrationDraft()
                         persist(draft)
                         _state.value = _state.value.copy(draft = draft, resolution = draft.resolve(requireNotNull(catalogue)))
@@ -282,7 +331,39 @@ class GuidedRegistrationController(
                 _state.value = _state.value.copy(error = "Unable to start scan: ${error.message}")
                 return@launch
             }
+            var previousViewport: Long? = null
+            var previousSlot: String? = null
+            var lastOcrNanos = 0L
             DroidballService.frames.collect { frame ->
+                if (team) {
+                    val slot = teamImport.session.value?.draft?.cardId ?: return@collect
+                    val nanos = frame.capturedAtMonotonicTimeNanos
+                    if (!wantsFrames || nanos < teamReadAfter) return@collect
+                    try {
+                        val bitmap = frame.bitmap
+                        val signature = RegistrationScreenshotReader.viewportSignature(bitmap)
+                        if (slot == previousSlot && signature == previousViewport && nanos - lastOcrNanos < 1_500_000_000L) return@collect
+                        previousSlot = slot
+                        previousViewport = signature
+                        lastOcrNanos = nanos
+                        val ref = requireNotNull(catalogue)
+                        val read = DetailPageReader(ref).read(RegistrationScreenshotReader.readViewport(bitmap))
+                        mutex.withLock {
+                            val old = teamImport.session.value ?: return@withLock
+                            if (old.draft.cardId != slot || old.complete || nanos < teamReadAfter || !teamMode) return@withLock
+                            teamImport.repeatHeader.value = old.repeatsHeader(read)
+                            val next = old.observe(read, frame.capturedAtWallTimeMillis, "live:$nanos", bitmap.width, bitmap.height)
+                            if (next != old) teamImport.write(next, ref)
+                            teamReadAfter = nanos
+                            _state.value = state.value.copy(error = null)
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        _state.value = state.value.copy(error = e.message ?: "Could not read this page.")
+                        teamReadAfter = System.nanoTime() + 1_000_000_000L
+                    }
+                    return@collect
+                }
                 val request = fieldReview.value?.takeIf { it.busy } ?: return@collect
                 if (!wantsFrames || frame.capturedAtMonotonicTimeNanos < readAfterNanos) return@collect
                 try {
@@ -311,6 +392,8 @@ class GuidedRegistrationController(
     }
 
     fun stop() {
+        teamMode = false
+        teamReadAfter = Long.MAX_VALUE
         dismissField()
         cryRequest.incrementAndGet()
         cryJob?.cancel()

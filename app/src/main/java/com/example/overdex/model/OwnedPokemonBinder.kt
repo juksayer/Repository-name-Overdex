@@ -12,7 +12,13 @@ enum class BinderFlag(val label: String) {
 @Serializable
 enum class BinderLeague(val label: String, val maxCp: Int?) {
     ANY("No league restriction", null), GREAT("Great League", 1500),
-    ULTRA("Ultra League", 2500), MASTER("Master League", null)
+    ULTRA("Ultra League", 2500), MASTER("Master League", null);
+
+    internal fun allowsForm(name: String) = this == ANY || !transformedForm.containsMatchIn(name)
+
+    private companion object {
+        val transformedForm = Regex("\\b(mega|primal)\\b", RegexOption.IGNORE_CASE)
+    }
 }
 
 @Serializable
@@ -56,7 +62,7 @@ data class BinderRules(
                 if (range != null && reference.id !in range) return false
                 if (range == null && !region.equals(reference.region, true)) return false
             }
-            if (league != BinderLeague.ANY && Regex("\\b(mega|primal)\\b", RegexOption.IGNORE_CASE).containsMatchIn(reference.name)) return false
+            if (!league.allowsForm(reference.name)) return false
         }
         return true
     }

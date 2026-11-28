@@ -71,17 +71,23 @@ data class RegistrationDraft(
         return copy(evidence = history + current)
     }
 
-    fun resolve(catalogue: RegistrationCatalogue): RegistrationResolution {
-        val title = values("TITLE").singleOrNull()
-        val candies = values("CANDY")
-        val types = values("TYPE").toSet()
-        val fast = values("FAST")
-        val charged = values("CHARGED")
+    fun resolve(catalogue: RegistrationCatalogue, forTeamReview: Boolean = false): RegistrationResolution {
+        // A team draft is shown to the trainer before Keep. A single unambiguous
+        // reading can populate that preview without manufacturing a second sighting.
+        fun readings(field: String): List<String> {
+            if (!forTeamReview) return values(field)
+            return evidence.filter { it.read.field == field && !it.superseded }.map { it.read.value }.distinct()
+        }
+        val title = readings("TITLE").singleOrNull()
+        val candies = readings("CANDY")
+        val types = readings("TYPE").toSet()
+        val fast = readings("FAST")
+        val charged = readings("CHARGED")
         val family = candies.map(catalogue::family).reduceOrNull { a, b -> a.intersect(b) }
         var candidates = catalogue.species.filter { family == null || textKey(it.name) in family }
-        if (types.isNotEmpty()) candidates = candidates.filter { pokemon -> pokemon.types.map { it.name }.toSet() == types }
-        if (values("CAN_EVOLVE").isNotEmpty()) candidates = candidates.filter { it.nextEvolutions.isNotEmpty() }
-        val targets = values("EVOLUTION").map(::textKey)
+        if (!forTeamReview && types.isNotEmpty()) candidates = candidates.filter { pokemon -> pokemon.types.map { it.name }.toSet() == types }
+        if (readings("CAN_EVOLVE").isNotEmpty()) candidates = candidates.filter { it.nextEvolutions.isNotEmpty() }
+        val targets = readings("EVOLUTION").map(::textKey)
         if (targets.isNotEmpty()) candidates = candidates.filter { p -> targets.all { t -> p.nextEvolutions.any { textKey(it.name) == t } } }
         if (fast.isNotEmpty()) candidates = candidates.filter { p -> fast.all { move -> p.fastMoves.any { textKey(it.name) == textKey(move) } } }
         if (charged.isNotEmpty()) candidates = candidates.filter { p -> charged.all { move -> p.chargedMoves.any { textKey(it.name) == textKey(move) } } }
@@ -89,6 +95,7 @@ data class RegistrationDraft(
         val manual = confirmedSpeciesId?.let { id -> catalogue.species.find { it.id == id } }
         val identified = manual ?: named?.takeIf { it in candidates } ?: candidates.singleOrNull()?.takeIf { family != null }
         val conflicts = when {
+            forTeamReview && (readings("CP").size > 1 || readings("TITLE").size > 1) -> "The page changed. Rescan this slot."
             boundaryConflict -> "The name or CP changed. Start a new scan for another Pokémon."
             manual == null && named != null && family != null && textKey(named.name) !in family ->
                 "The name and candy belong to different Pokémon families. Re-read the name, start the next Pokémon, or choose the species if this is a nickname."
@@ -100,14 +107,14 @@ data class RegistrationDraft(
         }
         val missing = buildList {
             if (identified == null) add("species")
-            if (values("CP").singleOrNull() == null) add("CP at the top")
-            if (candies.isEmpty() && manual == null) add("candy family")
+            if (readings("CP").singleOrNull() == null) add("CP at the top")
+            if (candies.isEmpty() && manual == null && !(forTeamReview && identified != null && named == identified)) add("candy family")
             if (fast.isEmpty()) add("fast move")
             if (charged.isEmpty()) add("charged move")
-            if (charged.size < 2 && values("MOVES_END").isEmpty()) add("bottom of the move list")
+            if (charged.size < 2 && readings("MOVES_END").isEmpty()) add("bottom of the move list")
         }
         return RegistrationResolution(identified, candidates.takeIf { family != null }.orEmpty(), title,
-            values("CP").singleOrNull()?.toIntOrNull(), fast.singleOrNull(), charged, candies, missing, conflicts)
+            readings("CP").singleOrNull()?.toIntOrNull(), fast.singleOrNull(), charged, candies, missing, conflicts)
     }
 
     fun card(resolution: RegistrationResolution): OwnedPokemon? {

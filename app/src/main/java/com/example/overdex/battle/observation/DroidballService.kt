@@ -1001,7 +1001,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         onReview = {
                             startActivity(Intent(this@DroidballService, com.example.overdex.MainActivity::class.java)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                .putExtra("open_guided_registration", true))
+                                .putExtra(if (registrationController.teamMode) "open_team_import" else "open_guided_registration", true))
                         },
                     )
                 } else {
@@ -1166,13 +1166,13 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             registrationBoxes = com.example.overdex.ui.components.RegistrationAlignmentWindows(
                 this, windowManager, this, this, this, registrationController.alignment, registrationController::readField)
             val screen = displayBounds()
-            registrationController.alignment.begin(screen.width(), screen.height())
+            if (!registrationController.teamMode) registrationController.alignment.begin(screen.width(), screen.height())
             serviceScope.launch(Dispatchers.Main) {
                 kotlinx.coroutines.flow.combine(registrationController.alignment.state, instrumentVisible, registrationController.fieldReview) { state, visible, review ->
                     Triple(state, visible, review != null)
                 }.collect { (state, visible, reviewing) ->
                     // Guide windows must not cover or intercept the panel's controls.
-                    val addedGuides = registrationBoxes?.render(if (visible || reviewing) state.copy(hiddenForRead = true) else state) == true
+                    val addedGuides = registrationBoxes?.render(if (visible || reviewing || registrationController.teamMode) state.copy(hiddenForRead = true) else state) == true
                     val panel = overlayView
                     val panelParams = overlayParams
                     if (addedGuides && panel != null && panelParams != null && panel.isAttachedToWindow) {

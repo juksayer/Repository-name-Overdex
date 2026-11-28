@@ -1419,13 +1419,7 @@ class FastMoveCadenceInference(
         witnessed: FastMoveEffectiveness
     ): Boolean {
         if (defenderTypes.isEmpty()) return false
-        val multiplier = defenderTypes.fold(1.0) { value, defenderType ->
-            value * when {
-                attackType in defenderType.getWeaknesses() -> 1.6
-                attackType in defenderType.getResistances() -> 0.625
-                else -> 1.0
-            }
-        }
+        val multiplier = attackType.damageMultiplierAgainst(defenderTypes)
         return when (witnessed) {
             FastMoveEffectiveness.SUPER_EFFECTIVE -> multiplier > 1.0
             FastMoveEffectiveness.NOT_VERY_EFFECTIVE -> multiplier < 1.0

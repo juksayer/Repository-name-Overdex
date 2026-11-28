@@ -520,7 +520,7 @@ object DroidballOverlayPresentation {
         val confirmedCharged = confirmedChargedMovesBySpecies[normalizeMoveName(speciesName)].orEmpty()
         val identifiedOpponentFastMove = confirmedFastMovesBySpecies[normalizeMoveName(speciesName)]
         fun scored(moves: List<Pair<String, PokemonType>>) = moves.map { (name, type) ->
-            OverlayMovePossibility(name, type, effectivenessAgainstPlayer(type), energy = activeMoveEnergy[normalizeMoveName(name)])
+            OverlayMovePossibility(name, type, type.damageMultiplierAgainst(activePlayerTypes), energy = activeMoveEnergy[normalizeMoveName(name)])
         }
         val fastMoves = identifiedOpponentFastMove?.let { identified ->
             activeOpponentFastMoves.filter { normalizeMoveName(it.first) == normalizeMoveName(identified) }
@@ -537,15 +537,6 @@ object DroidballOverlayPresentation {
                 .map { it.copy(isConfirmed = normalizeMoveName(it.name) in confirmedCharged) }
         )
     }
-
-    private fun effectivenessAgainstPlayer(attackType: PokemonType): Double =
-        activePlayerTypes.fold(1.0) { multiplier, defenseType ->
-            multiplier * when {
-                attackType in defenseType.getWeaknesses() -> 1.6
-                attackType in defenseType.getResistances() -> 0.625
-                else -> 1.0
-            }
-        }
 
     private fun normalizeMoveName(value: String): String =
         value.uppercase().filter(Char::isLetterOrDigit)

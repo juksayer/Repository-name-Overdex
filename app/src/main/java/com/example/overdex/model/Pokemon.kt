@@ -36,19 +36,7 @@ data class Pokemon(
      * 
      * @return A map of [PokemonType] to their damage multiplier relative to 1.0.
      */
-    fun getWeaknesses(): Map<PokemonType, Double> {
-        val multipliers = mutableMapOf<PokemonType, Double>()
-        types.forEach { type ->
-            type.getWeaknesses().forEach { weakness ->
-                multipliers[weakness] = (multipliers[weakness] ?: 1.0) * 1.6
-            }
-            type.getResistances().forEach { resistance ->
-                multipliers[resistance] = (multipliers[resistance] ?: 1.0) * 0.625
-            }
-        }
-        // Immunity in Pokemon GO is 0.390625x (0.625 * 0.625)
-        // Note: For simplicity, I'm using 1.6x and 0.625x as standard multipliers.
-        // If a type is resistant in both, it becomes 0.39x.
-        return multipliers.filter { it.value != 1.0 }
-    }
+    fun getWeaknesses(): Map<PokemonType, Double> = PokemonType.entries
+        .associateWith { it.damageMultiplierAgainst(types) }
+        .filterValues { it != 1.0 }
 }

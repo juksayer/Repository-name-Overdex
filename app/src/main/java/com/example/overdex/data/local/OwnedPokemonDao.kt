@@ -20,6 +20,9 @@ interface OwnedPokemonDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun addScannedPokemon(owned: OwnedPokemonEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addScannedTeam(cards: List<OwnedPokemonEntity>)
+
     @Update
     suspend fun updateOwnedPokemon(owned: OwnedPokemonEntity)
 

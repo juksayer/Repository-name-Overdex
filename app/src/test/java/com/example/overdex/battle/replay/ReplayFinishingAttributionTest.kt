@@ -51,6 +51,9 @@ class ReplayFinishingAttributionTest {
         val delayed = MatchReplayModel(archive.copy(articles = archive.articles.reversed().mapIndexed { index, article ->
             article.copy(recordedAt = 900_000L + index)
         }))
+        ReplayKoScore.check("hit before attacker switch", normal,
+            normal.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT },
+            "Sealeo", "Camerupt", "Incinerate")
         val link = normal.finishingFastMoveAssociations.single()
         assertEquals(listOf(link), delayed.finishingAttributions)
         assertEquals("Camerupt", link.attackerSpeciesName)
@@ -77,6 +80,64 @@ class ReplayFinishingAttributionTest {
         assertTrue(faintTime.by.articleId in link.reception.articleIds)
         assertEquals(faintTime, delayed.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }.faintTiming)
         assertEquals(before, MatchArchiveSerializer.serialize(archive))
+    }
+
+    @Test fun fastHitLandsAfterPerformerSwitches() = assertLandingAcrossSwitch(fastRows(), "Incinerate")
+
+    @Test fun chargedHitLandsAfterPerformerSwitches() = assertLandingAcrossSwitch(chargeRows(), "Earth Power")
+
+    private fun assertLandingAcrossSwitch(rows: List<ArchivedRealityArticle>, move: String) {
+        val switchAt = HIT - 50_000_000L
+        val archive = match(rows + player(switchAt, "Turtonator", 776) + faint)
+        val original = MatchArchiveSerializer.serialize(archive)
+        for (input in listOf(archive, archive.copy(articles = archive.articles.reversed()))) {
+            val replay = MatchReplayModel(input)
+            val marker = replay.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }
+            ReplayKoScore.check("switch during $move", replay, marker, "Sealeo", "Camerupt", move)
+            val link = replay.finishingAttributions.single()
+            assertTrue(link.moveSourceAtNanos < switchAt)
+            assertEquals(HIT, link.reception?.atNanos)
+            assertEquals("Camerupt", replay.sceneAt(link.moveSourceAtNanos).player?.speciesName)
+            val scene = replay.sceneAt(HIT)
+            assertEquals("Turtonator", scene.player?.speciesName)
+            val landings = scene.fastMoveActions.filter { it.progress == 1f }.map { it.finishingAssociation } +
+                scene.chargedMoveActions.filter { ReplayChargePose.at(it, true).projectileProgress == 1f }.map { it.finishingAssociation }
+            assertEquals(listOf(link), landings)
+            assertFalse(scene.fastMoveActions.any { it.finishingAssociation == link && it.performerOnField })
+            assertFalse(scene.chargedMoveActions.any { it.finishingAssociation == link && it.performerOnField })
+            assertEquals("Faint · Sealeo · $move by Camerupt", marker.label)
+            assertEquals(2, replay.eventMarkers.count { it.finishingAttribution == link })
+            replay.sceneAt(link.moveSourceAtNanos)
+            assertEquals(scene, replay.sceneAt(HIT))
+        }
+        assertEquals(original, MatchArchiveSerializer.serialize(archive))
+    }
+
+    @Test fun incomingAttackCompetesForTheSameReception() {
+        val replacement = player(HIT - 50_000_000L, "Turtonator", 776)
+        val otherUse = row("rival", HIT - 25_000_000L, ArchivedFastMoveUseObserved("second-use",
+            "PLAYER", "OPPONENT", attackerSpeciesName = "Turtonator",
+            evidenceKinds = listOf("HP_BORDER_PULSE"), basis = "test"))
+        for (moves in listOf(fastRows(), chargeRows())) {
+            val replay = MatchReplayModel(match(moves + listOf(replacement, otherUse, faint)))
+            assertTrue(replay.finishingAttributions.toString(), replay.finishingAttributions.isEmpty())
+            val marker = replay.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }
+            assertNull(marker.lastWitnessedAttack)
+        }
+    }
+
+    @Test fun switchAndUnlinkedHpLossCannotEstablishFinishingMove() {
+        val replacement = player(HIT - 50_000_000L, "Turtonator", 776)
+        val fast = fastRows().map { if (it.articleId == "use")
+            it.copy(predecessorIds = emptyList(), evidenceReferences = emptyList()) else it }
+        val charged = chargeRows().map { if (it.articleId == "empty")
+            it.copy(evidenceReferences = listOf("ready")) else it }
+        for (moves in listOf(fast, charged)) {
+            val replay = MatchReplayModel(match(moves + replacement + faint))
+            assertTrue(replay.finishingAttributions.isEmpty())
+            val marker = replay.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }
+            assertNull(marker.lastWitnessedAttack)
+        }
     }
 
     @Test fun blockedSurfThenIncinerateKeepsItsOwnLandingAndFaintCredit() {

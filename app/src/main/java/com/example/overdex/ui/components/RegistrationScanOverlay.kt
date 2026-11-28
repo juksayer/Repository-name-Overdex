@@ -26,6 +26,10 @@ fun RegistrationScanOverlay(
     onReview: () -> Unit,
 ) {
     val state by controller.state.collectAsState()
+    if (controller.teamMode) {
+        TeamScanOverlay(controller, onDrag, onReview)
+        return
+    }
     val alignment by controller.alignment.state.collectAsState()
     val cry by controller.cry.collectAsState()
     val field by controller.fieldReview.collectAsState()
@@ -99,5 +103,59 @@ fun RegistrationScanOverlay(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TeamScanOverlay(controller: GuidedRegistrationController, onDrag: (Float, Float) -> Unit, onReview: () -> Unit) {
+    val session by controller.teamImport.session.collectAsState()
+    val resolution by controller.teamImport.resolution.collectAsState()
+    val forms by controller.teamImport.forms.collectAsState()
+    val repeated by controller.teamImport.repeatHeader.collectAsState()
+    val state by controller.state.collectAsState()
+    val s = session ?: return
+    val r = resolution ?: return
+    val id = s.draft.cardId
+    val ink = Color(0xFF234C50)
+    LaunchedEffect(s.complete) { if (s.complete) onReview() }
+    Column(Modifier.width(150.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState())
+        .background(Color(0xF5E8F5EE), RoundedCornerShape(8.dp)).padding(5.dp)) {
+        Text("Team · ${(s.cards.size + 1).coerceAtMost(3)} of 3", color = ink,
+            modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
+                detectDragGestures { change, drag -> change.consume(); onDrag(drag.x, drag.y) }
+            })
+        if (s.complete) {
+            TextButton(onClick = onReview) { Text("Review team") }
+            return@Column
+        }
+        val card = controller.teamImport.currentCard()
+        Text(listOfNotNull(card?.speciesName ?: r.species?.name ?: r.title, r.cp?.let { "$it CP" }).joinToString(" · "), color = ink)
+        Text(listOfNotNull(r.fastMove, *r.chargedMoves.toTypedArray()).joinToString(" / "), color = ink)
+        state.error?.let { Text(it, color = ink) }
+        when {
+            card != null -> TextButton(onClick = { controller.keepTeamCard(id) }) {
+                Text(if (s.cards.size == 2) "Keep & review" else "Keep & next")
+            }
+            repeated -> TextButton(onClick = { controller.allowMatchingHeader(id) }) { Text("Different Pokémon, same name and CP") }
+            r.conflict != null || s.draft.boundaryConflict -> {
+                Text(r.conflict.orEmpty(), color = ink)
+                TextButton(onClick = { controller.rescanTeamSlot(id) }) { Text("Rescan this slot") }
+            }
+            r.cp == null -> Text("Show the name and CP.", color = ink)
+            r.fastMove == null || r.chargedMoves.isEmpty() -> Text("Scroll to the full move list.", color = ink)
+            r.missing.contains("bottom of the move list") -> Text("Show the bottom of the moves.", color = ink)
+            r.species == null && r.candidates.isNotEmpty() -> {
+                Text("Which species?", color = ink)
+                r.candidates.forEach { p ->
+                    TextButton(onClick = { controller.chooseTeamSpecies(id, p.id) }) { Text(p.name) }
+                }
+            }
+            forms.size > 1 -> {
+                Text("Which form?", color = ink)
+                forms.forEach { name -> TextButton(onClick = { controller.chooseTeamForm(id, name) }) { Text(name) } }
+            }
+            else -> Text(r.conflict ?: if (r.ready) "Check species and moves against the reference." else "Show ${r.missing.joinToString()}.", color = ink)
+        }
+        TextButton(onClick = onReview) { Text("Back to import") }
     }
 }

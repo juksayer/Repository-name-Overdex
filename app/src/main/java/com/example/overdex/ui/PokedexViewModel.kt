@@ -3,6 +3,9 @@ package com.example.overdex.ui
 import com.example.overdex.battle.preview.directoryCropRegion
 import com.example.overdex.battle.preview.withDirectoryCropRegion
 import com.example.overdex.battle.team.review
+import com.example.overdex.battle.team.suggestSwap
+import com.example.overdex.battle.team.ReviewCard
+import com.example.overdex.model.BinderLeague
 import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
@@ -191,13 +194,28 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
     }
     private var registrationRequested = false
 
-    fun startGuidedRegistration() {
+    private var teamImportRequested = false
+
+    fun startGuidedRegistration(team: Boolean = false) {
         if (DroidballService.isRunning() || _deploymentState.value != InstrumentDeploymentState.IDLE ||
-            !guidedRegistration.readyToScan || guidedRegistration.state.value.draft?.saved == true) return
+            !guidedRegistration.readyToScan || (!team && guidedRegistration.state.value.draft?.saved == true)) return
+        teamImportRequested = team
         registrationRequested = true
         _deploymentState.value = InstrumentDeploymentState.REQUESTING_PERMISSIONS
     }
 
+    fun saveImportedTeam() = guidedRegistration.saveImportedTeam { session ->
+        val stamp = java.text.SimpleDateFormat("MMM d HH:mm:ss", java.util.Locale.getDefault())
+            .format(java.util.Date(session.startedAt))
+        val teams = currentBattleTeamStore.savedTeams.value
+        val base = "Imported $stamp"
+        val name = teams.find { it.id == session.id }?.name ?: generateSequence(1) { it + 1 }
+            .map { if (it == 1) base else "$base ($it)" }
+            .first { candidate -> teams.none { it.name.equals(candidate, true) } }
+        currentBattleTeamStore.saveNamed(name, session.lineup, session.id)
+    }
+
+    fun openTeamImport() { _pendingCommand.tryEmit(InstrumentCommand.OpenTeamImport) }
     fun openGuidedRegistration() { _pendingCommand.tryEmit(InstrumentCommand.OpenCapture) }
     fun stopGuidedRegistration() { if (registrationRequested) stopObservation() }
     private val fieldNoteRepository = FieldNoteRepository(application)
@@ -458,9 +476,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             ActionNode("OVERDEX", InstrumentCommand.OpenSearch),
             ActionNode("Field Notes", InstrumentCommand.OpenFieldNotes, TreeNodeIcon.JOURNAL),
             DirectoryNode("BATTLE", listOf(
-                DirectoryNode("Add Pokémon", com.example.overdex.model.OwnedPokemonField.entries.map { field ->
-                    ActionNode(field.label, InstrumentCommand.EditNewOwnedPokemon(field))
-                }),
+                ActionNode("Add Pokémon", InstrumentCommand.AddSpecimen),
                 ActionNode("Current Team", InstrumentCommand.OpenCurrentTeam),
                 DirectoryNode(
                     "BINDERS",
@@ -610,7 +626,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
     fun deployInstrument(resultCode: Int, data: android.content.Intent) {
         if (registrationRequested) {
             droidballSignalJob?.cancel()
-            guidedRegistration.start()
+            guidedRegistration.start(teamImportRequested)
             _deploymentState.value = InstrumentDeploymentState.DEPLOYING
             DroidballService.start(getApplication(), resultCode, data, registration = true)
             return
@@ -1985,6 +2001,14 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
 
     internal suspend fun reviewBattleTeam(team: CurrentBattleTeam) = withContext(Dispatchers.Default) {
         team.review(gameMasterLoader)
+    }
+
+    internal suspend fun suggestTeamSwap(team: CurrentBattleTeam, league: BinderLeague) = withContext(Dispatchers.Default) {
+        val rows = db.ownedPokemonDao().getAllOwnedPokemonWithSpecies().first()
+        val names = rows.mapNotNull { it.owned.speciesName ?: it.speciesName }.distinct()
+        val references = names.associateWith { pokemonRepository.getPokemonByName(it) }
+        val cards = rows.map { ReviewCard(it.owned.toDomain(), references[it.owned.speciesName ?: it.speciesName]) }
+        team.suggestSwap(gameMasterLoader, league, cards)
     }
 
     fun saveCurrentBattleTeam(team: CurrentBattleTeam) {

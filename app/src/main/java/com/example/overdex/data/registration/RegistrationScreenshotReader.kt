@@ -10,8 +10,20 @@ import com.example.overdex.model.CaptureTemplate
 object RegistrationScreenshotReader {
 
 
+    /** A repeated sample may wait briefly. The caller periodically retries in
+     * case a small changed letter fell between these sample points. */
+    fun viewportSignature(source: Bitmap): Long {
+        var hash = source.width.toLong() * 31 + source.height
+        for (row in 1..32) for (column in 1..16) {
+            hash = hash * 31 + source.getPixel(column * source.width / 17, row * source.height / 33)
+        }
+        return hash
+    }
+
+    suspend fun readViewport(source: Bitmap) = readArea(source, 0f, 0f, 1f, 1f)
+
     suspend fun read(source: Bitmap, template: CaptureTemplate): List<DetailTextLine> {
-        val lines = readArea(source, 0f, 0f, 1f, 1f).toMutableList()
+        val lines = readViewport(source).toMutableList()
         template.regions.filter { it.type != com.example.overdex.model.ObservationType.IMAGE_MATCH }.forEach { region ->
             lines += readField(source, region)
         }

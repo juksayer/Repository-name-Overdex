@@ -33,6 +33,24 @@ import kotlinx.coroutines.runBlocking
 class FastMoveCadenceInferenceTest {
     private val inference = FastMoveCadenceInference(EmptyKnowledge)
 
+    @Test fun `not very effective against Golbat retains Mud-Slap and eliminates Smack Down`() = runBlocking {
+        val golbat = Pokemon(42, "Golbat", listOf(PokemonType.POISON, PokemonType.FLYING), "Kanto",
+            fastMoves = emptyList(), chargedMoves = emptyList())
+        val rhyperior = Pokemon(464, "Rhyperior", listOf(PokemonType.GROUND, PokemonType.ROCK), "Sinnoh",
+            fastMoves = listOf(move("Mud-Slap", 3, 10, PokemonType.GROUND), move("Smack Down", 3, 8, PokemonType.ROCK)),
+            chargedMoves = emptyList())
+        val engine = FastMoveCadenceInference(MapPokemonKnowledge(golbat, rhyperior))
+        engine.accept(article("player", ActivePokemonSpeciesWitnessed(ActivePokemonSide.PLAYER, "Golbat", 42)))
+        engine.accept(article("opponent", ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, "Rhyperior", 464)))
+        val results = engine.accept(article("effect", FastMoveEffectivenessWitnessed(
+            FastMoveEffectiveness.NOT_VERY_EFFECTIVE, ActivePokemonSide.PLAYER, "Not very effective!"
+        )))
+        val snapshot = requireNotNull(engine.candidateSnapshot(ActivePokemonSide.OPPONENT))
+        assertEquals(listOf("Mud-Slap"), snapshot.remainingMoveNames)
+        assertEquals(listOf("Smack Down"), snapshot.eliminatedMoveNames)
+        assertEquals("Mud-Slap", (results.single().payload as FastMoveIdentified).moveName)
+    }
+
     @Test fun `thousand unrelated measurements reuse one ranked candidate presentation`() = runBlocking {
         val engine = FastMoveCadenceInference(SinglePokemonKnowledge(testSealeo()))
         engine.accept(article("species", ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, "Sealeo", 364)))

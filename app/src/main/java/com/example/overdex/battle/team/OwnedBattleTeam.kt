@@ -16,14 +16,7 @@ data class OwnedBattleTeamChoice(val name: String, val members: List<OwnedPokemo
                         reference.name.equals(explicitName, ignoreCase = true)
                 }?.value ?: species[owned.speciesId]?.takeIf { it.name.equals(explicitName, ignoreCase = true) }
             }
-            if (reference == null || reference.id != owned.speciesId) return null
-            val fast = reference.fastMoves.firstOrNull { it.name.equals(owned.fastMove, true) } ?: return null
-            val first = reference.chargedMoves.firstOrNull { it.name.equals(owned.chargedMove1, true) } ?: return null
-            val second = owned.chargedMove2?.takeIf(String::isNotBlank)?.let { name ->
-                reference.chargedMoves.firstOrNull { it.name.equals(name, true) } ?: return null
-            }
-            CurrentBattleTeamMember(index + 1, reference.id, reference.name, fast.name,
-                listOfNotNull(first.name, second?.name).distinct(), owned.id)
+            owned.toTeamMember(index + 1, reference) ?: return null
         }
         return CurrentBattleTeam(configured)
     }
@@ -37,4 +30,15 @@ data class OwnedBattleTeamChoice(val name: String, val members: List<OwnedPokemo
             }
         }
     }
+}
+
+internal fun OwnedPokemon.toTeamMember(slot: Int, reference: Pokemon?): CurrentBattleTeamMember? {
+    if (reference == null || reference.id != this.speciesId) return null
+    val fast = reference.fastMoves.firstOrNull { it.name.equals(this.fastMove, true) } ?: return null
+    val first = reference.chargedMoves.firstOrNull { it.name.equals(this.chargedMove1, true) } ?: return null
+    val second = this.chargedMove2?.takeIf(String::isNotBlank)?.let { name ->
+        reference.chargedMoves.firstOrNull { it.name.equals(name, true) } ?: return null
+    }
+    return CurrentBattleTeamMember(slot, reference.id, reference.name, fast.name,
+        listOfNotNull(first.name, second?.name).distinct(), this.id)
 }

@@ -96,6 +96,9 @@ fun PokemonDetailScreen(
         sections.flatMap { it.references }.distinct().filter { it.identifier?.startsWith("https://") == true }
     }
     val isDroidball = pokemon.id == DroidballDexEntry.ID
+    val defensiveMultipliers = remember(isDroidball, pokemon.types) {
+        if (isDroidball) emptyMap() else pokemon.getWeaknesses()
+    }
     val hasCry = pokemon.cryUrl.isNotBlank()
 
     val navItems = remember(pokemon, fieldNotes, sections, biographyExpanded, gallery, biographySources) {
@@ -112,12 +115,12 @@ fun PokemonDetailScreen(
             pokemon.prevEvolutions.forEach { add(PokemonDetailNavItem.Evolution(it.num.toInt(), it.name)) }
             pokemon.nextEvolutions.forEach { add(PokemonDetailNavItem.Evolution(it.num.toInt(), it.name)) }
             
-            val weaknesses = if (isDroidball) emptyMap() else pokemon.getWeaknesses().filter { it.value > 1.0 }
+            val weaknesses = defensiveMultipliers.filter { it.value > 1.0 }
             weaknesses.keys.sortedBy { it.ordinal }.forEach {
                 add(PokemonDetailNavItem.Weakness(it))
             }
             
-            val resistances = if (isDroidball) emptyMap() else pokemon.getWeaknesses().filter { it.value < 1.0 }
+            val resistances = defensiveMultipliers.filter { it.value < 1.0 }
             resistances.keys.sortedBy { it.ordinal }.forEach {
                 add(PokemonDetailNavItem.Resistance(it))
             }
@@ -468,7 +471,7 @@ fun PokemonDetailScreen(
                 SectionTitle("Weaknesses")
                 val weaknessItems = navItems.filterIsInstance<PokemonDetailNavItem.Weakness>()
                 EffectivenessRow(
-                    multipliers = pokemon.getWeaknesses(),
+                    multipliers = defensiveMultipliers,
                     items = weaknessItems,
                     nav = nav,
                     navItems = navItems,
@@ -478,7 +481,7 @@ fun PokemonDetailScreen(
                 SectionTitle("Resistances")
                 val resistanceItems = navItems.filterIsInstance<PokemonDetailNavItem.Resistance>()
                 EffectivenessRow(
-                    multipliers = pokemon.getWeaknesses(),
+                    multipliers = defensiveMultipliers,
                     items = resistanceItems,
                     nav = nav,
                     navItems = navItems,

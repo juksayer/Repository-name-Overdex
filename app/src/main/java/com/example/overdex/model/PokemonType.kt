@@ -83,4 +83,29 @@ enum class PokemonType(val colorHex: Long) {
             DARK -> listOf(GHOST, DARK, PSYCHIC)
         }
     }
+
+    /** Pokémon GO damage from this attack type against the complete defender typing. */
+    fun damageMultiplierAgainst(defenderTypes: List<PokemonType>): Double =
+        defenderTypes.fold(1.0) { multiplier, type -> multiplier * damageMultiplierAgainst(type) }
+
+    private fun damageMultiplierAgainst(defenderType: PokemonType): Double {
+        // GO treats a traditional immunity as two resistance steps. This matters
+        // when the defender's other type is weak to the same attack.
+        val doubleResistance = when (this) {
+            PokemonType.NORMAL, PokemonType.FIGHTING -> defenderType == PokemonType.GHOST
+            PokemonType.GHOST -> defenderType == PokemonType.NORMAL
+            PokemonType.ELECTRIC -> defenderType == PokemonType.GROUND
+            PokemonType.GROUND -> defenderType == PokemonType.FLYING
+            PokemonType.PSYCHIC -> defenderType == PokemonType.DARK
+            PokemonType.DRAGON -> defenderType == PokemonType.FAIRY
+            PokemonType.POISON -> defenderType == PokemonType.STEEL
+            else -> false
+        }
+        return when {
+            doubleResistance -> 0.625 * 0.625
+            defenderType.getWeaknesses().contains(this) -> 1.6
+            defenderType.getResistances().contains(this) -> 0.625
+            else -> 1.0
+        }
+    }
 }

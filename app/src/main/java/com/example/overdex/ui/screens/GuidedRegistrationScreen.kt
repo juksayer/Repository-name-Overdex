@@ -25,7 +25,6 @@ fun GuidedRegistrationScreen(
     viewModel: PokedexViewModel,
     filterSettings: FilterSettings,
     onFilterSettingsChange: (FilterSettings) -> Unit,
-    onManual: () -> Unit,
     onCalibration: () -> Unit,
     onCard: (String) -> Unit,
     onBack: () -> Unit,
@@ -44,14 +43,13 @@ fun GuidedRegistrationScreen(
         if (state.draft?.saved == true) {
             add("OPEN CARD" to { onCard(requireNotNull(state.draft).cardId) })
         } else {
-            add((if (state.scanning) "STOP SCAN" else "SCAN IN POKÉMON GO") to {
+            add((if (state.scanning) "STOP SCAN" else "LEGACY SINGLE-CARD SCAN") to {
                 if (state.scanning) viewModel.stopGuidedRegistration() else viewModel.startGuidedRegistration()
             })
             add("CHOOSE SPECIES" to { choosingSpecies = true; selected = 0 })
             if (state.resolution?.ready == true) add("SAVE CARD" to { controller.saveCard() })
         }
         if (state.draft != null) add("NEW SCAN" to { controller.newCard(); selected = 0 })
-        add("ENTER BY HAND" to { viewModel.stopGuidedRegistration(); onManual() })
         add("SCREENSHOTS / DRAGGY BOXES" to { viewModel.stopGuidedRegistration(); onCalibration() })
         add("BACK" to onBack)
     }
@@ -128,7 +126,7 @@ fun GuidedRegistrationScreen(
             }
         } else {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TerminalHeader("scan an owned Pokémon")
+                TerminalHeader("import tools")
                 state.resolution?.species?.let { species ->
                     AsyncImage(model = species.spriteUrl, contentDescription = species.name, modifier = Modifier.size(112.dp))
                     Text(species.name, color = TerminalGreen, fontSize = 20.sp)
