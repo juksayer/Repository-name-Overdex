@@ -1553,7 +1553,7 @@ internal fun ReplayHpBar(hp: ReplayHpState, label: String, modifier: Modifier = 
         contentDescription = label
         stateDescription = if (hp.assumedInitialFull) "Full HP assumed on first entry"
             else if (hp.estimatedBetweenMeasurements && fraction != null) "Estimated ${(fraction * 100).toInt()} percent between HP readings"
-            else if (lastSeen) "Last seen ${(fraction!! * 100).toInt()} percent; current HP unknown"
+            else if (lastSeen) "Earlier reading ${(fraction!! * 100).toInt()} percent. Current HP unknown"
             else fraction?.let { "${(it * 100).toInt()} percent" } ?: "HP not recorded"
     }) {
       Canvas(Modifier.fillMaxSize()) {

@@ -17,10 +17,11 @@ import org.junit.Test
 import java.io.File
 
 class RetainedOpponentBadgeDeviceTest {
-    @Test fun retainsOriginalPositionRejectsOwnEvidenceAndReleasesWhenPlayerBadgeReturns() {
+    @Test fun retainsCalibratedPositionFromARelocatedNativeBadgeAndRejectsItsOwnEvidence() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val source = instrumentation.context.assets.open("battle/badge_retention/frame.png").use(BitmapFactory::decodeStream)
         val opponent = AnchorRegion(.59375f, .057602145f, .38339287f, .050234426f)
+        val dock = BattleCalibration().opponentTeamInfoRegion
         val player = AnchorRegion(.017857144f, .057602145f, .38934523f, .050234426f)
         assertTrue(TeamBadgePresenceDetector.present(source.width, source.height, opponent, source::getPixel))
         assertTrue(TeamBadgePresenceDetector.present(source.width, source.height, player, source::getPixel))
@@ -50,8 +51,8 @@ class RetainedOpponentBadgeDeviceTest {
             val t = System.nanoTime()
             val scope = RetainedBadgeScope("badge-retention-test", t)
             fun update(bitmap: Bitmap, at: Long, playerPresent: Boolean, opponentPresent: Boolean) =
-                retained.update(bitmap, at, playerPresent, opponentPresent, opponent, width, height,
-                    scope, battleSurfaceEstablished = true, hudRegion = null)
+                retained.update(bitmap, at, playerPresent, opponentPresent, dock, width, height,
+                    scope, battleSurfaceEstablished = true, hudRegion = null, nativeRegion = opponent)
             update(source, t, true, true)
             assertNull(retained.exclusion(t))
             val covered = source.copy(Bitmap.Config.ARGB_8888, true)
@@ -68,26 +69,26 @@ class RetainedOpponentBadgeDeviceTest {
             update(source, t + 1, false, false)
             update(source, t + 150_000_000, false, false)
             val shown = shot("retained")
-            assertEquals(opponent, retained.exclusion(System.nanoTime()))
-            val x = ((opponent.x + opponent.width * .5f) * width).toInt()
-            val y = ((opponent.y + opponent.height * .25f) * height).toInt()
-            val wingX = (width * .75f).toInt()
-            val wingY = (height * .08f).toInt()
+            assertEquals(dock, retained.exclusion(System.nanoTime()))
+            val x = ((dock.x + dock.width * .5f) * width).toInt()
+            val y = ((dock.y + dock.height * .25f) * height).toInt()
+            val wingX = ((dock.x + (.75f - opponent.x) / opponent.width * dock.width) * width).toInt()
+            val wingY = ((dock.y + (.08f - opponent.y) / opponent.height * dock.height) * height).toInt()
             assertTrue("The earlier clean badge is still displayed", Color.green(shown.getPixel(wingX, wingY)) > 130)
             assertNotEquals("Retained image occupies original calibrated badge", before.getPixel(x, y), shown.getPixel(x, y))
             // Compare within a frame: Android's activity-entry fade changes the
             // whole background between the initial and retained screenshots.
             assertEquals("Nothing is appended below the original badge", shown.getPixel(100, height / 2),
-                shown.getPixel(x, y + (opponent.height * height).toInt()))
+                shown.getPixel(x, y + (dock.height * height).toInt()))
 
-            val frame = CapturedVisualFrame(shown, 1, System.nanoTime(), retainedBadgeRegion = opponent)
-            val calibration = BattleCalibration().copy(opponentTeamInfoRegion = opponent, playerTeamInfoRegion = player,
-                opponentSpeciesNameRegion = opponent, opponentPokeBallsRegion = opponent, opponentShieldsRegion = opponent)
+            val frame = CapturedVisualFrame(shown, 1, System.nanoTime(), retainedBadgeRegion = dock)
+            val calibration = BattleCalibration().copy(opponentTeamInfoRegion = dock, playerTeamInfoRegion = player,
+                opponentSpeciesNameRegion = dock, opponentPokeBallsRegion = dock, opponentShieldsRegion = dock)
             for (crop in listOf(BattleCropContracts.opponentActiveSpeciesText,
                 BattleCropContracts.opponentPokeBalls, BattleCropContracts.opponentShields)) {
                 assertNull("Retained pixels cannot become new ${crop.cropName} testimony", crop.resolve(calibration, frame))
             }
-            assertFalse(frame.canObserve(opponent))
+            assertFalse(frame.canObserve(dock))
             assertTrue(frame.canObserve(player))
             assertTrue(frame.canObserve(AnchorRegion(.2f, .5f, .6f, .05f)))
 

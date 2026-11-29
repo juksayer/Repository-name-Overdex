@@ -21,6 +21,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.overdex.battle.custody.*
 import com.example.overdex.battle.forecast.OpponentEnergyEstimate
+import com.example.overdex.battle.forecast.OpponentEnergyHud
 import com.example.overdex.battle.observation.*
 import com.example.overdex.model.PokemonType
 import com.example.overdex.ui.components.BattleOverlay
@@ -96,8 +97,8 @@ class HudAnnouncementReadDeviceTest {
             p.recordBattleBadgePresent()
             p.showBattleHud(userRequested = true)
             p.beginEnergyForecast("palette-preview")
-            p.setOpponentEnergyEstimate("palette-preview", OpponentEnergyEstimate(
-                "Sneasel", "Snarl", 40, 4, 3, 12, false, false, 0, true))
+            p.setOpponentEnergyHud("palette-preview", OpponentEnergyHud(OpponentEnergyEstimate(
+                "Sneasel", "Snarl", 40, 4, 3, 12, false, false, 0, true)))
             manager = activity.getSystemService(WindowManager::class.java)
             overlay = FrameLayout(activity).apply {
                 setViewTreeLifecycleOwner(activity); setViewTreeViewModelStoreOwner(activity)
@@ -276,8 +277,8 @@ class HudAnnouncementReadDeviceTest {
                 DroidballOverlayPresentation.recordOpponentResources(
                     OpponentBattleResourceCountMeasured(OpponentBattleResource.SHIELDS, 1, 2), 100)
                 DroidballOverlayPresentation.beginEnergyForecast("hud-test")
-                DroidballOverlayPresentation.setOpponentEnergyEstimate("hud-test", OpponentEnergyEstimate(
-                    "Sneasel", "Feint Attack", 40, 5, 3, 10, false, false, 0, false))
+                DroidballOverlayPresentation.setOpponentEnergyHud("hud-test", OpponentEnergyHud(OpponentEnergyEstimate(
+                    "Sneasel", "Feint Attack", 40, 5, 3, 10, false, false, 0, false)))
             }
             val visible = shot("visible")
             assertNotEquals("Wait for badge before drawing", background,

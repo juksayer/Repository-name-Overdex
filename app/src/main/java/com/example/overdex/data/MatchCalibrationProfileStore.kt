@@ -281,7 +281,8 @@ private fun StoredProfile.toProfile(): MatchCalibrationProfile {
         outOfBattleMenuRegion = battleRegions.region("out_of_battle_menu", battleDefaults.outOfBattleMenuRegion),
         matchOutcomeRegion = battleRegions.region("match_outcome", battleDefaults.matchOutcomeRegion),
         rocketVictorySummaryRegion = battleRegions.region("rocket_victory_summary", battleDefaults.rocketVictorySummaryRegion),
-        battleHudRegion = battleRegions.region("battle_hud", battleDefaults.battleHudRegion),
+        battleHudRegion = BattleCalibration.updateBattleHudDefault(
+            battleRegions.region("battle_hud", battleDefaults.battleHudRegion)),
         opponentTrainerHandRegion = battleRegions.region("opponent_trainer_hand", battleDefaults.opponentTrainerHandRegion),
         chargedImpactHpRegion = battleRegions.region("charged_impact_hp", battleDefaults.chargedImpactHpRegion),
         forcedReplacementMessageRegion = battleRegions.region("forced_replacement_message", battleDefaults.forcedReplacementMessageRegion),

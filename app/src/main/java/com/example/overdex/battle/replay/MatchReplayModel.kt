@@ -604,8 +604,13 @@ class MatchReplayModel(
     // timed cry can put the recipient's visible faint at the marker.
     private val playbackKnockouts by lazy {
         presentedKnockouts.map { faint ->
-            if (finishingAttributions.any { it.recipientSide == faint.side &&
-                    it.recipientAppearanceAtNanos == faint.appearanceAtNanos }) return@map faint
+            val link = finishingAttributions.singleOrNull { it.recipientSide == faint.side &&
+                it.recipientAppearanceAtNanos == faint.appearanceAtNanos }
+            if (link != null) {
+                return@map if (link is ReplayFinishingChargeAssociation && link.basis == MatchEndAttackCredit.BASIS &&
+                    link.landingAtNanos > faint.presentationAtNanos)
+                    faint.copy(presentationAtNanos = link.landingAtNanos) else faint
+            }
             val cry = finishingEvidence.faintTiming(faint, null) as? ReplayFaintTiming.Cry ?: return@map faint
             faint.copy(presentationAtNanos = minOf(cry.onset.atNanos, faint.presentationAtNanos), timing = cry)
         }.sortedBy { it.presentationAtNanos }
@@ -867,7 +872,9 @@ class MatchReplayModel(
             }
             else -> knockout?.presentationAtNanos ?: marker.atNanos
         }
-        return marker.copy(atNanos = at, faintTiming = timing, sourceArticleIds = when (timing) {
+        val seekAt = if (link is ReplayFinishingChargeAssociation && link.basis == MatchEndAttackCredit.BASIS &&
+            link.landingAtNanos > link.faintSourceAtNanos) maxOf(at, link.landingAtNanos) else at
+        return marker.copy(atNanos = seekAt, faintTiming = timing, sourceArticleIds = when (timing) {
             is ReplayFaintTiming.Cry -> (marker.sourceArticleIds + timing.onset.articleId).distinct()
             is ReplayFaintTiming.Window -> (marker.sourceArticleIds + listOfNotNull(timing.after?.articleId, timing.by.articleId)).distinct()
             else -> marker.sourceArticleIds

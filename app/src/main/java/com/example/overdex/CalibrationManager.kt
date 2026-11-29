@@ -746,7 +746,8 @@ class CalibrationManager(context: Context) {
             outOfBattleMenuRegion = outOfBattleMenuRegion,
             matchOutcomeRegion = matchOutcomeRegion,
             rocketVictorySummaryRegion = loadExtraRegion("rocket_victory_summary", BattleCalibration().rocketVictorySummaryRegion),
-            battleHudRegion = loadExtraRegion("battle_hud", BattleCalibration.DEFAULT_BATTLE_HUD_REGION),
+            battleHudRegion = BattleCalibration.updateBattleHudDefault(
+                loadExtraRegion("battle_hud", BattleCalibration.DEFAULT_BATTLE_HUD_REGION)),
             opponentTrainerHandRegion = loadExtraRegion("opponent_trainer_hand", BattleCalibration().opponentTrainerHandRegion),
             chargedImpactHpRegion = loadExtraRegion("charged_impact_hp", BattleCalibration().chargedImpactHpRegion),
             forcedReplacementMessageRegion = loadExtraRegion("forced_replacement_message", BattleCalibration().forcedReplacementMessageRegion),

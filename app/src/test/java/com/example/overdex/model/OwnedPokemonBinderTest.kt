@@ -1,5 +1,6 @@
 package com.example.overdex.model
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -24,6 +25,23 @@ class OwnedPokemonBinderTest {
         assertSame(card, favoriteCard)
         assertSame(card, shadowCard)
         assertFalse(OwnedPokemonBinder.SHINY.contains(card))
+    }
+
+    @Test
+    fun `league binders are disjoint cp views and retain all owned`() {
+        val leagueBinders = listOf(OwnedPokemonBinder.LITTLE, OwnedPokemonBinder.GREAT, OwnedPokemonBinder.ULTRA, OwnedPokemonBinder.MASTER)
+        val cases = listOf(
+            9 to null, 10 to OwnedPokemonBinder.LITTLE, 500 to OwnedPokemonBinder.LITTLE,
+            501 to OwnedPokemonBinder.GREAT, 1500 to OwnedPokemonBinder.GREAT,
+            1501 to OwnedPokemonBinder.ULTRA, 2500 to OwnedPokemonBinder.ULTRA,
+            2501 to OwnedPokemonBinder.MASTER, 9999 to OwnedPokemonBinder.MASTER, 10000 to null, null to null,
+        )
+        cases.forEach { (cp, expected) ->
+            val sample = card.copy(cp = cp)
+            assertTrue(OwnedPokemonBinder.ALL.contains(sample))
+            assertEquals(listOfNotNull(expected), leagueBinders.filter { it.contains(sample) })
+        }
+        leagueBinders.forEach { assertEquals(it, OwnedPokemonBinder.fromRouteKey(it.routeKey)) }
     }
 
     @Test

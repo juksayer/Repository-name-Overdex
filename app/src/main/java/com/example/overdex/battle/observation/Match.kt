@@ -301,8 +301,6 @@ class Match(
     @Volatile private var firstIndependentCombatNanos: Long? = null
     private val openingCrySideGate = OpeningCrySideGate()
     val speciesChecks = SpeciesCheckCoordinator { measurement, refs ->
-        if (measurement.status == "OPENED" && measurement.reason in SpeciesCheckCoordinator.VERIFICATION_REASONS)
-            DroidballOverlayPresentation.checkingAppearance(measurement.side, activeSpeciesBySide[measurement.side])
         custody.submitTestimony(SourceId("SPECIES_CHECK_COORDINATOR"), measurement,
             System.currentTimeMillis(), null, refs, System.nanoTime())
     }
@@ -370,13 +368,24 @@ class Match(
                     payload.liveColumns, payload.damageColumns, payload.unmaskedUncertainColumns)) {
                 speciesChecks.verifyAppearance(payload.side, "HP_CONTRADICTION", article.id.value, at)
             }
+            if (payload is com.example.overdex.battle.custody.CompleteHpBarObserved &&
+                payload.side == ActivePokemonSide.OPPONENT && article.evidenceReferences.isNullOrEmpty() &&
+                payload.status == "LIVE_COLOR" && payload.damageColumns == 0 &&
+                (payload.unmaskedUncertainColumns ?: Int.MAX_VALUE) <= payload.interiorColumns / 20 &&
+                payload.liveColumns in 1..payload.interiorColumns &&
+                !speciesChecks.needsNativeBadge(payload.side) &&
+                at >= (activeSpeciesAtBySide[payload.side] ?: Long.MAX_VALUE)) {
+                activeSpeciesBySide[payload.side]?.let { species ->
+                    val percent = ((100 * payload.liveColumns + payload.interiorColumns / 2) / payload.interiorColumns)
+                        .coerceIn(1, 100)
+                    DroidballOverlayPresentation.recordOpponentHp(species, percent, at)
+                }
+            }
         }
         val switchedSide = (payload as? ActivePokemonSpeciesWitnessed)?.let { witnessed ->
             if (speciesChecks.needsNativeBadge(witnessed.side)) return@let null
             if (at < (activeSpeciesAtBySide[witnessed.side] ?: Long.MIN_VALUE)) return@let null
             activeSpeciesAtBySide[witnessed.side] = at
-            if (isSideLocatedSpeciesSource(article.sourceId.id) && !speciesChecks.needsNativeBadge(witnessed.side))
-                DroidballOverlayPresentation.checkingAppearance(witnessed.side, null)
             val prior = activeSpeciesBySide.put(witnessed.side, witnessed.speciesName)
             val rechecked = isSideLocatedSpeciesSource(article.sourceId.id) && speciesChecks.confirmedVerification(witnessed.side, at)
             val budget = appearanceHp.getValue(witnessed.side)
@@ -583,7 +592,7 @@ class Match(
                 }
                 if (name != null && name !in loadedSpecies) {
                     val references = opponentFormReferences.forObservedName(name)
-                    opponentEnergyForecast.registerMoves(name, references.fastMoves)
+                    opponentEnergyForecast.registerMoves(name, references.fastMoves, references.chargedMoves)
                     loadedSpecies += name
                 }
                 when (val move = article.payload) {
@@ -598,7 +607,7 @@ class Match(
         }
         matchScope.launch {
             while (!speciesChecks.isStopped()) {
-                DroidballOverlayPresentation.setOpponentEnergyEstimate(matchId, opponentEnergyForecast.estimate(System.nanoTime()))
+                DroidballOverlayPresentation.setOpponentEnergyHud(matchId, opponentEnergyForecast.hudSnapshot(System.nanoTime()))
                 kotlinx.coroutines.delay(250)
             }
         }

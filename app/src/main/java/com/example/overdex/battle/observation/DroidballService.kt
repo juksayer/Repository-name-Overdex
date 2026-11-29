@@ -765,14 +765,15 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     }
                     if (!registrationMode) {
                         retainedOpponentBadge.update(bitmap, receivedAtNanos, playerBadgePresent, opponentBadgePresent,
-                            opponentBadgeRegion, width, height, badgeScope,
+                            badgeCalibration.opponentTeamInfoRegion, width, height, badgeScope,
                             battleSurfaceEstablished &&
                                 DroidballOverlayPresentation.panelAllowed.value &&
                                 DroidballOverlayPresentation.expanded.value &&
                                 DroidballJourney.state.value.phase == DroidballJourneyPhase.FIELD &&
                                 DroidballOverlayPresentation.mode.value == DroidballOverlayMode.BATTLE_HUD &&
                                 DroidballOverlayPresentation.battleBadgeSeen.value,
-                            footprint?.window, DroidballOverlayPresentation.opponentBadgeContent.value)
+                            footprint?.window, DroidballOverlayPresentation.opponentBadgeContent.value,
+                            nativeRegion = opponentBadgeRegion)
                     }
                     val capturedAtMonotonicTimeNanos = receivedAtNanos
                     lastPublishedFrameNanos?.let { previous ->
@@ -1104,8 +1105,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 val window = com.example.overdex.model.AnchorRegion(location[0].toFloat() / bounds.width(),
                     location[1].toFloat() / bounds.height(), view.width.toFloat() / bounds.width(),
                     view.height.toFloat() / bounds.height())
-                // Only the rounded, unlettered shoulders overlap the native resource row.
-                val inset = if (overlayAnchoredToBattleHud)
+                // Use the full HUD footprint for a panel docked below the badge.
+                val overlapsBadge = window.y < badgeCalibration.opponentTeamInfoRegion.let { it.y + it.height }
+                val inset = if (overlayAnchoredToBattleHud && overlapsBadge)
                     com.example.overdex.ui.components.BattleHudBadgeStyle.cornerPx(view.width.toFloat())
                         .coerceAtMost(view.height / 2f) / bounds.height() else 0f
                 OverlayFootprint(window, window.copy(y = window.y + inset, height = window.height - inset))
@@ -1331,13 +1333,13 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     }
 
     private fun moveOverlayBy(deltaX: Float, deltaY: Float) {
-        if (overlayAnchoredToBattleHud || overlayJourneyTravel) return
-        val view = overlayView ?: return
-        val params = overlayParams ?: return
         if (registrationMode && registrationController.bulkMode) {
             clampBulkImportHud(deltaX.toInt(), deltaY.toInt())
             return
         }
+        if (overlayAnchoredToBattleHud || overlayJourneyTravel) return
+        val view = overlayView ?: return
+        val params = overlayParams ?: return
         params.x += deltaX.toInt()
         params.y += deltaY.toInt()
         // The expanded panel centers the body above itself. Keep the body
@@ -1466,8 +1468,12 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val width = bounds.width()
         val height = bounds.height()
         val region = activeHudRegion
-        val useWindowAnchor = layout === draggedBattleHudLayout ||
-            region == com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION
+        val usesDefaultRegion = region == com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION
+        if (usesDefaultRegion && layout.windowX == null && layout.windowY == null) {
+            return BattleHudOverlayGeometry.defaultPanelBox(width, height, (region.height * height).roundToInt(),
+                badgeCalibration, resources.displayMetrics.density)
+        }
+        val useWindowAnchor = layout === draggedBattleHudLayout || usesDefaultRegion
         val left = if (useWindowAnchor) layout.windowX else null
         val top = if (useWindowAnchor) layout.windowY?.let {
             BattleHudOverlayGeometry.windowTopForSavedSeam(it, width) + screenOffsetY

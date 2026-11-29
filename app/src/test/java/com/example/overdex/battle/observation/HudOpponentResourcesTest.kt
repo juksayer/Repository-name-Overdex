@@ -2,6 +2,7 @@ package com.example.overdex.battle.observation
 
 import com.example.overdex.battle.custody.OpponentBattleResource
 import com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured
+import com.example.overdex.battle.forecast.OpponentEnergyHud
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -43,13 +44,13 @@ class HudOpponentResourcesTest {
             "Sealeo", "Water Gun", 40, 10, 2, 20, false, false, 0, false)
         DroidballOverlayPresentation.beginEnergyForecast("old")
         DroidballOverlayPresentation.beginEnergyForecast("new")
-        DroidballOverlayPresentation.setOpponentEnergyEstimate("old", old)
-        assertNull(DroidballOverlayPresentation.opponentEnergyEstimate.value)
-        DroidballOverlayPresentation.setOpponentEnergyEstimate("new", old.copy(energy = 10))
-        assertEquals(10, DroidballOverlayPresentation.opponentEnergyEstimate.value!!.energy)
+        DroidballOverlayPresentation.setOpponentEnergyHud("old", OpponentEnergyHud(old, setOf("VAPOREON")))
+        assertEquals(OpponentEnergyHud(), DroidballOverlayPresentation.opponentEnergyHud.value)
+        DroidballOverlayPresentation.setOpponentEnergyHud("new", OpponentEnergyHud(old.copy(energy = 10)))
+        assertEquals(10, DroidballOverlayPresentation.opponentEnergyHud.value.active!!.energy)
         DroidballOverlayPresentation.reset()
-        DroidballOverlayPresentation.setOpponentEnergyEstimate("new", old)
-        assertNull(DroidballOverlayPresentation.opponentEnergyEstimate.value)
+        DroidballOverlayPresentation.setOpponentEnergyHud("new", OpponentEnergyHud(old))
+        assertEquals(OpponentEnergyHud(), DroidballOverlayPresentation.opponentEnergyHud.value)
     }
     @Test fun `retained counts accept newer readings and reset for the next match`() {
         DroidballOverlayPresentation.reset()

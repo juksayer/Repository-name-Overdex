@@ -4,6 +4,7 @@ import com.example.overdex.data.BattleCalibration
 import com.example.overdex.data.HudMoveAppearance
 import com.example.overdex.data.ODXFiAppearancePreferences
 import com.example.overdex.battle.BattleSpeciesDisplay
+import com.example.overdex.battle.forecast.opponentEnergySpeciesKey
 
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.draw.drawWithContent
@@ -38,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.overdex.battle.observation.BattleHudLayout
@@ -58,9 +60,6 @@ import kotlin.math.roundToInt
 /** Geometry shared by the floating window and its Compose content. */
 internal object BattleHudOverlayGeometry {
     private const val REFERENCE_WIDTH = 1080f
-    private const val REFERENCE_HEIGHT = 2400f
-    private const val OPPONENT_BADGE_LEFT = 645f
-    private const val OPPONENT_BADGE_BOTTOM = 350f
     private const val OPPONENT_BADGE_WIDTH = 415f
 
     // The vector's equatorial band begins at 10.5/24 of its 48dp field body.
@@ -69,16 +68,6 @@ internal object BattleHudOverlayGeometry {
     const val DROIDBALL_BOTTOM_BODY_DP = 27f
     const val DROIDBALL_BUTTON_UNDERBITE_DP = 3f
     const val DROIDBALL_BOTTOM_HALF_DP = DROIDBALL_BOTTOM_BODY_DP + DROIDBALL_BUTTON_UNDERBITE_DP
-
-    fun panelLeftPx(displayWidth: Int): Int =
-        (displayWidth * OPPONENT_BADGE_LEFT / REFERENCE_WIDTH).roundToInt()
-
-    fun panelTopPx(displayHeight: Int): Int =
-        (displayHeight * OPPONENT_BADGE_BOTTOM / REFERENCE_HEIGHT).roundToInt()
-
-    /** Window Y that places the panel's top edge directly against the GO badge. */
-    fun attachedPanelWindowTopPx(displayHeight: Int, windowScreenOffsetY: Int): Int =
-        (panelTopPx(displayHeight) - windowScreenOffsetY).coerceAtLeast(0)
 
     /**
      * The editor may move the HUD above its default badge seam. Only the actual
@@ -93,16 +82,35 @@ internal object BattleHudOverlayGeometry {
 
     data class PanelBox(val left: Int, val top: Int, val width: Int, val height: Int)
 
+    private fun protectedRegions(calibration: BattleCalibration) = with(calibration) {
+        listOf(playerTeamInfoRegion, playerPokeBallsRegion, playerShieldsRegion,
+            opponentTeamInfoRegion, opponentPokeBallsRegion, opponentShieldsRegion,
+            announcementRegion, qteProgressTextRegion)
+    }
+
+    fun defaultPanelBox(displayWidth: Int, displayHeight: Int, height: Int,
+                        calibration: BattleCalibration, density: Float): PanelBox {
+        val badge = calibration.opponentTeamInfoRegion
+        val left = (badge.x * displayWidth).roundToInt()
+        val right = ((badge.x + badge.width) * displayWidth).roundToInt()
+        val top = ((badge.y + badge.height) * displayHeight).roundToInt() + 1
+        val clearance = protectedRegions(calibration).filter { region ->
+            (region.x + region.width) * displayWidth > left && region.x * displayWidth < right &&
+                (region.y + region.height) * displayHeight > top
+        }.minOfOrNull { region -> kotlin.math.floor(region.y * displayHeight).toInt() - top - 1 }
+            ?: (displayHeight - top)
+        if (left >= 0 && right in (left + 1)..displayWidth && clearance >= (40f * displayHeight / 2400f).roundToInt())
+            return PanelBox(left, top, right - left, minOf(height, clearance))
+        // A customized text or counter crop may leave no usable dock.
+        return panelBox(displayWidth, displayHeight, left, top, right - left, height, calibration, density)
+    }
+
     /** Fit the entire calibrated box in a clear band, independently of which rows are showing. */
     fun panelBox(displayWidth: Int, displayHeight: Int, left: Int, top: Int, width: Int, height: Int,
                  calibration: BattleCalibration, density: Float): PanelBox {
         // Team badges and their resource crops can be calibrated separately. Protect
         // both sides so a saved window or a manual drag cannot cover the native counts.
-        val protected = with(calibration) {
-            listOf(playerTeamInfoRegion, playerPokeBallsRegion, playerShieldsRegion,
-                opponentTeamInfoRegion, opponentPokeBallsRegion, opponentShieldsRegion,
-                announcementRegion, qteProgressTextRegion)
-        }
+        val protected = protectedRegions(calibration)
         val w = width.coerceIn(1, displayWidth)
         val x = left.coerceIn(0, displayWidth - w)
         // A box placed at the opponent seam can interlock with its lower corners.
@@ -379,7 +387,11 @@ private fun OverlayPanel(
     // Match the calibrated opponent badge exactly at every display width.
     val teamInfoWidth = with(LocalDensity.current) { panelWidthPx.toDp() }
     val density = LocalDensity.current
-    val (rosterTop, rosterBottom) = BattleHudBadgeStyle.rosterPadding(panelWidthPx.toFloat(), density.density)
+    val (naturalTop, rosterBottom) = BattleHudBadgeStyle.rosterPadding(panelWidthPx.toFloat(), density.density)
+    val available = with(density) { maxBattlePanelHeightPx?.toDp() }
+    val compact = available != null && available < with(density) { naturalTop.toDp() } + 49.dp
+    val rosterTop = if (compact) 0f else naturalTop
+    val rosterHeight = if (compact) (requireNotNull(available) - 13.dp).coerceIn(14.dp, 30.dp) else 36.dp
     val scroll = rememberScrollState()
     Column(
         modifier = Modifier.width(teamInfoWidth).then(if (maxBattlePanelHeightPx == null) Modifier else
@@ -392,8 +404,8 @@ private fun OverlayPanel(
         horizontalAlignment = Alignment.End,
     ) {
         if (isBattleHud) {
-            val forecast by DroidballOverlayPresentation.opponentEnergyEstimate.collectAsState()
-            val estimate = forecast?.takeIf { it.speciesName.equals(opponentMoves?.speciesName, ignoreCase = true) }
+            val forecast by DroidballOverlayPresentation.opponentEnergyHud.collectAsState()
+            val estimate = forecast.active?.takeIf { it.speciesName.equals(opponentMoves?.speciesName, ignoreCase = true) }
             val moveLabels = remember(opponentMoves) {
                 BattleHudMoveLabels.forPool(opponentMoves?.let { pool ->
                     (pool.fastMoves + pool.chargedMoves).map { it.name }
@@ -402,24 +414,27 @@ private fun OverlayPanel(
             // Preserve only the panel's outside padding. The three stock-like
             // inactive cards share their edges so every available pixel can
             // belong to the sprites.
-            Column(Modifier.fillMaxWidth().battleHudBadgeBackground()
-                .padding(start = 8.dp, end = 8.dp, top = with(density) { rosterTop.toDp() }, bottom = with(density) { rosterBottom.toDp() })) {
+            Column(Modifier.fillMaxWidth()
+                .then(if (compact) Modifier.background(BattleHudBadgeStyle.background, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
+                    else Modifier.battleHudBadgeBackground())
+                .padding(start = 8.dp, end = 8.dp, top = with(density) { rosterTop.toDp() }, bottom = if (compact) 0.dp else with(density) { rosterBottom.toDp() })) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     repeat(3) { index ->
                         val observed = opponentSpecies.getOrNull(index)
                         val reported = observed != null && com.example.overdex.battle.inference.TeamLossResolver.speciesKey(observed.speciesName) in trainerFaints
-                        OpponentSpeciesCell(observed, reported) {
+                        val benchReady = observed != null && !observed.isProvisional &&
+                            opponentEnergySpeciesKey(observed.speciesName) in forecast.readyBench
+                        OpponentSpeciesCell(observed, reported, benchReady, rosterHeight) {
                             if (observed != null && !observed.isFainted)
                                 DroidballOverlayPresentation.toggleTrainerFaintReminder(observed.speciesName)
                         }
                     }
                 }
             }
-            // Charge toasts and QTE grades use this same screen territory. Yield
-            // the entire lower section while that source-bounded phase is active;
-            // the native window shrinks and its capture footprint follows suit.
-            // Keep the roster header and its calibrated seam stable.
-            if (!chargeTextProtected) Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp),
+            // The live window is measured into a clear band before any frame
+            // is read. Keep the list stable there through the charge sequence.
+            // Unbounded diagnostic overlays still use the phase protection.
+            if (maxBattlePanelHeightPx != null || !chargeTextProtected) Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.End) {
                 if (opponentMoves != null) {
                     val context = LocalContext.current
@@ -458,7 +473,10 @@ private fun OverlayPanel(
 }
 
 @Composable
-private fun RowScope.OpponentSpeciesCell(species: ObservedOpponentSpecies?, trainerReminder: Boolean = false, onClick: () -> Unit = {}) {
+private fun RowScope.OpponentSpeciesCell(
+    species: ObservedOpponentSpecies?, trainerReminder: Boolean, benchReady: Boolean,
+    height: Dp, onClick: () -> Unit,
+) {
     val context = LocalContext.current
     val assets = context.assets
     val spriteUrl = remember(assets, species?.speciesId) {
@@ -472,7 +490,7 @@ private fun RowScope.OpponentSpeciesCell(species: ObservedOpponentSpecies?, trai
         }
     }
     Box(
-        modifier = Modifier.weight(1f).height(36.dp)
+        modifier = Modifier.weight(1f).height(height)
             .clickable(enabled = species != null && !species.isFainted, role = Role.Button, onClick = onClick)
             .background(Color(0x18005E5B), RoundedCornerShape(6.dp))
             .border(1.dp, Color(0x55005E5B), RoundedCornerShape(6.dp)),
@@ -485,13 +503,29 @@ private fun RowScope.OpponentSpeciesCell(species: ObservedOpponentSpecies?, trai
             AsyncImage(
                 model = spriteRequest,
                 contentDescription = "${BattleSpeciesDisplay.name(species.speciesName)} sprite",
-                modifier = Modifier.size(33.dp).alpha(if (species.isFainted || trainerReminder) 0.35f else 1f)
+                modifier = Modifier.size(minOf(33.dp, height)).alpha(if (species.isFainted || trainerReminder) 0.35f else 1f)
                     .semantics { stateDescription = when { species.isFainted -> "Fainted"; trainerReminder -> "Trainer marked fainted; tap to undo"; else -> "Not fainted; tap to mark" } },
                 contentScale = ContentScale.Fit,
                 colorFilter = if (species.isFainted || trainerReminder) {
                     ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
                 } else null
             )
+        }
+        if (!trainerReminder && species?.isFainted == false) {
+            if (benchReady) {
+                Text("≈⚡", color = Color(0xFFFFDC73), fontSize = 9.sp, lineHeight = 10.sp,
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .background(Color.Black.copy(alpha = .85f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 2.dp)
+                        .clearAndSetSemantics { contentDescription = "Estimated Charged Move ready on the bench" })
+            }
+            species.lastHpPercent?.let { percent ->
+                Text("~$percent%", color = Color.White, fontSize = 9.sp, lineHeight = 10.sp,
+                    modifier = Modifier.align(Alignment.BottomEnd)
+                        .background(Color.Black.copy(alpha = .8f), RoundedCornerShape(3.dp))
+                        .padding(horizontal = 2.dp)
+                        .semantics { stateDescription = "Last measured HP approximately $percent percent" })
+            }
         }
         if (species?.isFainted == true || trainerReminder) {
             Text(

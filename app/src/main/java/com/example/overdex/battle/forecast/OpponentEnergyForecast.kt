@@ -23,6 +23,13 @@ data class OpponentEnergyEstimate(
     val moveIdentified: Boolean,
 )
 
+internal data class OpponentEnergyHud(
+    val active: OpponentEnergyEstimate? = null,
+    val readyBench: Set<String> = emptySet(),
+)
+
+internal fun opponentEnergySpeciesKey(name: String) = name.uppercase().filter(Char::isLetterOrDigit)
+
 /**
  * Perfect-play hypothesis, reconciled against source-time events. Rebuild this
  * small projection when late observations or a better move identity arrive;
@@ -41,6 +48,7 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
     // Stable source-time order is maintained only when semantic evidence arrives.
     private val events = mutableListOf<Event>()
     private val moves = mutableMapOf<String, List<Move>>()
+    private val lowestChargeCosts = mutableMapOf<String, Int>()
     private val candidates = mutableMapOf<String, Set<String>>()
     private val identities = mutableMapOf<String, Pair<Long, FastMoveIdentified>>()
     private val hpHistories = ActivePokemonSide.entries.associateWith { LiveVerifiedHpFaintHistory(it, onRebuild, faintHistoryCache) }.toMutableMap()
@@ -65,8 +73,10 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         if (projection?.let { changedFrom <= it.lastEventAt } == true) projection = null
     }
 
-    @Synchronized fun registerMoves(species: String, available: List<Move>) {
+    @Synchronized fun registerMoves(species: String, available: List<Move>, charged: List<Move> = emptyList()) {
         val id = key(species)
+        val cost = charged.asSequence().filter { !it.isFast && it.energy in 1..100 }.minOfOrNull { it.energy }
+        if (cost != null) lowestChargeCosts[id] = cost
         val eligible = available.filter { it.isFast && (it.turns ?: 0) > 0 && it.energy > 0 }
         if (moves[id] == eligible) return
         moves[id] = eligible
@@ -118,7 +128,7 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
     }
 
     @Synchronized fun reset() {
-        events.clear(); eventIds.clear(); moves.clear(); candidates.clear(); identities.clear()
+        events.clear(); eventIds.clear(); moves.clear(); lowestChargeCosts.clear(); candidates.clear(); identities.clear()
         selectedMoves.clear(); projection = null
         projectionBuilds = 0L; eventsApplied = 0L
         battlefield.clear()
@@ -161,7 +171,14 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         return low
     }
 
-    @Synchronized fun estimate(now: Long): OpponentEnergyEstimate? {
+    @Synchronized fun estimate(now: Long): OpponentEnergyEstimate? = project(now).estimate(now)
+
+    @Synchronized internal fun hudSnapshot(now: Long): OpponentEnergyHud {
+        val state = project(now)
+        return OpponentEnergyHud(state.estimate(now), state.readyBench())
+    }
+
+    private fun project(now: Long): Projection {
         val limit = eventLimit(now)
         val state = projection?.takeIf { it.processedEvents <= limit }
             ?: Projection().also { projection = it; projectionBuilds++ }
@@ -172,11 +189,12 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
             state.lastEventAt = event.at
             eventsApplied++
         }
-        return state.estimate(now)
+        return state
     }
 
     private data class Balance(var energy: Int = 0, var expected: Int = 0, var observed: Int = 0,
-                               var activeNanos: Long = 0, var unexplained: Int = 0, var fainted: Boolean = false)
+                               var activeNanos: Long = 0, var unexplained: Int = 0, var fainted: Boolean = false,
+                               var lowestObservedChargeCost: Int? = null)
 
     /**
      * Evidence-derived state stops at the last semantic event, never at a HUD
@@ -295,6 +313,8 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
                         val b = balance(p.speciesName)
                         b.unexplained += (p.energyCost - b.energy).coerceAtLeast(0)
                         b.energy = (b.energy - p.energyCost).coerceAtLeast(0)
+                        if (p.energyCost in 1..100)
+                            b.lowestObservedChargeCost = minOf(b.lowestObservedChargeCost ?: p.energyCost, p.energyCost)
                     }
                 }
                 is FastMoveUseObserved -> {
@@ -334,6 +354,15 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
                 else -> Unit
             }
         }
+        fun readyBench(): Set<String> {
+            if (ended) return emptySet()
+            val current = active?.let(::key)
+            return balances.entries.mapNotNullTo(mutableSetOf()) { (species, balance) ->
+                val cost = balance.lowestObservedChargeCost ?: lowestChargeCosts[species]
+                species.takeIf { species != current && !balance.fainted && cost != null && balance.energy >= cost }
+            }
+        }
+
         fun estimate(now: Long): OpponentEnergyEstimate? {
             val name = active ?: return null
             val move = chosenMove(name) ?: return null
@@ -357,6 +386,6 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         }
     }
 
-    private fun key(value: String) = value.uppercase().filter(Char::isLetterOrDigit)
+    private fun key(value: String) = opponentEnergySpeciesKey(value)
     private companion object { const val TURN_NANOS = 500_000_000L }
 }

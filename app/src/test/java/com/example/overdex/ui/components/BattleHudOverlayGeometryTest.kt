@@ -7,22 +7,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BattleHudOverlayGeometryTest {
-    @Test
-    fun `matches measured opponent badge on reference display`() {
-        assertEquals(645, BattleHudOverlayGeometry.panelLeftPx(1080))
-        assertEquals(350, BattleHudOverlayGeometry.panelTopPx(2400))
-        assertEquals(350, BattleHudOverlayGeometry.attachedPanelWindowTopPx(2400, 0))
-        assertEquals(250, BattleHudOverlayGeometry.attachedPanelWindowTopPx(2400, 100))
-        assertEquals(415, BattleHudOverlayGeometry.panelWidthPx(1080))
-    }
-
-    @Test
-    fun `scales badge anchor and width together`() {
-        assertEquals(1290, BattleHudOverlayGeometry.panelLeftPx(2160))
-        assertEquals(700, BattleHudOverlayGeometry.panelTopPx(4800))
-        assertEquals(700, BattleHudOverlayGeometry.attachedPanelWindowTopPx(4800, 0))
-        assertEquals(500, BattleHudOverlayGeometry.attachedPanelWindowTopPx(4800, 200))
-        assertEquals(830, BattleHudOverlayGeometry.panelWidthPx(2160))
+    @Test fun `default window starts one pixel below the complete opponent badge`() {
+        val calibration = BattleCalibration()
+        val badge = calibration.opponentTeamInfoRegion
+        assertEquals(645f, badge.x * 1080, .01f)
+        assertEquals(1060f, (badge.x + badge.width) * 1080, .01f)
+        assertEquals(225f, badge.y * 2400, .01f)
+        assertEquals(350f, (badge.y + badge.height) * 2400, .01f)
+        assertEquals(BattleHudOverlayGeometry.PanelBox(645, 351, 415, 80),
+            BattleHudOverlayGeometry.defaultPanelBox(1080, 2400, 432, calibration, 3f))
+        assertEquals(BattleHudOverlayGeometry.PanelBox(1290, 701, 830, 162),
+            BattleHudOverlayGeometry.defaultPanelBox(2160, 4800, 864, calibration, 6f))
     }
 
     @Test
@@ -56,6 +51,21 @@ class BattleHudOverlayGeometryTest {
         }
         val custom = BattleHudOverlayGeometry.panelBox(1080, 2400, 780, 960, 280, 350, calibration, 3f)
         assertEquals(BattleHudOverlayGeometry.PanelBox(780, 960, 280, 350), custom)
+    }
+
+    @Test fun `default position attaches to the calibrated opponent badge`() {
+        val calibration = BattleCalibration(
+            opponentTeamInfoRegion = AnchorRegion(.60f, .06f, .38f, .06f),
+            opponentShieldsRegion = AnchorRegion(.70f, .085f, .08f, .02f),
+            opponentPokeBallsRegion = AnchorRegion(.82f, .085f, .15f, .02f),
+            announcementRegion = AnchorRegion(.07f, .22f, .86f, .04f),
+            qteProgressTextRegion = AnchorRegion(.12f, .28f, .76f, .05f),
+        )
+        val box = BattleHudOverlayGeometry.defaultPanelBox(1080, 2400, 432, calibration, 3f)
+        assertEquals(648, box.left)
+        assertEquals(410, box.width)
+        assertEquals(289, box.top)
+        assertTrue(box.top + box.height < 528)
     }
 
     @Test fun `Moondrop roster and move labels lift inside the badge-safe window`() {

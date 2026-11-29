@@ -17,11 +17,32 @@ data class DetailPageRead(val isDetailPage: Boolean, val fields: List<DetailFiel
 internal fun textKey(text: String): String = text.uppercase(Locale.ROOT)
     .replace("♀", "F").replace("♂", "M").filter(Char::isLetterOrDigit)
 
+private val registrationNameNoise = setOf("HP", "WEIGHT", "HEIGHT", "FAVORITE", "TAG", "TAGS", "LUCKYPOKEMON")
+
+internal fun isRegistrationNameNoise(key: String): Boolean = key.replace('É', 'E') in registrationNameNoise
+
+internal fun registrationTitle(text: String): String =
+    text.trimEnd { it.isWhitespace() || it in "/|♂♀" }.trimStart()
+
+private val moveDamage = Regex("\\s+[0-9]+(?:\\s*\\+\\s*[0-9]+)?\\s*$")
+private val moveShadowBonus = Regex("(?i)\\s+shadow\\s+bonus.*$")
+private val icePrefix = Regex("^(?:[IL1]CE|IC[E3])")
+
+internal fun registrationMoveName(line: DetailTextLine, names: Map<String, String>): String? {
+    val key = textKey(line.text.replace(moveShadowBonus, "").replace(moveDamage, ""))
+    if (key.isEmpty()) return null
+    names[key]?.let { return it }
+    // The leading circular type icon is sometimes transcribed as part of the move.
+    val withoutIcon = if (line.left < .22f && key.first() in setOf('O', '0')) key.drop(1) else key
+    val keys = setOf(withoutIcon, withoutIcon.replaceFirst(icePrefix, "ICE"))
+    return keys.mapNotNull(names::get).singleOrNull()
+}
+
 /** Reference identities and moves, including the undirected candy/evolution family. */
 class RegistrationCatalogue(val species: List<Pokemon>) {
     val byName = species.associateBy { textKey(it.name) }
-    val fastMoves = species.flatMap { it.fastMoves }.map { it.name }.distinctBy(::textKey)
-    val chargedMoves = species.flatMap { it.chargedMoves }.map { it.name }.distinctBy(::textKey)
+    val fastMoves = species.flatMap { it.fastMoves }.map { it.name }.associateBy(::textKey)
+    val chargedMoves = species.flatMap { it.chargedMoves }.map { it.name }.associateBy(::textKey)
     private val links = mutableMapOf<String, MutableSet<String>>()
 
     init {
@@ -50,7 +71,7 @@ class RegistrationCatalogue(val species: List<Pokemon>) {
 
 /** Finds semantic fields in the current viewport. No fixed Y positions survive a scroll. */
 class DetailPageReader(private val catalogue: RegistrationCatalogue) {
-    fun read(input: List<DetailTextLine>): DetailPageRead {
+    fun read(input: List<DetailTextLine>, requirePageAnchor: Boolean = true): DetailPageRead {
         val lines = input.filter { it.text.isNotBlank() }.sortedBy { it.top }
         val keys = lines.map { textKey(it.text) }
         val hp = lines.firstOrNull { HP.containsMatchIn(it.text) }
@@ -58,13 +79,14 @@ class DetailPageReader(private val catalogue: RegistrationCatalogue) {
         val detailAnchor = hp != null && keys.any { it in setOf("WEIGHT", "HEIGHT") } ||
             candy.isNotEmpty() && keys.any { it.startsWith("POWERUP") || it.startsWith("EVOLVE") || it.startsWith("PURIFY") } ||
             keys.any { it in setOf("GYMSRAIDS", "GYMSANDRAIDS", "TRAINERBATTLES") || it.startsWith("NEWATTACK") }
-        if (!detailAnchor) return DetailPageRead(false, emptyList())
+        if (requirePageAnchor && !detailAnchor) return DetailPageRead(false, emptyList())
 
         val fields = mutableListOf<DetailFieldRead>()
         fun add(field: String, value: String, line: DetailTextLine) { fields += DetailFieldRead(field, value, line) }
 
         // CP above the name/HP is the specimen's CP. Power-up previews and costs are not CP.
         if (hp != null) {
+            add("HP", hp.text.trim(), hp)
             lines.firstOrNull { it.bottom < hp.top && CP.matches(it.text.trim()) }?.let { line ->
                 val digits = CP.matchEntire(line.text.trim())?.groupValues?.get(1)
                     ?.uppercase(Locale.ROOT)?.replace('O', '0')?.replace('I', '1')?.replace('L', '1')
@@ -74,8 +96,8 @@ class DetailPageReader(private val catalogue: RegistrationCatalogue) {
                 it.bottom <= hp.top && hp.top - it.bottom < 0.15f &&
                     (it.left + it.right) / 2 in 0.2f..0.8f &&
                     it.text.any(Char::isLetter) && !CP.matches(it.text.trim()) &&
-                    textKey(it.text) !in HEADER_NOISE
-            }.maxByOrNull { it.bottom }?.let { add("TITLE", it.text.trim().removeSuffix("♂").removeSuffix("♀").trim(), it) }
+                    !isRegistrationNameNoise(textKey(it.text))
+            }.maxByOrNull { it.bottom }?.let { add("TITLE", registrationTitle(it.text), it) }
         }
 
         candy.forEach { line ->
@@ -94,6 +116,7 @@ class DetailPageReader(private val catalogue: RegistrationCatalogue) {
             val target = key.removePrefix("EVOLVESINTO").removePrefix("EVOLVETO")
             if (target != key) catalogue.byName[target]?.let { add("EVOLUTION", it.name, line) }
             if (key.startsWith("PURIFY") || key.contains("SHADOWBONUS")) add("SHADOW", "true", line)
+            if (key == "PURIFIED" || key.contains("PURIFIEDBONUS")) add("STATUS", "purified", line)
             if (key.startsWith("NEWATTACK")) add("MOVES_END", "true", line)
         }
 
@@ -121,17 +144,8 @@ class DetailPageReader(private val catalogue: RegistrationCatalogue) {
         lines.filter { line ->
             (hp == null || line.top > hp.bottom) && (moveHeading == null || line.top > moveHeading)
         }.forEach { line ->
-            // The trailing damage number may share a line with a move. Match whole names;
-            // never search arbitrary substrings (e.g. Return inside a button caption).
-            val candidate = line.text.replace(Regex("(?i)\\s+shadow\\s+bonus.*$"), "")
-                .replace(Regex("\\s+[0-9]+(?:\\s*\\+\\s*[0-9]+)?\\s*$"), "").trim()
-            val key = textKey(candidate)
-            // The round type badge can become an attached O/0 in ML Kit's line
-            // (observed as "OIncinerate"). Only remove that one leading glyph in
-            // the left icon column, and only when the remainder is an exact move.
-            val keysToMatch = setOf(key) + if (line.left < 0.22f && key.firstOrNull() in setOf('O', '0')) setOf(key.drop(1)) else emptySet()
-            catalogue.fastMoves.singleOrNull { textKey(it) in keysToMatch }?.let { add("FAST", it, line) }
-            catalogue.chargedMoves.singleOrNull { textKey(it) in keysToMatch }?.let { add("CHARGED", it, line) }
+            registrationMoveName(line, catalogue.fastMoves)?.let { add("FAST", it, line) }
+            registrationMoveName(line, catalogue.chargedMoves)?.let { add("CHARGED", it, line) }
         }
         return DetailPageRead(true, fields.distinctBy { it.field to it.value })
     }
@@ -139,6 +153,5 @@ class DetailPageReader(private val catalogue: RegistrationCatalogue) {
     companion object {
         private val CP = Regex("(?i)^CP\\s*([0-9OIl]{2,5})$")
         private val HP = Regex("(?i)\\d+\\s*/\\s*\\d+\\s*HP|HP\\s*\\d+\\s*/\\s*\\d+")
-        private val HEADER_NOISE = setOf("HP", "WEIGHT", "HEIGHT", "FAVORITE", "TAG", "TAGS")
     }
 }

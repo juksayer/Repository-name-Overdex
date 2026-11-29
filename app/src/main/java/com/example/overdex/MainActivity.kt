@@ -1433,7 +1433,7 @@ fun PokedexApp(
                 com.example.overdex.ui.screens.AddPokemonScreen(viewModel, filterSettings, { filterSettings = it },
                     onManual = { viewModel.stopGuidedRegistration(); navController.navigate("add_pokemon_wizard") },
                     onGoImport = { start -> navController.navigate("team_import?autoScan=$start") { launchSingleTop = true } },
-                    onBulkImport = { navController.navigate("team_import?autoScan=true&bulk=true") { launchSingleTop = true } },
+                    onBulkImport = { start -> navController.navigate("team_import?autoScan=$start&bulk=true") { launchSingleTop = true } },
                     onTools = { viewModel.stopGuidedRegistration(); navController.navigate("guided_registration") },
                     onBack = { navController.debugPopBackStack() },
                 )

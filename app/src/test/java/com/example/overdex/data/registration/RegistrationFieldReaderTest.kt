@@ -98,6 +98,27 @@ class RegistrationFieldReaderTest {
         assertTrue(read("SizeLabel", "Candy XL").fields.isEmpty())
         assertTrue(read("ShinyIndicator", "Pikachu").fields.isEmpty())
     }
+    @Test fun `pencil marks do not become part of the pokemon name`() {
+        val page = DetailPageReader(catalogue)
+        for (title in listOf("Pikachu /", "Pikachu|", "Pikachu / | ")) {
+            val targeted = read("SpeciesName", title)
+            assertEquals("Pikachu", targeted.fields.single().value)
+            assertEquals(title, targeted.fields.single().line.text)
+            val full = page.read(listOf(line(title, .30f), line("85/85 HP", .34f), line("WEIGHT", .40f)))
+            assertEquals("Pikachu", full.fields.single { it.field == "TITLE" }.value)
+        }
+    }
+
+    @Test fun `an explicit move scan repairs ice glyphs in a scrolled viewport`() {
+        val iceBeam = Move("Ice Beam", PokemonType.ICE, 90, 55, false)
+        val iceCatalogue = RegistrationCatalogue(listOf(species.copy(chargedMoves = listOf(iceBeam))))
+        val page = DetailPageReader(iceCatalogue)
+        val lines = listOf(line("0lce Beam 90"), line("Ice energy"))
+        assertFalse(page.read(lines).isDetailPage)
+        assertEquals("Ice Beam", page.read(lines, requirePageAnchor = false).fields.single().value)
+        assertEquals("Ice Beam", RegistrationFieldReader(iceCatalogue).read("ChargedMoveRowA", lines).fields.single().value)
+    }
+
     @Test fun `one layout contains one fast move box and both charged move slots`() {
         val ids = RegistrationFields.regions.map { it.id }
         assertEquals(ids.size, ids.distinct().size)

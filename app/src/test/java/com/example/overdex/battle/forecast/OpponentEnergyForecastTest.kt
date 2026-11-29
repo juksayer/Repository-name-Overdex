@@ -88,6 +88,23 @@ class OpponentEnergyForecastTest {
         assertEquals(18, f.estimate(nanos(11.0))!!.energy)
     }
 
+    @Test fun `bench readiness uses banked energy and clears when active spent or fainted`() {
+        val f = engine(water)
+        val bodySlam = Move("Body Slam", PokemonType.NORMAL, 60, 35, false)
+        f.registerMoves("Sealeo", listOf(water), listOf(bodySlam))
+        assertTrue(f.hudSnapshot(nanos(6.0)).readyBench.isEmpty())
+        f.add("switch", 6.0, ActivePokemonSpeciesWitnessed(opponent, "Vaporeon"))
+        assertEquals(setOf("SEALEO"), f.hudSnapshot(nanos(10.0)).readyBench)
+        f.add("back", 11.0, ActivePokemonSpeciesWitnessed(opponent, "Sealeo"))
+        assertTrue(f.hudSnapshot(nanos(11.0)).readyBench.isEmpty())
+        f.add("spend", 11.0, ChargedMoveEnergySpent(opponent, "Sealeo", bodySlam.name, 35, "ANNOUNCEMENT"))
+        f.add("switch-again", 12.0, ActivePokemonSpeciesWitnessed(opponent, "Vaporeon"))
+        assertTrue(f.hudSnapshot(nanos(12.0)).readyBench.isEmpty())
+        // Late faint evidence can still revise the old bench state.
+        f.add("faint", 6.25, ActivePokemonFaintedWitnessed(opponent, "Sealeo"))
+        assertTrue(f.hudSnapshot(nanos(10.0)).readyBench.isEmpty())
+    }
+
     @Test fun `cap and witnessed spend reconcile without inventing missing energy`() {
         val f = engine(water)
         assertEquals(100, f.estimate(nanos(30.0))!!.energy)

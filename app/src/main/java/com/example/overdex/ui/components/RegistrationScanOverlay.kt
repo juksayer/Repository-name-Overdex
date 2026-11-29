@@ -1,10 +1,12 @@
 package com.example.overdex.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,7 +31,7 @@ fun RegistrationScanOverlay(
 ) {
     val state by controller.state.collectAsState()
     if (controller.teamMode) {
-        TeamScanOverlay(controller, onDrag, bulkHeightLimit, onReview)
+        TeamScanOverlay(controller, expanded, onExpandedChange, onDrag, bulkHeightLimit, onReview)
         return
     }
     val alignment by controller.alignment.state.collectAsState()
@@ -95,6 +97,8 @@ fun RegistrationScanOverlay(
 @Composable
 private fun TeamScanOverlay(
     controller: GuidedRegistrationController,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
     onDrag: (Float, Float) -> Unit,
     bulkHeightLimit: Dp?,
     onReview: () -> Unit,
@@ -109,24 +113,63 @@ private fun TeamScanOverlay(
     val s = session ?: return
     val r = resolution ?: return
     val id = s.draft.cardId
+    val field by controller.fieldReview.collectAsState()
+    val card = store.currentCard()
+    val needsForm = store.needsFormChoice(id)
     val ink = Color(0xFF234C50)
     LaunchedEffect(s.complete) { if (s.complete) onReview() }
     val scroll = Modifier.verticalScroll(rememberScrollState())
+    val labelSize = 11.sp
+    val buttonPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
     val body: @Composable () -> Unit = body@{
         if (s.complete) {
             TextButton(onClick = onReview) { Text("Review team") }
             return@body
         }
-        val field by controller.fieldReview.collectAsState()
-        field?.let { FieldReading(controller, it); return@body }
-        val card = store.currentCard()
-        Text(listOfNotNull(card?.speciesName ?: r.species?.name ?: r.title, r.cp?.let { "$it CP" }).joinToString(" · "), color = ink)
-        Text(listOfNotNull(r.fastMove, *r.chargedMoves.toTypedArray()).joinToString(" / "), color = ink)
-        state.error?.let { Text(it, color = ink) }
-        TextButton(onClick = { controller.keepTeamCard(id) }, enabled = card != null) {
-            Text(if (bulk) "Save & next" else if (s.cards.size == 2) "Keep & review" else "Keep & next")
+        field?.let {
+            FieldReading(controller, it)
+            if (!it.busy && it.region.id == "SpeciesName") {
+                TextButton(onClick = { controller.dismissField(); onReview() }) { Text("Type species in Overdex") }
+            }
+            return@body
         }
+        val draft = s.draft
+        val shadow = draft.observed("STATUS").singleOrNull()?.replaceFirstChar(Char::uppercase)
+            ?: "Shadow".takeIf { draft.observed("SHADOW").isNotEmpty() }
+        val species = card?.speciesName ?: r.species?.name
+        val name = listOfNotNull(species, r.title?.takeUnless { it.equals(species, ignoreCase = true) })
+            .joinToString(" / ").ifBlank { null }
+        val fields = listOf(
+            Triple("CombatPower", "CP", r.cp?.toString() ?: "Unknown".takeIf { draft.trainerCp != null }),
+            Triple("SpeciesName", "Name", name),
+            Triple("HpRow", "HP", draft.observed("HP").lastOrNull()),
+            Triple("FastMoveRow", "Fast Move", r.fastMove),
+            Triple("ChargedMoveRowA", "Charged Move A", r.chargedMoves.getOrNull(0)),
+            Triple("ChargedMoveRowB", "Charged Move B", r.chargedMoves.getOrNull(1)
+                ?: "None".takeIf { draft.observed("MOVES_END").isNotEmpty() }),
+            Triple("ShadowStatus", "Shadow Status", shadow),
+        )
+        Column(
+            Modifier.fillMaxWidth().border(1.dp, ink.copy(alpha = .35f), RoundedCornerShape(6.dp)).padding(horizontal = 6.dp)
+        ) {
+            for ((region, label, value) in fields) {
+                Text("$label · ${value ?: "—"}", color = ink, fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { controller.readField(region) }.padding(vertical = 4.dp))
+            }
+        }
+        state.error?.let { Text(it, color = ink) }
+        TextButton(onClick = { controller.keepTeamCard(id) }, enabled = card != null || bulk && draft.hasContent && !needsForm,
+            contentPadding = buttonPadding) {
+            Text(if (bulk) "Save & next" else if (s.cards.size == 2) "Keep & review" else "Keep & next", fontSize = labelSize)
+        }
+        if (bulk && card == null && draft.hasContent && !needsForm) Text("Incomplete cards go to Review later.", color = ink, fontSize = 11.sp)
         when {
+            needsForm -> {
+                Text("Choose a form to finish the card.", color = ink, fontSize = 11.sp)
+                forms.forEach { name ->
+                    TextButton(onClick = { controller.chooseTeamForm(id, name) }) { Text(name, fontSize = 11.sp) }
+                }
+            }
             card != null -> Text(if (bulk) "Saves to All Owned." else "Save all three in Team Review.", color = ink)
             repeated -> TextButton(onClick = { controller.allowMatchingHeader(id) }) { Text("This is a different Pokémon") }
             r.conflict != null || s.draft.boundaryConflict -> {
@@ -142,24 +185,30 @@ private fun TeamScanOverlay(
                     TextButton(onClick = { controller.chooseTeamSpecies(id, p.id) }) { Text(p.name) }
                 }
             }
-            forms.size > 1 -> {
-                Text("Which form?", color = ink)
-                forms.forEach { name -> TextButton(onClick = { controller.chooseTeamForm(id, name) }) { Text(name) } }
-            }
             else -> Text(r.conflict ?: if (r.ready) "Check species and moves against the reference." else "Show ${r.missing.joinToString()}.", color = ink)
         }
-        if (bulk) TextButton(onClick = onReview) { Text("Review or finish") }
-        if (!s.draft.boundaryConflict) ScanHeaderActions(controller, onReview)
-        else TextButton(onClick = onReview) { Text("Review in Overdex") }
+        TextButton(onClick = onReview, contentPadding = buttonPadding) {
+            Text(if (bulk) "Review or finish" else "Review in Overdex", fontSize = labelSize)
+        }
     }
     Column(Modifier.width(150.dp).heightIn(max = if (bulk) bulkHeightLimit ?: 320.dp else 320.dp)
         .then(if (bulk) Modifier else scroll)
         .background(Color(0xF5E8F5EE), RoundedCornerShape(8.dp)).padding(5.dp)) {
-        Text(if (bulk) "Bulk import · ${s.bulkSavedCount} saved" else "Team · ${(s.cards.size + 1).coerceAtMost(3)} of 3", color = ink,
+        Text(if (bulk) "${s.bulkSavedCount} saved · ${if (expanded) "Minimize" else "Open card"}"
+            else "Team · ${(s.cards.size + 1).coerceAtMost(3)} of 3", color = ink, fontSize = 11.sp,
             modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
                 detectDragGestures { change, drag -> change.consume(); onDrag(drag.x, drag.y) }
-            })
-        Column(if (bulk) scroll else Modifier) { body() }
+            }.then(if (bulk) Modifier.clickable { onExpandedChange(!expanded) } else Modifier)
+                .padding(vertical = 4.dp))
+        if (!bulk || expanded || field != null) {
+            Column(if (bulk) Modifier.weight(1f, fill = false).then(scroll) else Modifier) { body() }
+        } else if (needsForm) {
+            TextButton(onClick = { onExpandedChange(true) }) { Text("Choose form", fontSize = 11.sp) }
+        } else if (card != null || s.draft.hasContent) {
+            TextButton(onClick = { controller.keepTeamCard(id) }, contentPadding = buttonPadding) {
+                Text("Save & next", fontSize = labelSize)
+            }
+        }
     }
 }
 

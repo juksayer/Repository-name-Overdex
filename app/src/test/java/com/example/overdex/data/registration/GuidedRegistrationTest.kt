@@ -31,6 +31,14 @@ class GuidedRegistrationTest {
     private fun twice(draft: RegistrationDraft, lines: List<DetailTextLine>, time: Long) =
         observe(observe(draft, lines, time), lines, time + 700)
 
+    @Test fun `lucky status is excluded from both name reading paths`() {
+        val badge = line("Lucky Pokémon", .44f)
+        assertEquals(listOf("Pikachu"), reader.read(top() + badge).fields.filter { it.field == "TITLE" }.map { it.value })
+        val read = RegistrationFieldReader(catalogue).read("SpeciesName", listOf(line("Pikachu", .4f), badge))
+        assertEquals(listOf("Pikachu"), read.fields.map { it.value })
+        assertTrue(RegistrationFieldReader(catalogue).read("SpeciesName", listOf(badge)).fields.isEmpty())
+    }
+
     @Test fun `scrolling retains identity and cp when only moves remain visible`() {
         val named = twice(RegistrationDraft(), top(), 1000)
         val complete = twice(named, moves(), 3000)

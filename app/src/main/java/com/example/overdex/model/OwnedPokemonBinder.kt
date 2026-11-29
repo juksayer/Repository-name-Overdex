@@ -81,7 +81,7 @@ data class OwnedPokemonBinder(
     val displayName: String,
     val rules: BinderRules = BinderRules(),
 ) {
-    val isBuiltIn: Boolean get() = routeKey in setOf("all", "favorites", "shadow", "shiny")
+    val isBuiltIn: Boolean get() = entries.any { it.routeKey == routeKey }
     fun contains(pokemon: OwnedPokemon): Boolean = rules.accepts(pokemon, null)
     fun contains(pokemon: OwnedPokemon, species: Pokemon?): Boolean = rules.accepts(pokemon, species)
 
@@ -90,7 +90,11 @@ data class OwnedPokemonBinder(
         val FAVORITES = OwnedPokemonBinder("favorites", "FAVORITES", BinderRules(favorite = BinderFlag.ONLY))
         val SHADOW = OwnedPokemonBinder("shadow", "SHADOW", BinderRules(shadow = BinderFlag.ONLY))
         val SHINY = OwnedPokemonBinder("shiny", "SHINY", BinderRules(shiny = BinderFlag.ONLY))
-        val entries = listOf(ALL, FAVORITES, SHADOW, SHINY)
+        val LITTLE = OwnedPokemonBinder("league_little", "Little League", BinderRules(minCp = 10, maxCp = 500))
+        val GREAT = OwnedPokemonBinder("league_great", "Great League", BinderRules(minCp = 501, maxCp = 1500))
+        val ULTRA = OwnedPokemonBinder("league_ultra", "Ultra League", BinderRules(minCp = 1501, maxCp = 2500))
+        val MASTER = OwnedPokemonBinder("league_master", "Master League", BinderRules(minCp = 2501, maxCp = 9999))
+        val entries = listOf(ALL, FAVORITES, SHADOW, SHINY, LITTLE, GREAT, ULTRA, MASTER)
         fun fromRouteKey(value: String?): OwnedPokemonBinder = entries.firstOrNull { it.routeKey.equals(value, true) } ?: ALL
     }
 }

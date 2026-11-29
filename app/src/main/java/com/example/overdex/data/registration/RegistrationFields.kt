@@ -63,8 +63,8 @@ class RegistrationFieldReader(private val catalogue: RegistrationCatalogue) {
             val text = line.text.trim()
             val key = textKey(text)
             when (id) {
-                "SpeciesName" -> if (text.any(Char::isLetter) && !key.startsWith("CP") && key !in setOf("HP", "WEIGHT", "HEIGHT"))
-                    add("TITLE", text.removeSuffix("♂").removeSuffix("♀").trim(), line)
+                "SpeciesName" -> if (text.any(Char::isLetter) && !key.startsWith("CP") && !isRegistrationNameNoise(key))
+                    add("TITLE", registrationTitle(text), line)
                 "CombatPower" -> Regex("(?i)^CP\\s*([0-9OIl]{2,5})$").matchEntire(text)?.groupValues?.get(1)
                     ?.uppercase()?.replace('O', '0')?.replace('I', '1')?.replace('L', '1')?.toIntOrNull()
                     ?.takeIf { it in 10..99999 }?.let { add("CP", it.toString(), line) }
@@ -91,12 +91,8 @@ class RegistrationFieldReader(private val catalogue: RegistrationCatalogue) {
                 "MoveHeading" -> if (key in setOf("GYMSRAIDS", "GYMSANDRAIDS", "TRAINERBATTLES")) add("MOVE_HEADING", text, line)
                 "MovesEnd" -> if (key.startsWith("NEWATTACK")) add("MOVES_END", "true", line)
                 "FastMoveRow", "ChargedMoveRowA", "ChargedMoveRowB" -> {
-                    val candidate = text.replace(Regex("(?i)\\s+shadow\\s+bonus.*$"), "")
-                        .replace(Regex("\\s+[0-9]+(?:\\s*\\+\\s*[0-9]+)?\\s*$"), "")
-                    val moveKey = textKey(candidate)
-                    val keys = setOf(moveKey) + if (line.left < .22f && moveKey.firstOrNull() in setOf('O', '0')) setOf(moveKey.drop(1)) else emptySet()
                     val fast = id == "FastMoveRow"
-                    (if (fast) catalogue.fastMoves else catalogue.chargedMoves).singleOrNull { textKey(it) in keys }
+                    registrationMoveName(line, if (fast) catalogue.fastMoves else catalogue.chargedMoves)
                         ?.let { add(if (fast) "FAST" else "CHARGED", it, line) }
                 }
             }

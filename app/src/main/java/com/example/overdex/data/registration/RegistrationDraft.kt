@@ -15,6 +15,7 @@ data class RegistrationReadEvidence(
     val confirmedByUser: Boolean = false,
     val regionId: String? = null,
     val superseded: Boolean = false,
+    val chargedSlot: Int? = null,
 )
 
 /** A trainer may explicitly leave CP unknown when the sprite covers the digits. */
@@ -46,25 +47,62 @@ data class RegistrationDraft(
         }
     }
 
-    fun accept(read: DetailPageRead, at: Long, width: Int, height: Int, sourceId: String? = null, confirmedByUser: Boolean = false): RegistrationDraft {
+    fun accept(read: DetailPageRead, at: Long, width: Int, height: Int, sourceId: String? = null, confirmedByUser: Boolean = false, orderedTeamMoves: Boolean = false): RegistrationDraft {
         if (saved || boundaryConflict || !read.isDetailPage) return this
         // Stable CP/title changes indicate another specimen. Never combine its moves
         // with the previous card. The user explicitly begins the next scan.
         val changedHeader = read.fields.filter { it.field in setOf("CP", "TITLE") }
             .filter { values(it.field).isNotEmpty() && it.value !in values(it.field) }
         val accepted = if (changedHeader.isNotEmpty()) changedHeader else read.fields
-        val additions = accepted.filter { field ->
-            evidence.none { (if (sourceId == null) it.capturedAt == at else it.sourceId == sourceId) &&
-                it.read.field == field.field && it.read.value == field.value && (!confirmedByUser || it.confirmedByUser) } &&
-                (evidence.count { !it.superseded && it.read.field == field.field && it.read.value == field.value } < 2 || confirmedByUser)
-        }.map { RegistrationReadEvidence(it, at, width, height, sourceId, confirmedByUser) }
-        val next = copy(evidence = (evidence + additions).takeLast(120))
-        return next.copy(boundaryConflict = next.values("CP").size > 1 || next.values("TITLE").size > 1)
+        var slot = 0
+        val additions = accepted.mapNotNull { field ->
+            val chargedSlot = if (orderedTeamMoves && field.field == "CHARGED") ++slot else null
+            val confirmed = when (chargedSlot) {
+                1 -> confirmedReading("CHARGED", "ChargedMoveRowA")
+                2 -> confirmedReading("CHARGED", "ChargedMoveRowB")
+                else -> if (field.field == "CHARGED") null else confirmedReading(field.field)
+            }
+            if (!confirmedByUser && (confirmed != null || field.field == "CP" && trainerCp != null ||
+                    field.field == "SHADOW" && confirmedReading("STATUS") != null)) return@mapNotNull null
+            val sightings = evidence.filter { !it.superseded && it.read.field == field.field &&
+                it.read.value == field.value && it.chargedSlot == chargedSlot }
+            if (sightings.any { (if (sourceId == null) it.capturedAt == at else it.sourceId == sourceId) &&
+                    (!confirmedByUser || it.confirmedByUser) } ||
+                sightings.size >= 2 && !confirmedByUser) return@mapNotNull null
+            RegistrationReadEvidence(field, at, width, height, sourceId, confirmedByUser, chargedSlot = chargedSlot)
+        }
+        val all = evidence + additions
+        val locked = all.filter { it.confirmedByUser && !it.superseded }
+        val next = copy(evidence = all.filterNot { it in locked }.takeLast((120 - locked.size).coerceAtLeast(0)) + locked)
+        return next.copy(boundaryConflict = next.headerConflict())
     }
 
+    internal val hasContent get() = evidence.isNotEmpty() || confirmedSpeciesId != null || trainerCp != null
+
+    private fun confirmedReading(field: String, region: String? = null): RegistrationReadEvidence? =
+        evidence.lastOrNull { it.confirmedByUser && it.regionId != null && !it.superseded &&
+            it.read.field == field && (region == null || region == it.regionId) }
+
+    internal fun observed(field: String): List<String> =
+        evidence.filter { it.read.field == field && !it.superseded }.map { it.read.value }.distinct()
+
+    /** Old drafts can contain automatic readings appended after an explicit field confirmation. */
+    internal fun restoreConfirmedFields(): RegistrationDraft {
+        val locked = evidence.filter { it.confirmedByUser && it.regionId != null && !it.superseded }
+            .map { it.read.field }.toSet() - setOf("CHARGED", "TYPE")
+        val updated = copy(evidence = evidence.map {
+            if (it.regionId == null && it.read.field in locked && !it.confirmedByUser && !it.superseded)
+                it.copy(superseded = true) else it
+        })
+        return updated.copy(boundaryConflict = updated.headerConflict())
+    }
+
+    private fun headerConflict(): Boolean =
+        (trainerCp == null && values("CP").size > 1) || resolveClippedTitle(values("TITLE")).second
+
     /** An explicit field correction replaces that box's value while retaining its reading history. */
-    fun acceptField(regionId: String, read: DetailPageRead, at: Long, width: Int, height: Int, sourceId: String): RegistrationDraft {
-        if (saved || boundaryConflict || !read.isDetailPage) return this
+    fun acceptField(regionId: String, read: DetailPageRead, at: Long, width: Int, height: Int, sourceId: String, allowHeaderCorrection: Boolean = false): RegistrationDraft {
+        if (saved || !read.isDetailPage || (boundaryConflict && !allowHeaderCorrection)) return this
         val fieldNames = read.fields.map { it.field }.toSet()
         val previous = evidence.map { old ->
             if (old.regionId == regionId || (old.regionId == null && old.read.field in fieldNames && old.read.field != "CHARGED"))
@@ -75,7 +113,8 @@ data class RegistrationDraft(
         val current = all.filterNot { it.superseded }
         // Repeated corrections must never evict another field's still-current value.
         val history = all.filter { it.superseded }.takeLast((120 - current.size).coerceAtLeast(0))
-        return copy(evidence = history + current, trainerCp = if ("CP" in fieldNames) null else trainerCp)
+        val next = copy(evidence = history + current, trainerCp = if ("CP" in fieldNames) null else trainerCp)
+        return next.copy(boundaryConflict = next.headerConflict())
     }
 
     fun resolve(catalogue: RegistrationCatalogue, forTeamReview: Boolean = false): RegistrationResolution {
@@ -83,13 +122,15 @@ data class RegistrationDraft(
         // reading can populate that preview without manufacturing a second sighting.
         fun readings(field: String): List<String> {
             if (!forTeamReview) return values(field)
-            return evidence.filter { it.read.field == field && !it.superseded }.map { it.read.value }.distinct()
+            return observed(field)
         }
-        val title = readings("TITLE").singleOrNull()
+        val (title, titleConflict) = if (forTeamReview) resolveClippedTitle(readings("TITLE"), catalogue.byName.keys)
+            else readings("TITLE").singleOrNull()?.let(::registrationTitle) to (readings("TITLE").size > 1)
         val candies = readings("CANDY")
         val types = readings("TYPE").toSet()
         val fast = readings("FAST")
-        val charged = readings("CHARGED")
+        val (charged, chargedConflict) = if (forTeamReview) teamChargedMoves()
+            else readings("CHARGED").let { it to (it.size > 2) }
         val family = candies.map(catalogue::family).reduceOrNull { a, b -> a.intersect(b) }
         var candidates = catalogue.species.filter { family == null || textKey(it.name) in family }
         if (!forTeamReview && types.isNotEmpty()) candidates = candidates.filter { pokemon -> pokemon.types.map { it.name }.toSet() == types }
@@ -102,11 +143,11 @@ data class RegistrationDraft(
         val manual = confirmedSpeciesId?.let { id -> catalogue.species.find { it.id == id } }
         val identified = manual ?: named?.takeIf { it in candidates } ?: candidates.singleOrNull()?.takeIf { family != null }
         val conflicts = when {
-            forTeamReview && ((trainerCp == null && readings("CP").size > 1) || readings("TITLE").size > 1) -> "The page changed. Rescan this slot."
-            boundaryConflict -> "The name or CP changed. Start a new scan for another Pokémon."
+            forTeamReview && ((trainerCp == null && readings("CP").size > 1) || titleConflict) -> "Name or CP disagrees. Tap the field to recheck it."
+            !forTeamReview && boundaryConflict -> "The name or CP changed. Start a new scan for another Pokémon."
             manual == null && named != null && family != null && textKey(named.name) !in family ->
                 "The name and candy belong to different Pokémon families. Re-read the name, start the next Pokémon, or choose the species if this is a nickname."
-            fast.size > 1 || charged.size > 2 -> "Conflicting move readings. Restart this scan."
+            fast.size > 1 || chargedConflict -> "Conflicting move readings. Restart this scan."
             identified != null && (fast.any { m -> identified.fastMoves.none { textKey(it.name) == textKey(m) } } ||
                 charged.any { m -> identified.chargedMoves.none { textKey(it.name) == textKey(m) } }) -> "These moves do not match the selected species."
             family != null && candidates.isEmpty() && manual == null -> "The candy, type or moves disagree. Choose the species."
@@ -122,6 +163,34 @@ data class RegistrationDraft(
         }
         return RegistrationResolution(identified, candidates.takeIf { family != null }.orEmpty(), title,
             if (trainerCp != null) trainerCp.value else readings("CP").singleOrNull()?.toIntOrNull(), fast.singleOrNull(), charged, candies, missing, conflicts)
+    }
+
+    private fun teamChargedMoves(): Pair<List<String>, Boolean> {
+        val automatic = evidence.filter { it.read.field == "CHARGED" && it.regionId == null && !it.superseded }
+        val legacy = automatic.filter { it.chargedSlot == null }.map { it.read.value }.distinct()
+        val first = confirmedReading("CHARGED", "ChargedMoveRowA")?.read?.value
+        val second = confirmedReading("CHARGED", "ChargedMoveRowB")?.read?.value
+        fun choices(slot: Int, confirmed: String?): List<String> = confirmed?.let(::listOf)
+            ?: (listOfNotNull(legacy.getOrNull(slot - 1)) +
+                automatic.filter { it.chargedSlot == slot }.map { it.read.value }).distinct()
+        val slotA = choices(1, first)
+        val slotB = choices(2, second)
+        val conflict = slotA.size > 1 || slotB.size > 1 || (legacy.size > 2 && (first == null || second == null))
+        val slots = slotA.singleOrNull()?.let { listOfNotNull(it, slotB.singleOrNull()) }.orEmpty()
+        return slots to conflict
+    }
+
+    internal fun withTrainerSpecies(id: Int, speciesKeys: Set<String>): RegistrationDraft {
+        val titlesConflict = resolveClippedTitle(observed("TITLE"), speciesKeys).second
+        val next = copy(confirmedSpeciesId = id, evidence = if (titlesConflict) evidence.map {
+            if (it.read.field == "TITLE" && !it.confirmedByUser) it.copy(superseded = true) else it
+        } else evidence)
+        return next.copy(boundaryConflict = next.headerConflict())
+    }
+
+    internal fun withTrainerCp(cp: TrainerCp): RegistrationDraft {
+        val next = copy(trainerCp = cp)
+        return next.copy(boundaryConflict = next.headerConflict())
     }
 
     fun card(resolution: RegistrationResolution): OwnedPokemon? {
@@ -140,6 +209,19 @@ data class RegistrationDraft(
                 ?: com.example.overdex.model.PokemonSize.UNKNOWN,
         )
     }
+}
+
+/** Accept clipping only when one observed string explains every fragment. */
+internal fun resolveClippedTitle(titles: List<String>, speciesKeys: Set<String> = emptySet()): Pair<String?, Boolean> {
+    val unique = titles.map(::registrationTitle).filter(String::isNotBlank).distinctBy(::textKey)
+    val longest = unique.maxByOrNull { textKey(it).length } ?: return null to false
+    val full = textKey(longest)
+    val compatible = unique.all { title ->
+        val part = textKey(title)
+        part == full || (part.length >= 3 && part.length * 3 >= full.length * 2 &&
+            part !in speciesKeys && (full.startsWith(part) || full.endsWith(part)))
+    }
+    return if (compatible) longest to false else null to true
 }
 
 data class RegistrationResolution(

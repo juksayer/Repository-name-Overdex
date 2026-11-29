@@ -438,6 +438,13 @@ switch. The recipient must still be the same appearance. A competing attack
 from the incoming Pokémon leaves the finishing move unresolved. The projectile
 can land while the replacement is on screen. A win alone establishes the match result.
 
+If a saved match-end charged KO cites the announcement as its only time, Replay
+can use the linked charge's completed impact to place the landing and faint
+marker. Require the same recipient appearance at the announcement and impact
+and a uniquely owned, unblocked charge. Keep the saved time and leave measured
+reception open. In the November 28 10:52 PM Moondrop loss, a fresh Pangoro
+badge resolved the identity check before Donphan's Trailblaze impact.
+
 ### Save the opposing Pokémon at a confirmed final cry
 
 If a confirmed final departure cry establishes a faint and the source-time
@@ -1510,7 +1517,7 @@ Once the party screen departs or VS is recognized, hide setup and nickname promp
 
 When a result is accepted, open the post-match menu once. Returning to the battle lobby retires result observation and keeps Next Match and Stop Session available. A delayed battle HUD or party reading cannot reopen combat. A trainer who hides the result menu can reopen it.
 
-A charged-move cue can establish that combat is already underway if observation began late. That cue dates the charge. The actual GO can be earlier and remains unknown without opening evidence. The HUD keeps the move list hidden through this charge even if the inferred Match Start and the charge cue share a capture timestamp.
+A charged-move cue can establish that combat is already underway if observation began late. That cue dates the charge. The actual GO can be earlier and remains unknown without opening evidence. A docked HUD keeps the move list in the same clear screen area through this charge, including when the inferred Match Start and the charge cue share a capture timestamp.
 
 Once Custody accepts a saved announcement crop, the announcement reader can
 select it at its original capture time while the Timeline publishes earlier
@@ -1520,11 +1527,9 @@ reader can pass that line to the move resolver. Wrapped or competing move
 lines retain the existing interpretation path. Species, side, and legal move
 checks still determine whether the named attack can be published.
 
-When both complete HP bars pan right together from their ordinary positions in the same captured frame, the live HUD can hide the opponent’s move list before the announcement or grade is read. A trusted Get Ready or incoming-attack prompt can also start this window. A complete grade on its own line can keep the list hidden even if a second line contains HUD text. The camera cue and mixed grade guide only the display.
+When the calibrated badge is at X 645–1060 and Y 225–350 on a 1080 × 2400 display, dock the default HUD at X 645–1060 with its top at Y 351. If the retained badge is shown, draw it within that same badge rectangle. The HUD's scrollable area ends before the first overlapping protected crop, so announcements and QTE grades can be read while it stays visible.
 
-Keep the roster sprites in place. In the calibrated announcement strip, a line of game text outside the HUD’s own pixels briefly hides the move list. Each fresh visible sample renews that short interval. It does not identify a move.
-
-Once Overdex recognizes Get Ready, an incoming attack or shield choice, or a completed charged move, keep the list hidden until either side’s next observed Fast Move or the match ends. Use capture order so a late report from before the charge cannot restore the list. A camera return, a faint, or a switch can occur while the banner is still visible. Camera and grade hints on their own retain their bounded display windows.
+When a known opponent switches out, its estimated energy stops accumulating. Its bench sprite can show estimated readiness if that balance covers a witnessed Charged Move cost, or the lowest legal cost when the moves remain unknown. A confirmed faint removes the indicator. This display creates no Timeline observation.
 
 ### Completed Replay · opponent entrance during an identity gap
 

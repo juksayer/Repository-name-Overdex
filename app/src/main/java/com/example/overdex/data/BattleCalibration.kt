@@ -205,7 +205,11 @@ data class BattleCalibration(
     )
 ) {
     companion object {
-        val DEFAULT_BATTLE_HUD_REGION = AnchorRegion(645f / 1080f, .365f, 415f / 1080f, .18f)
+        val DEFAULT_BATTLE_HUD_REGION = AnchorRegion(645f / 1080f, 351f / 2400f, 415f / 1080f, .18f)
+        private val previousBattleHudDefault = DEFAULT_BATTLE_HUD_REGION.copy(y = .365f)
+
+        internal fun updateBattleHudDefault(region: AnchorRegion): AnchorRegion =
+            if (region == previousBattleHudDefault) DEFAULT_BATTLE_HUD_REGION else region
         /** Superseded factory strip that sampled sky or effectiveness below the toast. */
         val PREVIOUS_DEFAULT_ANNOUNCEMENT_REGION = AnchorRegion(
             x = 0f, y = 710f / 2400f, width = 1f, height = 160f / 2400f
