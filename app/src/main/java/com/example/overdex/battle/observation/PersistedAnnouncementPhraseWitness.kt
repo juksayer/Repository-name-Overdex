@@ -131,3 +131,11 @@ private fun phraseEditDistance(actual: String, expected: String): Int {
     }
     return previous.last()
 }
+
+
+internal fun isConnectionInterruptionText(source: String, text: String?): Boolean {
+    if (text == null || source !in ANNOUNCEMENT_PHASE_TEXT_SOURCES && source != "MATCH_OUTCOME_TEXT_WITNESS") return false
+    return text.trim().trimEnd('.', '!', '…').trim().uppercase() in CONNECTION_INTERRUPTION_TEXT
+}
+
+private val CONNECTION_INTERRUPTION_TEXT = setOf("CONNECTION LOST", "CONNECTION INTERRUPTED", "RECONNECTING")

@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -411,17 +412,67 @@ internal fun ReplayEventMarkerStrip(
                 "OPPONENT" -> size.height - radius
                 else -> size.height / 2
             }
-            val color = replayMarkerColor(marker.kind)
-            when (marker.kind) {
-                ReplayEventMarkerKind.FAINT -> {
-                    drawLine(color, Offset(x - radius, y - radius), Offset(x + radius, y + radius), 1.dp.toPx())
-                    drawLine(color, Offset(x - radius, y + radius), Offset(x + radius, y - radius), 1.dp.toPx())
-                }
-                ReplayEventMarkerKind.FAST_MOVE -> drawCircle(color, radius / 2, Offset(x, y))
-                ReplayEventMarkerKind.CHARGED_MOVE -> drawCircle(color, radius, Offset(x, y))
-                else -> drawRect(color, Offset(x - radius, y - radius), Size(radius * 2, radius * 2))
-            }
+            drawReplayMarker(marker.kind, Offset(x, y), radius)
         }
+    }
+}
+
+@Composable
+internal fun ReplayMatchStartTick(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        drawReplayMarker(ReplayEventMarkerKind.MATCH_START, center, size.height / 2)
+    }
+}
+
+@Composable
+internal fun ReplayMarkerLegend() {
+    ReplayLcdText("Timeline", heading = true)
+    ReplayLcdText("You above the line · Opponent below · Shared events in the middle")
+    for (kind in ReplayEventMarkerKind.entries) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
+        ) {
+            Canvas(Modifier.size(16.dp)) { drawReplayMarker(kind, center, 5.dp.toPx()) }
+            ReplayLcdText(when (kind) {
+                ReplayEventMarkerKind.MATCH_START -> "Match start (GO)"
+                ReplayEventMarkerKind.FAST_MOVE -> "Fast Move"
+                ReplayEventMarkerKind.CHARGED_MOVE -> "Charged Move"
+                ReplayEventMarkerKind.FAINT -> "Pokémon fainted"
+                ReplayEventMarkerKind.ACTIVE_CHANGE -> "Pokémon entered or switched in"
+                ReplayEventMarkerKind.SHIELD -> "Protect Shield used"
+                ReplayEventMarkerKind.BUFF -> "Stat rose"
+                ReplayEventMarkerKind.DEBUFF -> "Stat fell"
+                ReplayEventMarkerKind.POSSIBLE_CRY -> "Possible Pokémon cry"
+                ReplayEventMarkerKind.CONCESSION -> "Concession"
+            })
+        }
+    }
+    ReplayLcdText("Select a Fast Move in Events to see whether its timing was inferred.")
+    ReplayLcdText("Battle display", heading = true)
+    ReplayLcdText("Poké Balls · Pokémon remaining")
+    ReplayLcdText("Pink hexagons · Protect Shields remaining")
+    ReplayLcdText("E ~ · Estimated energy out of 100")
+    ReplayLcdText("E — · Energy unknown")
+    ReplayLcdText("Glyphs beside energy · Active Pokémon’s types")
+    ReplayLcdText("Moving glyph · Attack type")
+}
+
+private fun DrawScope.drawReplayMarker(kind: ReplayEventMarkerKind, at: Offset, radius: Float) {
+    val color = replayMarkerColor(kind)
+    when (kind) {
+        ReplayEventMarkerKind.MATCH_START -> {
+            val width = 3.dp.toPx()
+            drawRect(color, Offset(at.x - width / 2, at.y - radius), Size(width, radius * 2))
+        }
+        ReplayEventMarkerKind.FAINT -> {
+            drawLine(color, at - Offset(radius, radius), at + Offset(radius, radius), 1.dp.toPx())
+            drawLine(color, at + Offset(-radius, radius), at + Offset(radius, -radius), 1.dp.toPx())
+        }
+        ReplayEventMarkerKind.FAST_MOVE -> drawCircle(color, radius / 2, at)
+        ReplayEventMarkerKind.CHARGED_MOVE -> drawCircle(color, radius, at)
+        else -> drawRect(color, at - Offset(radius, radius), Size(radius * 2, radius * 2))
     }
 }
 

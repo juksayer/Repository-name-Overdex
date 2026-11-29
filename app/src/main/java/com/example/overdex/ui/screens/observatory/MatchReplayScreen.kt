@@ -116,7 +116,6 @@ import com.example.overdex.model.PokemonType
 import com.example.overdex.ui.components.PokemonTypeIcon
 import com.example.overdex.ui.components.TypeIconStyle
 import com.example.overdex.ui.theme.TerminalGreen
-import com.example.overdex.ui.theme.TerminalPurple
 import kotlin.math.sin
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -731,7 +730,7 @@ fun MatchReplayScreen(
                 }))
             }
         }
-        ReplayLcdSection.Details -> emptyList()
+        ReplayLcdSection.Details, ReplayLcdSection.Legend -> emptyList()
     }
     val menuBack = ReplayLcdAction("menu", "Back to Menu", run = ::returnFromLcd)
     val viewActions = when {
@@ -757,11 +756,16 @@ fun MatchReplayScreen(
         if (editingSpecies != null || addingCorrection || correctionImport != null || clipEnd != null || savingClip) return
         activeAction?.run?.invoke()
     }
+    val lcdScroll = rememberScrollState()
+    fun scrollLegend(direction: Int) {
+        saveScope.launch { lcdScroll.animateScrollTo(lcdScroll.value + direction * lcdScroll.viewportSize) }
+    }
     BackHandler(enabled = editingSpecies == null && !addingCorrection && correctionImport == null && clipEnd == null) { returnFromLcd() }
     SideEffect {
         onUp {
             when {
                 viewChooserOpen -> moveFocus(-1)
+                section == ReplayLcdSection.Legend -> scrollLegend(-1)
                 section == ReplayLcdSection.Clips -> scrubBy(-SCRUB_STEP_NANOS)
                 lcdView == ReplayLcdView.Menu -> moveFocus(-1)
                 lcdView == ReplayLcdView.Events -> seekEvent(false)
@@ -771,6 +775,7 @@ fun MatchReplayScreen(
         onDown {
             when {
                 viewChooserOpen -> moveFocus(1)
+                section == ReplayLcdSection.Legend -> scrollLegend(1)
                 section == ReplayLcdSection.Clips -> scrubBy(SCRUB_STEP_NANOS)
                 lcdView == ReplayLcdView.Menu -> moveFocus(1)
                 lcdView == ReplayLcdView.Events -> seekEvent(true)
@@ -792,8 +797,7 @@ fun MatchReplayScreen(
             ?.takeIf { it <= playbackEnd }?.coerceAtLeast(playbackStart)
     else null
     PublishMatchLcd(onLcdContentUpdate) {
-        val scroll = rememberScrollState()
-        LaunchedEffect(lcdView, section, viewChooserOpen, eventScrollRevision) { scroll.scrollTo(0) }
+        LaunchedEffect(lcdView, section, viewChooserOpen, eventScrollRevision) { lcdScroll.scrollTo(0) }
 
         @Composable fun Action(
             action: ReplayLcdAction,
@@ -811,7 +815,7 @@ fun MatchReplayScreen(
 
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
             val stackControls = maxWidth < 184.dp || LocalDensity.current.fontScale > 1.35f
-            Column(Modifier.fillMaxSize().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(lcdScroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (section == null) {
                     ReplayLcdViewTabs(lcdView, viewChooserOpen, ReplayLcdView.entries.firstOrNull {
                         activeAction?.id == "view-${it.name}"
@@ -905,6 +909,7 @@ fun MatchReplayScreen(
                                 if (savingClip) ReplayLcdText("Saving clip…")
                                 clipStatus?.let { ReplayLcdText(it) }
                             }
+                            ReplayLcdSection.Legend -> ReplayMarkerLegend()
                             ReplayLcdSection.Details -> {
                                 scene.countdownFrame?.let { ReplayLcdText(it.lcdLabel) }
                                 ReplayLcdText("Estimated energy", heading = true)
@@ -1257,6 +1262,7 @@ private fun FastMoveReplayIndicator(
 
 private enum class ReplayLcdSection(val id: String, val title: String) {
     Settings("settings", "Playback settings"),
+    Legend("legend", "Legend"),
     Corrections("corrections", "Trainer corrections"),
     Clips("clips", "Clips"),
     Details("details", "Match details"),
@@ -1340,7 +1346,7 @@ private fun ReplayLcdTimeline(
                 modifier = Modifier.fillMaxWidth().height(4.dp).align(Alignment.Center), color = TerminalGreen)
             ReplayEventMarkerStrip(markers, start, start + duration, Modifier.fillMaxSize())
             goFraction?.let {
-                Box(Modifier.offset(x = (maxWidth - 3.dp) * it).width(3.dp).height(9.dp).background(TerminalPurple))
+                ReplayMatchStartTick(Modifier.offset(x = (maxWidth - 3.dp) * it).size(3.dp, 9.dp))
             }
         }
     }

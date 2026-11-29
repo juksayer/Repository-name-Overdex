@@ -201,12 +201,13 @@ class ArchiveDirectoryManager(private val context: Context) {
         val temporary = File.createTempFile("overdex-match-", ".odxmatch.zip", context.cacheDir)
         try {
             FileOutputStream(temporary).use {
-                MatchArchiveExporter.export(
+                MatchArchiveExporter.exportReviewed(
                     realityTimeline,
                     matchId,
                     it,
                     context.filesDir,
                     mode,
+                    { MatchEndAttackCredit.review(context, it) },
                     onArtifactVerified
                 )
             }

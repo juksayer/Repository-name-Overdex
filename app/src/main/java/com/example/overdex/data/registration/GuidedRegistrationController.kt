@@ -55,6 +55,12 @@ class GuidedRegistrationController(
     private val isOverdexVisible: () -> Boolean,
 ) {
     val teamImport = TeamImportStore(context, gameMaster, PokedexDatabase.getDatabase(context).ownedPokemonDao())
+    val bulkImport = TeamImportStore(context, gameMaster, PokedexDatabase.getDatabase(context).ownedPokemonDao(), bulk = true)
+    @Volatile var bulkMode = false
+        private set
+    private val scanImport get() = importStore(bulkMode)
+    internal fun importStore(bulk: Boolean) = if (bulk) bulkImport else teamImport
+
     @Volatile var teamMode = false
         private set
     @Volatile private var teamReadAfter = Long.MAX_VALUE
@@ -82,27 +88,60 @@ class GuidedRegistrationController(
     val readyToScan: Boolean get() = catalogue != null && !state.value.loading
     val wantsFrames: Boolean get() {
         if (!state.value.scanning || isOverdexVisible()) return false
-        if (teamMode) return teamImport.session.value?.let { !it.complete && !it.draft.boundaryConflict } == true &&
-            System.nanoTime() >= teamReadAfter && !teamImport.readyToKeep
-        return !cry.value.busy && fieldReview.value?.busy == true && System.nanoTime() >= readAfterNanos &&
-            state.value.draft?.saved != true && state.value.draft?.boundaryConflict != true
+        if (fieldReview.value != null) return fieldReview.value?.busy == true && System.nanoTime() >= readAfterNanos
+        if (teamMode) return scanImport.session.value?.let { !it.complete && it.savedAt == null && !it.draft.boundaryConflict } == true &&
+            System.nanoTime() >= teamReadAfter && !scanImport.readyToKeep
+        return false
     }
 
-    fun prepareTeam(startedAt: Long) = mutate {
-        if (teamImport.session.value.let { it == null || it.savedAt != null }) {
-            teamImport.write(TeamImport(startedAt = startedAt), requireNotNull(catalogue))
+    fun prepareTeam(startedAt: Long, bulk: Boolean = false) = mutate {
+        val store = importStore(bulk)
+        if (store.session.value.let { it == null || it.savedAt != null }) {
+            store.write(TeamImport(startedAt = startedAt, bulkSavedCount = if (bulk) 0 else null), requireNotNull(catalogue))
         }
     }
 
-    private fun changeSlot(id: String, change: (TeamImport) -> TeamImport) = mutate {
-        val old = teamImport.session.value?.takeIf { it.draft.cardId == id && !it.complete } ?: return@mutate
-        teamImport.write(change(old), requireNotNull(catalogue))
+    private fun changeSlot(id: String, bulk: Boolean = bulkMode, change: (TeamImport) -> TeamImport) = mutate {
+        val store = importStore(bulk)
+        val old = store.session.value?.takeIf { it.draft.cardId == id && !it.complete } ?: return@mutate
+        store.write(change(old), requireNotNull(catalogue))
         teamReadAfter = System.nanoTime()
-        teamImport.repeatHeader.value = false
+        store.repeatHeader.value = false
     }
 
-    fun keepTeamCard(id: String) = changeSlot(id) { s -> s.keep(requireNotNull(teamImport.currentCard())) }
-    fun useBinderCard(id: String, card: com.example.overdex.model.OwnedPokemon) = changeSlot(id) { it.keep(card, fromBinder = true) }
+    fun setImportCp(id: String, value: Int?, team: Boolean, bulk: Boolean = bulkMode) {
+        val cp = TrainerCp(value)
+        if (team) changeSlot(id, bulk) { it.copy(draft = it.draft.copy(trainerCp = cp)) }
+        else mutate {
+            val draft = state.value.draft?.takeIf { it.cardId == id && !it.saved } ?: return@mutate
+            acceptDraft(draft.copy(trainerCp = cp))
+        }
+    }
+
+    private fun activeScanDraft() = if (teamMode) scanImport.session.value?.takeUnless { it.complete }?.draft else state.value.draft
+
+    fun keepTeamCard(id: String, bulk: Boolean = bulkMode) {
+        if (!bulk) {
+            changeSlot(id, bulk = false) { it.keep(requireNotNull(teamImport.currentCard())) }
+            return
+        }
+        mutate {
+            bulkImport.saveBulkCard(id, requireNotNull(catalogue))
+            teamReadAfter = System.nanoTime()
+            bulkImport.repeatHeader.value = false
+            _state.value = state.value.copy(error = null)
+        }
+    }
+
+    fun finishBulkImport() = mutate {
+        val session = bulkImport.session.value ?: return@mutate
+        val draft = session.draft
+        // Keep a partially scanned card available when the trainer comes back.
+        if (draft.evidence.isEmpty() && draft.trainerCp == null && draft.confirmedSpeciesId == null) {
+            bulkImport.write(session.copy(savedAt = System.currentTimeMillis()), requireNotNull(catalogue))
+        }
+    }
+    fun useBinderCard(id: String, card: com.example.overdex.model.OwnedPokemon) = changeSlot(id, bulk = false) { it.keep(card, fromBinder = true) }
     fun undoTeamPick(id: String) = mutate {
         val s = teamImport.session.value?.takeIf { it.draft.cardId == id && it.cards.isNotEmpty() && it.savedAt == null } ?: return@mutate
         val last = s.cards.last()
@@ -112,12 +151,12 @@ class GuidedRegistrationController(
         teamImport.repeatHeader.value = false
     }
     fun allowMatchingHeader(id: String) = changeSlot(id) { it.copy(sameHeaderAllowed = true) }
-    fun rescanTeamSlot(id: String) = changeSlot(id) { it.copy(draft = RegistrationDraft(), selectedForm = null) }
-    fun chooseTeamSpecies(id: String, species: Int) = changeSlot(id) { it.copy(draft = it.draft.copy(confirmedSpeciesId = species), selectedForm = null) }
+    fun rescanTeamSlot(id: String, bulk: Boolean = bulkMode) = changeSlot(id, bulk) { it.copy(draft = RegistrationDraft(), selectedForm = null) }
+    fun chooseTeamSpecies(id: String, species: Int, bulk: Boolean = bulkMode) = changeSlot(id, bulk) { it.copy(draft = it.draft.copy(confirmedSpeciesId = species), selectedForm = null) }
     fun teamSpeciesChoices(query: String) = catalogue?.species.orEmpty().asSequence()
         .filter { query.isNotBlank() && it.name.contains(query.trim(), ignoreCase = true) }
         .take(12).toList()
-    fun chooseTeamForm(id: String, name: String) = changeSlot(id) { it.copy(selectedForm = name) }
+    fun chooseTeamForm(id: String, name: String, bulk: Boolean = bulkMode) = changeSlot(id, bulk) { it.copy(selectedForm = name) }
     fun markTeamReviewed(at: Long) = mutate {
         val s = teamImport.session.value ?: return@mutate
         if (s.complete && s.reviewAt == null) teamImport.write(s.copy(reviewAt = at), requireNotNull(catalogue))
@@ -129,9 +168,10 @@ class GuidedRegistrationController(
     fun onGuidesHidden() { if (fieldReview.value?.busy == true) readAfterNanos = System.nanoTime() + 350_000_000L }
 
     fun readField(id: String) {
-        val draft = state.value.draft?.takeUnless { it.saved || it.boundaryConflict } ?: return
+        val draft = activeScanDraft()?.takeUnless { it.saved || it.boundaryConflict } ?: return
         if (!state.value.scanning || fieldReview.value?.busy == true || cry.value.busy || alignment.state.value.editing) return
-        val region = alignment.state.value.template?.regions?.find { it.id == id } ?: return
+        val regions = if (teamMode) RegistrationFields.regions else alignment.state.value.template?.regions.orEmpty()
+        val region = regions.find { it.id == id } ?: return
         val token = fieldRequest.incrementAndGet()
         val image = region.type == com.example.overdex.model.ObservationType.IMAGE_MATCH
         readAfterNanos = Long.MAX_VALUE
@@ -169,15 +209,20 @@ class GuidedRegistrationController(
         }
         if (read == null || !read.isDetailPage || read.fields.isEmpty()) return
         mutate {
-            if (fieldReview.value?.requestId != reviewed.requestId || state.value.draft?.cardId != reviewed.cardId) return@mutate
-            val current = state.value.draft ?: return@mutate
+            if (fieldReview.value?.requestId != reviewed.requestId || activeScanDraft()?.cardId != reviewed.cardId) return@mutate
+            val current = activeScanDraft() ?: return@mutate
             if (!startNewCard && !updateExisting && current.identityChanges(read).isNotEmpty()) return@mutate
             val draft = if (startNewCard) prepareNextDraft() else current
-            acceptDraft(draft.acceptField(reviewed.region.id, read,
+            val corrected = draft.acceptField(reviewed.region.id, read,
                 reviewed.capturedAt.takeIf { it > 0 } ?: System.currentTimeMillis(),
                 reviewed.width.takeIf { it > 0 } ?: alignment.state.value.sourceWidth,
                 reviewed.height.takeIf { it > 0 } ?: alignment.state.value.sourceHeight,
-                "field:${reviewed.requestId}:${reviewed.capturedAt}"))
+                "field:${reviewed.requestId}:${reviewed.capturedAt}")
+            if (teamMode) {
+                val session = scanImport.session.value ?: return@mutate
+                scanImport.write(session.copy(draft = corrected, selectedForm = null), requireNotNull(catalogue))
+                teamReadAfter = System.nanoTime()
+            } else acceptDraft(corrected)
             dismissField()
         }
     }
@@ -192,6 +237,7 @@ class GuidedRegistrationController(
                     catalogue = buildRegistrationCatalogue(entries, gameMaster.allPokemon(), gameMaster::getMove)
                     val draft = if (draftFile.baseFile.exists()) json.decodeFromString<RegistrationDraft>(draftFile.readFully().toString(Charsets.UTF_8)) else null
                     teamImport.restore(requireNotNull(catalogue))
+                    bulkImport.restore(requireNotNull(catalogue))
                     _state.value = GuidedRegistrationState(draft = draft, resolution = draft?.resolve(requireNotNull(catalogue)), loading = false)
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
@@ -224,7 +270,12 @@ class GuidedRegistrationController(
         acceptDraft(draft)
     }
 
-    fun saveCard() = mutate { _state.value.draft?.let { persistCard(it) } }
+    fun saveCard() = mutate {
+        val draft = state.value.draft ?: return@mutate
+        val resolution = draft.resolve(requireNotNull(catalogue))
+        if (resolution.ready) persistCard(draft)
+        else _state.value = state.value.copy(error = resolution.conflict ?: "To save, complete: ${resolution.missing.joinToString()}.")
+    }
     fun retrySave() = saveCard()
 
     fun listenForCry() {
@@ -309,16 +360,20 @@ class GuidedRegistrationController(
         acceptDraft(draft.accept(read, System.currentTimeMillis(), width, height, sourceId, confirmedByUser = true))
     }
 
-    fun start(team: Boolean = false) {
+    fun start(team: Boolean = false, bulk: Boolean = false) {
         if (job?.isActive == true) return
+        bulkMode = bulk
         teamMode = team
+        val store = importStore(bulk)
         teamReadAfter = System.nanoTime()
         job = scope.launch(Dispatchers.IO) {
             try {
                 mutex.withLock {
                     if (catalogue == null) return@launch
                     _state.value = _state.value.copy(scanning = true, error = null)
-                    if (team && teamImport.session.value == null) teamImport.write(TeamImport(), requireNotNull(catalogue))
+                    if (team && store.session.value == null) {
+                        store.write(TeamImport(bulkSavedCount = if (bulk) 0 else null), requireNotNull(catalogue))
+                    }
                     if (!team && _state.value.draft == null) {
                         val draft = RegistrationDraft()
                         persist(draft)
@@ -335,8 +390,8 @@ class GuidedRegistrationController(
             var previousSlot: String? = null
             var lastOcrNanos = 0L
             DroidballService.frames.collect { frame ->
-                if (team) {
-                    val slot = teamImport.session.value?.draft?.cardId ?: return@collect
+                if (team && fieldReview.value == null) {
+                    val slot = store.session.value?.draft?.cardId ?: return@collect
                     val nanos = frame.capturedAtMonotonicTimeNanos
                     if (!wantsFrames || nanos < teamReadAfter) return@collect
                     try {
@@ -349,11 +404,11 @@ class GuidedRegistrationController(
                         val ref = requireNotNull(catalogue)
                         val read = DetailPageReader(ref).read(RegistrationScreenshotReader.readViewport(bitmap))
                         mutex.withLock {
-                            val old = teamImport.session.value ?: return@withLock
-                            if (old.draft.cardId != slot || old.complete || nanos < teamReadAfter || !teamMode) return@withLock
-                            teamImport.repeatHeader.value = old.repeatsHeader(read)
+                            val old = store.session.value ?: return@withLock
+                            if (old.draft.cardId != slot || old.complete || nanos < teamReadAfter || !teamMode || fieldReview.value != null) return@withLock
+                            store.repeatHeader.value = old.repeatsHeader(read)
                             val next = old.observe(read, frame.capturedAtWallTimeMillis, "live:$nanos", bitmap.width, bitmap.height)
-                            if (next != old) teamImport.write(next, ref)
+                            if (next != old) store.write(next, ref)
                             teamReadAfter = nanos
                             _state.value = state.value.copy(error = null)
                         }
@@ -368,10 +423,15 @@ class GuidedRegistrationController(
                 if (!wantsFrames || frame.capturedAtMonotonicTimeNanos < readAfterNanos) return@collect
                 try {
                     val bitmap = frame.bitmap
-                    val lines = RegistrationScreenshotReader.readField(bitmap, request.region)
-                    val read = RegistrationFieldReader(requireNotNull(catalogue)).read(request.region.id, lines)
+                    val lines = if (team) RegistrationScreenshotReader.readViewport(bitmap)
+                        else RegistrationScreenshotReader.readField(bitmap, request.region)
+                    val read = if (team) {
+                        val target = if (request.region.id == "CombatPower") "CP" else "TITLE"
+                        val page = DetailPageReader(requireNotNull(catalogue)).read(lines)
+                        page.copy(fields = page.fields.filter { it.field == target })
+                    } else RegistrationFieldReader(requireNotNull(catalogue)).read(request.region.id, lines)
                     mutex.withLock {
-                        if (fieldRequest.get() != request.requestId || state.value.draft?.cardId != request.cardId) return@withLock
+                        if (fieldRequest.get() != request.requestId || activeScanDraft()?.cardId != request.cardId) return@withLock
                         fieldTimeout?.cancel()
                         _fieldReview.value = request.copy(busy = false, read = read, rawText = lines.joinToString("\n") { it.text },
                             message = if (read.fields.isEmpty()) "No clear ${RegistrationFields.label(request.region.id)}. Align and retry." else "Use this reading?",
@@ -393,6 +453,7 @@ class GuidedRegistrationController(
 
     fun stop() {
         teamMode = false
+        bulkMode = false
         teamReadAfter = Long.MAX_VALUE
         dismissField()
         cryRequest.incrementAndGet()

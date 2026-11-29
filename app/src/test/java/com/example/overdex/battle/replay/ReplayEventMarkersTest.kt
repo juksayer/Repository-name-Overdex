@@ -32,6 +32,21 @@ class ReplayEventMarkersTest {
         assertFalse(ReplayEventMarkers.sameCryOccurrence(partial.copy(fragments = listOf(fragment.copy(referenceSha256 = "other"))), whole))
     }
 
+    @Test fun `partial cry must share species source reference and onset with the faint's localized cry`() {
+        val at = 20 * SECOND
+        val localized = event("localized", ArchivedBattleCryLocalized(134, "ref", .95f, SECOND, "fit"), 20)
+            .copy(evidenceReferences = listOf("clip"))
+        val fragment = ReplayAudioFragment("clip", at, "audio", "ref", 0, 0, 200_000_000L, .96f)
+        val partial = ReplayPartialCryCandidate(134, at, listOf(fragment), 0f)
+        assertTrue(ReplayEventMarkers.sameCryOccurrence(partial, localized))
+        assertFalse(ReplayEventMarkers.sameCryOccurrence(partial.copy(speciesId = 42), localized))
+        assertFalse(ReplayEventMarkers.sameCryOccurrence(partial.copy(estimatedOnsetNanos = at - SECOND), localized))
+        for (other in listOf(fragment.copy(articleId = "unrelated"), fragment.copy(referenceSha256 = "other"),
+                fragment.copy(queryOffsetNanos = SECOND))) {
+            assertFalse(ReplayEventMarkers.sameCryOccurrence(partial.copy(fragments = listOf(other)), localized))
+        }
+    }
+
     @Test fun `LCD combines only corroboration of a visible faint and keeps independent cries reachable`() {
         val faint = ReplayEventMarker("ko", ReplayEventMarkerKind.FAINT, 100, "OPPONENT", "Faint",
             sourceArticleIds = listOf("whole"))

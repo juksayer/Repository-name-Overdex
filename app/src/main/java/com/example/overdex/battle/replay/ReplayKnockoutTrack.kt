@@ -68,7 +68,7 @@ internal class ReplayKnockoutTrack(
             if (key(appearance.speciesName) != key(candidate.speciesName) ||
                 replacement?.let { it.atNanos <= at } == true) return@mapNotNull null
             return@mapNotNull ReplayKnockout(faint.side, appearance.speciesName, appearance.atNanos,
-                at, at, replacement?.atNanos, hpResolution?.evidenceReferences ?: terminalResolution!!.evidenceReferences,
+                at, at, replacement?.atNanos, if (hpResolution != null) article.evidenceReferences.orEmpty() else terminalResolution!!.evidenceReferences,
                 timing = hpResolution?.let { ReplayFaintTiming.ZeroHp(ReplayTimeBound(it.atNanos, it.emptyArticleId)) }
                     ?: ReplayTimeBound(at, terminalResolution!!.sourceArticleId).let { bound ->
                         if (DepartureCryFaint.isBasis(terminalResolution.basis)) ReplayFaintTiming.Cry(bound)

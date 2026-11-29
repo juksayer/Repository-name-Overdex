@@ -1,6 +1,7 @@
 package com.example.overdex.battle.replay
 
 import com.example.overdex.battle.archive.*
+import com.example.overdex.battle.observation.isConnectionInterruptionText
 import com.example.overdex.battle.observation.announcementContainsPhrase
 import com.example.overdex.battle.observation.ANNOUNCEMENT_PHASE_TEXT_SOURCES
 
@@ -38,9 +39,5 @@ private fun replayAnnouncementContains(article: ArchivedRealityArticle, phrase: 
 
 /** A capture gap or a weak-connection warning alone cannot establish that combat stopped. */
 internal fun isReplayConnectionInterruption(article: ArchivedRealityArticle): Boolean {
-    if (article.sourceId !in ANNOUNCEMENT_PHASE_TEXT_SOURCES && article.sourceId != "MATCH_OUTCOME_TEXT_WITNESS") return false
-    val text = (article.payload as? ArchivedRawText)?.value ?: return false
-    return text.trim().trimEnd('.', '!', '…').trim().uppercase() in CONNECTION_INTERRUPTION_TEXT
+    return isConnectionInterruptionText(article.sourceId, (article.payload as? ArchivedRawText)?.value)
 }
-
-private val CONNECTION_INTERRUPTION_TEXT = setOf("CONNECTION LOST", "CONNECTION INTERRUPTED", "RECONNECTING")

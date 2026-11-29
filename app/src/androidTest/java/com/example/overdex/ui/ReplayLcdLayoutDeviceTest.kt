@@ -102,6 +102,21 @@ class ReplayLcdLayoutDeviceTest {
         compose.runOnIdle { assertEquals(matchStart, fixture.cursor) }
     }
 
+    @Test fun timelineLegendIsReadableAndKeepsPlaybackPosition() {
+        val fixture = mountReplay(344, 2f)
+        pressDirection("Down")
+        val at = compose.runOnIdle { fixture.cursor }
+        openView("Menu")
+        click("Legend")
+        listOf("Match start (GO)", "Fast Move", "Charged Move", "Pokémon fainted",
+            "Pokémon entered or switched in", "Protect Shield used", "Stat rose", "Stat fell",
+            "Possible Pokémon cry", "Concession").forEach(::assertReadableText)
+        pressCaseButton("B")
+        assertReadableAction(lcdText("Legend"))
+        openView("Playback")
+        compose.runOnIdle { assertEquals(at, fixture.cursor) }
+    }
+
     @Test fun savedGolbatFinishShowsOneConsistentCauseOnTheLcd() =
         checkGolbatFinishOnLcd("2026-11-27_11-17-30_ba9d7864-29a0-48b7-ac68-91866c46e2fd.odxmatch.zip")
 

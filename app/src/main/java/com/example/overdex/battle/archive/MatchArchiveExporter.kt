@@ -24,6 +24,13 @@ object MatchArchiveExporter {
         artifactRepositoryRoot: File? = null,
         mode: MatchArchiveExportMode = MatchArchiveExportMode.COMPACT_CITED_EVIDENCE,
         onArtifactVerified: ((completed: Int, total: Int) -> Unit)? = null
+    ): MatchArchiveManifest = exportReviewed(realityTimeline, matchId, output, artifactRepositoryRoot, mode,
+        { MatchEndAttackCredit.resolve(it) }, onArtifactVerified)
+
+    internal fun exportReviewed(
+        realityTimeline: RealityTimeline, matchId: MatchId, output: OutputStream, artifactRepositoryRoot: File?,
+        mode: MatchArchiveExportMode, reviewCompleted: (MatchArchive) -> MatchArchive,
+        onArtifactVerified: ((completed: Int, total: Int) -> Unit)?
     ): MatchArchiveManifest {
         val snapshot = realityTimeline.getArticles()
         val matchArticles = snapshot.filter { it.matchId == matchId }
@@ -31,9 +38,10 @@ object MatchArchiveExporter {
         val archive = MatchArchive(
             matchId = matchId.value,
             articles = archivedArticles
-        ).forExport(mode)
+        )
+        val completed = reviewCompleted(archive).forExport(mode)
 
-        return MatchArchivePackageWriter.write(archive, output, artifactRepositoryRoot, onArtifactVerified)
+        return MatchArchivePackageWriter.write(completed, output, artifactRepositoryRoot, onArtifactVerified)
     }
 
     /**

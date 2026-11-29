@@ -25,10 +25,18 @@ internal object ReplayPartialCryRecovery {
     private const val MIN_MARGIN = .15f
     private const val TOLERANCE = 5_000_000L
 
+    data class Window(val pcm: ShortArray, val articleId: String, val at: Long, val hash: String)
+
     fun measure(audio: Pcm16Audio, articleId: String, capturedAtNanos: Long, audioSha256: String,
                 references: List<ReplayAudioReference>): List<ReplayPartialCryCandidate> {
-        val query = StatChangeSoundMatcher.mono8k(audio)
-        if (query.size !in SEGMENT..(RATE * 4) || references.size > 128 || articleId.isBlank() || audioSha256.isBlank()) return emptyList()
+        return measureWindows(listOf(Window(StatChangeSoundMatcher.mono8k(audio), articleId, capturedAtNanos, audioSha256)), references)
+    }
+
+    /** Fit distinct reference fragments on the source clock, including across a clip boundary. */
+    fun measureWindows(windows: List<Window>, references: List<ReplayAudioReference>): List<ReplayPartialCryCandidate> {
+        if (windows.size !in 1..2 || references.size > 128 || windows.any {
+                it.pcm.size !in SEGMENT..(RATE * 4) || it.articleId.isBlank() || it.hash.isBlank()
+            }) return emptyList()
         data class Fit(val reference: ReplayAudioReference, val fragments: List<ReplayAudioFragment>) {
             val score get() = fragments.minOf { it.correlation }
             val onset get() = fragments.minOf { it.estimatedOnsetNanos } +
@@ -43,11 +51,11 @@ internal object ReplayPartialCryRecovery {
                     CryWaveformReference(i + 1, reference.sha256,
                         Pcm16Audio(RATE, 1, pcm.copyOfRange(off, off + SEGMENT)))
                 })
-                matcher.measureMono8k(query).map { match ->
-                    ReplayAudioFragment(articleId, capturedAtNanos, audioSha256, reference.sha256,
+                windows.flatMap { window -> matcher.measureMono8k(window.pcm).map { match ->
+                    ReplayAudioFragment(window.articleId, window.at, window.hash, reference.sha256,
                         match.offsetNanos, batch[match.speciesId - 1].toLong() * 1_000_000_000L / RATE,
                         match.durationNanos, match.correlation)
-                }
+                } }
             }
             val pairs = fragments.flatMapIndexed { i, first -> fragments.drop(i + 1).mapNotNull { second ->
                 if (abs(first.referenceOffsetNanos - second.referenceOffsetNanos) < first.durationNanos ||

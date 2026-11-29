@@ -371,6 +371,31 @@ faint. A switch boundary, later positive HP, contradictory result or unresolved
 bar must not be treated as verified depletion. A win alone proves no faint.
 These markers do not change the archived Timeline, active species, or KO credit.
 
+### Final attack credit at match save
+
+For a win or loss with a recorded attack against the ending recipient, give the
+winning side’s last performed attack KO credit when a named finishing decision
+is missing. Compare Fast and Charged Move uses by their source times. Preserve
+an existing faint and tie the credit to its original entry. A result-based
+faint and landing are inferred. The captured HP history and the result
+confirmation keep their own clocks. Predicted Replay attacks are ineligible.
+
+One remaining Poké Ball and the result also trigger a bounded look back through
+original game audio. Distinct portions of the recipient’s departure cry must
+agree on one onset after the attack, including when the portions lie in
+neighboring clips. A successful match supplies the faint clock. Both original
+clips remain independently attributable. If that audio contains a later use of
+the same identified Fast Move, its waveform fragments and the independent
+spectral reading from the same clip must agree on the onset and the owner
+before it replaces the earlier use in the credit. This rule supersedes the earlier
+requirement below for a separate faint witness at match end.
+
+When a saved faint cites a localized cry, Replay groups a partial reading
+with that faint on the LCD if the side, species, cry reference and original
+audio clip agree, and the estimated onsets agree within 5 ms. The faint keeps
+the source clips and its existing KO credit. An earlier entrance remains a
+separate occurrence. The November 28 4:38 Moondrop regression checks both cries.
+
 ### Trainer convention: last witnessed attack credit
 
 Once the final faint is independently established, Replay should credit the
@@ -395,6 +420,12 @@ throughout the supported faint window, completed Replay can credit that Pokémon
 even without a cry. The existing move-level and recorded credit paths take
 precedence. Credit cites the appearance and the faint evidence and leaves the
 move and reception time unknown. It supplies no attack animation.
+
+For a verified red-to-empty faint, the live timeline can save owner-only
+credit before Replay opens. The one-ball badge and a single opposing appearance
+throughout the last red to first empty interval support the owner. The saved
+decision references the faint and empty frame. Replay labels the move unknown
+and displays the faint without a projectile or a measured attack time.
 
 A contradictory result, a recipient replacement, an established concession,
 a connection interruption in the window, or a withdrawn decision blocks this

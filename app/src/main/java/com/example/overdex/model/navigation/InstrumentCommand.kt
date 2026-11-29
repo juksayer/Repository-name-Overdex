@@ -21,7 +21,7 @@ sealed interface InstrumentCommand {
     data object OpenBattleLogs : InstrumentCommand
     data object OpenMatchReplay : InstrumentCommand
     data object OpenReplayEditor : InstrumentCommand
-    data object OpenTeamImport : InstrumentCommand
+    data class OpenTeamImport(val bulk: Boolean) : InstrumentCommand
     data object OpenCapture : InstrumentCommand
     data object OpenCalibration : InstrumentCommand
     data object OpenProfile : InstrumentCommand

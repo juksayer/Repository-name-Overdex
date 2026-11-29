@@ -1,6 +1,7 @@
 package com.example.overdex.battle.replay
 
 import com.example.overdex.battle.BattleSpeciesDisplay
+import com.example.overdex.battle.archive.ArchivedBattleCryLocalized
 import com.example.overdex.battle.archive.ArchivedOpponentBattleResourceCountMeasured
 import com.example.overdex.battle.archive.ArchivedPlayerShieldCountMeasured
 import com.example.overdex.battle.archive.ArchivedRealityArticle
@@ -89,13 +90,27 @@ internal object ReplayEventMarkers {
         else -> null
     }
 
+    private const val CRY_ONSET_TOLERANCE_NANOS = 5_000_000L
+
+    /** A saved faint decision may already cite the localized cry and its original audio. */
+    fun sameCryOccurrence(partial: ReplayPartialCryCandidate, localized: ArchivedRealityArticle): Boolean {
+        val cry = localized.payload as? ArchivedBattleCryLocalized ?: return false
+        val onset = localized.monotonicTimeNanos ?: return false
+        return partial.speciesId == cry.speciesId && cry.referenceSha256.isNotBlank() &&
+            kotlin.math.abs(partial.estimatedOnsetNanos - onset) <= CRY_ONSET_TOLERANCE_NANOS &&
+            partial.fragments.any { part ->
+                part.articleId in localized.evidenceReferences.orEmpty() && part.referenceSha256 == cry.referenceSha256 &&
+                    kotlin.math.abs(part.estimatedOnsetNanos - onset) <= CRY_ONSET_TOLERANCE_NANOS
+            }
+    }
+
     /** Adjacent clips may capture the same waveform without sharing an article ID. */
     fun sameCryOccurrence(partial: ReplayPartialCryCandidate, whole: ReplayRecoveredCry): Boolean =
         partial.speciesId == whole.speciesId &&
-            kotlin.math.abs(partial.estimatedOnsetNanos - whole.estimatedOnsetNanos) <= 5_000_000L &&
+            kotlin.math.abs(partial.estimatedOnsetNanos - whole.estimatedOnsetNanos) <= CRY_ONSET_TOLERANCE_NANOS &&
             partial.fragments.any { part -> whole.fragments.any { fit ->
                 part.referenceSha256.isNotBlank() && part.referenceSha256 == fit.referenceSha256 &&
-                    kotlin.math.abs(part.estimatedOnsetNanos - fit.estimatedOnsetNanos) <= 5_000_000L
+                    kotlin.math.abs(part.estimatedOnsetNanos - fit.estimatedOnsetNanos) <= CRY_ONSET_TOLERANCE_NANOS
             } }
 
     /** One marker per resolved animation, not one per contributing witness. */

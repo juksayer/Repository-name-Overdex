@@ -84,9 +84,15 @@ internal class ReplayVerifiedHpFaintProjection(
     val articles = existing + resolutionsByArticleId.mapNotNull { (id, resolution) ->
         val source = uniqueSources[resolution.emptyArticleId] ?: return@mapNotNull null
         val side = (source.payload as ArchivedActiveHpBarMeasured).side
+        val originalIds = sources.filter { row ->
+            val loss = row.payload as? ArchivedActivePokemonFaintedWitnessed
+            loss?.basis == VerifiedHpFaintResolver.BASIS && loss.side == side &&
+                loss.speciesId == resolution.owner.speciesId && resolution.emptyArticleId in row.evidenceReferences.orEmpty() &&
+                row.monotonicTimeNanos == resolution.atNanos
+        }.map { it.articleId }
         source.copy(articleId = id, sourceId = "REPLAY_VERIFIED_HP_FAINT_PROJECTION",
             payload = ArchivedActivePokemonFaintedWitnessed(side, resolution.owner.speciesName,
                 resolution.owner.speciesId, VerifiedHpFaintResolver.BASIS),
-            predecessorIds = emptyList(), evidenceReferences = resolution.evidenceReferences)
+            predecessorIds = emptyList(), evidenceReferences = resolution.evidenceReferences + originalIds)
     }
 }

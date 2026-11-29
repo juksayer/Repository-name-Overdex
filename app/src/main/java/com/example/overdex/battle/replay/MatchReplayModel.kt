@@ -30,6 +30,7 @@ import com.example.overdex.battle.observation.MoveTextAliases
 import com.example.overdex.battle.archive.ArchivedMatchEnded
 import com.example.overdex.battle.archive.ArchivedMatchResultMusicMeasured
 import com.example.overdex.battle.archive.ArchivedMatchResultMusicCompared
+import com.example.overdex.battle.archive.MatchEndAttackCredit
 import com.example.overdex.battle.archive.ArchivedMatchStarted
 import com.example.overdex.battle.archive.ArchivedFastMoveEnergyDerived
 import com.example.overdex.battle.archive.ArchivedFastMoveEffectivenessWitnessed
@@ -457,7 +458,7 @@ class MatchReplayModel(
             "LOSS" -> "PLAYER"
             else -> return@lazy matchEndNanos
         }
-        presentedKnockouts.singleOrNull { it.side == losingSide && it.basis == DepartureCryFaint.LAST &&
+        presentedKnockouts.singleOrNull { it.side == losingSide && it.basis in setOf(DepartureCryFaint.LAST, MatchEndAttackCredit.BASIS) &&
             it.replacementAtNanos == null && it.recordedAtNanos <= requireNotNull(matchEndNanos)
         }?.recordedAtNanos ?: matchEndNanos
     }
@@ -502,7 +503,12 @@ class MatchReplayModel(
         val recovered = observed + count + fastAudio + sliverLinks + terminalAudio + counters +
             listOfNotNull(evidence.incomingCryFinish(audioRecovery, retainedSliverEvidence.impactLights), cryCharge, frameLink, lastOpponentFastLink, terminalChargeDeparture?.candidate, missingTick)
         val live = ReplayRecordedFinishingCredits.read(archive, presentedKnockouts, charges, recovered, ::combatantFor, ::appearanceAt, finishingCreditRows, ::sameChargeAnnouncementEpisode)
-        val establishedCandidates = live + recovered
+        // The completed ledger has already selected the final occurrence for this appearance.
+        val endDecisions = live.filter { it.basis == MatchEndAttackCredit.BASIS }
+        val establishedCandidates = live + recovered.filterNot { suggestion ->
+            endDecisions.any { it.recipientSide == suggestion.recipientSide &&
+                it.recipientAppearanceAtNanos == suggestion.recipientAppearanceAtNanos }
+        }
         val mixedAtDeparture = presentedKnockouts.mapNotNull { faint ->
             if (faint.basis != DepartureCryFaint.LAST) return@mapNotNull null
             val at = faint.recordedAtNanos
@@ -524,10 +530,10 @@ class MatchReplayModel(
                 appearanceAt(attacker, at), name, duration, ::appearanceAt)
         }
         val (eligible, expired) = (establishedCandidates + mixedAtDeparture).partition { link ->
-            link !is ReplayFinishingFastAssociation || withinFinishingMoveWindow(link)
+            link.basis == MatchEndAttackCredit.BASIS || link !is ReplayFinishingFastAssociation || withinFinishingMoveWindow(link)
         }
         val selection = ReplayFinishingAttributions.evaluate(eligible) {
-            evidence.rejectionReason(it, knockoutTrack.knockouts)
+            if (it.basis == MatchEndAttackCredit.BASIS) null else evidence.rejectionReason(it, knockoutTrack.knockouts)
         }
         // Recovered cries and sliver departures use the same team budget as
         // ordinary knockouts. Several references to one appearance spend one slot.
@@ -610,7 +616,7 @@ class MatchReplayModel(
             it.basis in ReplayLastOpponentFastFinish.bases || it.basis == ReplayLastOpponentFastFinish.MIXED_NEAR_DEPARTURE ||
                 it.basis == ReplayLastOpponentFastFinish.CONFIRMED_PLAYER_HANDOFF ||
                 it.basis == ReplayMissingTickFinish.BASIS || it.basis == ReplayShieldCounter.BASIS ||
-                it.basis == LiveFinishingHitResolver.CRY_EFFECT || (it.basis in setOf(LiveFinishingHitResolver.AUDIBLE_FAST, LiveFinishingHitResolver.CRY_AFTER_AUDIO) &&
+                it.basis == MatchEndAttackCredit.BASIS || it.basis == LiveFinishingHitResolver.CRY_EFFECT || (it.basis in setOf(LiveFinishingHitResolver.AUDIBLE_FAST, LiveFinishingHitResolver.CRY_AFTER_AUDIO) &&
                     fastMoveCycles.none { cycle -> cycle.witness.articleIds.any(it.moveArticleIds::contains) })
         }.map { link ->
             val type = if (link.basis in ReplayLastOpponentFastFinish.bases) lastOpponentFastEvidence?.attackingMoves?.get(link.moveName)?.type
@@ -618,6 +624,9 @@ class MatchReplayModel(
             val start = if (link.basis == ReplayMissingTickFinish.BASIS) {
                 val duration = requireNotNull(recordedMoveDuration(link.attackingSide, link.attackerSpeciesName, link.moveName, link.moveSourceAtNanos))
                 link.impactAtNanos - duration
+            } else if (link.basis == MatchEndAttackCredit.BASIS) {
+                val duration = recordedMoveDuration(link.attackingSide, link.attackerSpeciesName, link.moveName, link.moveSourceAtNanos) ?: 300_000_000L
+                maxOf(link.attackerAppearanceAtNanos, link.recipientAppearanceAtNanos, link.impactAtNanos - duration)
             } else if (link.basis == LiveFinishingHitResolver.AUDIBLE_FAST)
                 maxOf(link.attackerAppearanceAtNanos, link.recipientAppearanceAtNanos, link.impactAtNanos - 300_000_000L)
                 else link.moveSourceAtNanos
@@ -694,7 +703,7 @@ class MatchReplayModel(
     private fun finishingFastMove(cycle: ReplayFastMoveCycle): ReplayFinishingFastAssociation? =
         finishingFastMoveAssociations.singleOrNull { link ->
             link.attackingSide == cycle.witness.side &&
-                (link.impactAtNanos == cycle.impactAtNanos || link.basis == LiveFinishingHitResolver.AUDIBLE_FAST ||
+                (link.impactAtNanos == cycle.impactAtNanos || link.basis == MatchEndAttackCredit.BASIS || link.basis == LiveFinishingHitResolver.AUDIBLE_FAST ||
                     (link.reception != null && link.moveSourceAtNanos in cycle.witness.sourceTimesNanos)) &&
                 cycle.witness.articleIds.any(link.moveArticleIds::contains)
         }
@@ -1002,9 +1011,10 @@ class MatchReplayModel(
                         marker.sourceArticleIds.any(it.moveArticleIds::contains)
                 }
                 if (link == null) marker else marker.copy(
-                    label = marker.label + if (link.basis == ReplayMissingTickFinish.BASIS) " · inferred KO" else " · KO",
+                    label = marker.label + if (link.basis in setOf(ReplayMissingTickFinish.BASIS, MatchEndAttackCredit.BASIS)) " · inferred KO" else " · KO",
                     inferenceExplanation = if (link.basis == ReplayMissingTickFinish.BASIS)
                         "Landing inferred from the preceding hits, the remaining HP changing color, and the recipient’s faint cry."
+                        else if (link.basis == MatchEndAttackCredit.BASIS) "KO credited to the winning Pokémon’s last recorded attack against this opponent."
                         else marker.inferenceExplanation,
                     sourceAtNanos = if (link.basis == ReplaySliverExchange.BASIS) link.moveSourceAtNanos else marker.sourceAtNanos,
                     sourceArticleIds = link.evidenceArticleIds, finishingAttribution = link)
@@ -1096,11 +1106,17 @@ class MatchReplayModel(
                                 it.articleId in handoffAudioIds && it.articleId in marker.sourceArticleIds } &&
                                 ReplayEventMarkers.sameCryOccurrence(cry, whole)
                         } } else null
-                val purpose = if (supportsFaint || handoffFaint != null) "supports faint" else "purpose unknown"
+                val recordedFaint = if (side == null) null else cryTimedFaints.singleOrNull { marker ->
+                    val onset = (marker.faintTiming as ReplayFaintTiming.Cry).onset
+                    val localized = replayArticlesById[onset.articleId]
+                    marker.side == side && localized != null && ReplayEventMarkers.sameCryOccurrence(cry, localized)
+                }
+                val corroboratedFaint = sameFaint ?: handoffFaint ?: recordedFaint
+                val purpose = if (supportsFaint || corroboratedFaint != null) "supports faint" else "purpose unknown"
                 add(ReplayEventMarker("partial-cry:${cry.speciesId}:${cry.estimatedOnsetNanos}",
                     ReplayEventMarkerKind.POSSIBLE_CRY, cry.estimatedOnsetNanos, side,
                     "Possible cry · $label · $purpose", sourceAtNanos = cry.fragments.minOf { it.captureAtNanos },
-                    sourceArticleIds = cry.fragments.map { it.articleId }.distinct(), corroboratedFaintId = (sameFaint ?: handoffFaint)?.id))
+                    sourceArticleIds = cry.fragments.map { it.articleId }.distinct(), corroboratedFaintId = corroboratedFaint?.id))
             }
             addAll(ReplayEventMarkers.activeChanges(mapOf("PLAYER" to playerIdentityTrack.appearances(),
                 "OPPONENT" to opponentIdentityTrack.appearances()), knockoutTrack.knockouts, replayArticlesById))

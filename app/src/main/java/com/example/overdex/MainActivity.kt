@@ -450,7 +450,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeDroidballNotificationIntent(intent)
-        if (intent.getBooleanExtra("open_team_import", false)) pokedexViewModel.openTeamImport()
+        if (intent.getBooleanExtra("open_team_import", false)) pokedexViewModel.openTeamImport(intent.getBooleanExtra("bulk_import", false))
         if (intent.getBooleanExtra("open_guided_registration", false)) pokedexViewModel.openGuidedRegistration()
     }
 
@@ -549,7 +549,8 @@ fun PokedexApp(
         val activity = context as? android.app.Activity
         if (activity?.intent?.getBooleanExtra("open_team_import", false) == true) {
             activity.intent.removeExtra("open_team_import")
-            navController.navigate("team_import?autoScan=false") { launchSingleTop = true }
+            val bulk = activity.intent.getBooleanExtra("bulk_import", false)
+            navController.navigate("team_import?autoScan=false&bulk=$bulk") { launchSingleTop = true }
         }
         if (activity?.intent?.getBooleanExtra("open_guided_registration", false) == true) {
             activity.intent.removeExtra("open_guided_registration")
@@ -588,7 +589,7 @@ fun PokedexApp(
                 InstrumentCommand.OpenMatchReplay -> navController.navigate("match_replay_directory")
                 InstrumentCommand.OpenReplayEditor -> navController.navigate("replay_editor")
 
-                InstrumentCommand.OpenTeamImport -> navController.navigate("team_import?autoScan=false") { launchSingleTop = true }
+                is InstrumentCommand.OpenTeamImport -> navController.navigate("team_import?autoScan=false&bulk=${command.bulk}") { launchSingleTop = true }
                 InstrumentCommand.OpenCapture -> navController.navigate("guided_registration") { launchSingleTop = true }
                 InstrumentCommand.OpenCalibration -> navController.navigate("calibration")
 
@@ -1432,16 +1433,21 @@ fun PokedexApp(
                 com.example.overdex.ui.screens.AddPokemonScreen(viewModel, filterSettings, { filterSettings = it },
                     onManual = { viewModel.stopGuidedRegistration(); navController.navigate("add_pokemon_wizard") },
                     onGoImport = { start -> navController.navigate("team_import?autoScan=$start") { launchSingleTop = true } },
+                    onBulkImport = { navController.navigate("team_import?autoScan=true&bulk=true") { launchSingleTop = true } },
                     onTools = { viewModel.stopGuidedRegistration(); navController.navigate("guided_registration") },
                     onBack = { navController.debugPopBackStack() },
                 )
             }
-            composable("team_import?autoScan={autoScan}", arguments = listOf(navArgument("autoScan") {
+            composable("team_import?autoScan={autoScan}&bulk={bulk}", arguments = listOf(navArgument("autoScan") {
+                type = NavType.BoolType
+                defaultValue = false
+            }, navArgument("bulk") {
                 type = NavType.BoolType
                 defaultValue = false
             })) { entry ->
                 com.example.overdex.ui.screens.TeamImportScreen(viewModel, filterSettings, { filterSettings = it },
                     autoScan = entry.arguments?.getBoolean("autoScan") == true,
+                    bulk = entry.arguments?.getBoolean("bulk") == true,
                     onReturnToGo = {
                         val intent = context.packageManager.getLaunchIntentForPackage("com.nianticlabs.pokemongo")
                         if (intent == null) Toast.makeText(context, "Pokémon GO is not installed.", Toast.LENGTH_LONG).show()

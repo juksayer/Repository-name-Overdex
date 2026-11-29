@@ -195,11 +195,13 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
     private var registrationRequested = false
 
     private var teamImportRequested = false
+    private var bulkImportRequested = false
 
-    fun startGuidedRegistration(team: Boolean = false) {
+    fun startGuidedRegistration(team: Boolean = false, bulk: Boolean = false) {
         if (DroidballService.isRunning() || _deploymentState.value != InstrumentDeploymentState.IDLE ||
             !guidedRegistration.readyToScan || (!team && guidedRegistration.state.value.draft?.saved == true)) return
         teamImportRequested = team
+        bulkImportRequested = bulk
         registrationRequested = true
         _deploymentState.value = InstrumentDeploymentState.REQUESTING_PERMISSIONS
     }
@@ -215,7 +217,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         currentBattleTeamStore.saveNamed(name, session.lineup, session.id)
     }
 
-    fun openTeamImport() { _pendingCommand.tryEmit(InstrumentCommand.OpenTeamImport) }
+    fun openTeamImport(bulk: Boolean = false) { _pendingCommand.tryEmit(InstrumentCommand.OpenTeamImport(bulk)) }
     fun openGuidedRegistration() { _pendingCommand.tryEmit(InstrumentCommand.OpenCapture) }
     fun stopGuidedRegistration() { if (registrationRequested) stopObservation() }
     private val fieldNoteRepository = FieldNoteRepository(application)
@@ -626,7 +628,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
     fun deployInstrument(resultCode: Int, data: android.content.Intent) {
         if (registrationRequested) {
             droidballSignalJob?.cancel()
-            guidedRegistration.start(teamImportRequested)
+            guidedRegistration.start(teamImportRequested, bulkImportRequested)
             _deploymentState.value = InstrumentDeploymentState.DEPLOYING
             DroidballService.start(getApplication(), resultCode, data, registration = true)
             return

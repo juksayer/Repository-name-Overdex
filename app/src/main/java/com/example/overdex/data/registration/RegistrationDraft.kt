@@ -17,6 +17,12 @@ data class RegistrationReadEvidence(
     val superseded: Boolean = false,
 )
 
+/** A trainer may explicitly leave CP unknown when the sprite covers the digits. */
+@Serializable
+data class TrainerCp(val value: Int?) {
+    init { require(value == null || value in 1..99999) }
+}
+
 @Serializable
 data class RegistrationDraft(
     val cardId: String = UUID.randomUUID().toString(),
@@ -26,6 +32,7 @@ data class RegistrationDraft(
     val saved: Boolean = false,
     val boundaryConflict: Boolean = false,
     val cries: List<RegistrationCryEvidence> = emptyList(),
+    val trainerCp: TrainerCp? = null,
 ) {
     /** Two independent frames, or an explicit review of screenshot readings, confirm a field. */
     fun values(field: String): List<String> = evidence.filter { it.read.field == field && !it.superseded }
@@ -49,7 +56,7 @@ data class RegistrationDraft(
         val additions = accepted.filter { field ->
             evidence.none { (if (sourceId == null) it.capturedAt == at else it.sourceId == sourceId) &&
                 it.read.field == field.field && it.read.value == field.value && (!confirmedByUser || it.confirmedByUser) } &&
-                (evidence.count { it.read.field == field.field && it.read.value == field.value } < 2 || confirmedByUser)
+                (evidence.count { !it.superseded && it.read.field == field.field && it.read.value == field.value } < 2 || confirmedByUser)
         }.map { RegistrationReadEvidence(it, at, width, height, sourceId, confirmedByUser) }
         val next = copy(evidence = (evidence + additions).takeLast(120))
         return next.copy(boundaryConflict = next.values("CP").size > 1 || next.values("TITLE").size > 1)
@@ -68,7 +75,7 @@ data class RegistrationDraft(
         val current = all.filterNot { it.superseded }
         // Repeated corrections must never evict another field's still-current value.
         val history = all.filter { it.superseded }.takeLast((120 - current.size).coerceAtLeast(0))
-        return copy(evidence = history + current)
+        return copy(evidence = history + current, trainerCp = if ("CP" in fieldNames) null else trainerCp)
     }
 
     fun resolve(catalogue: RegistrationCatalogue, forTeamReview: Boolean = false): RegistrationResolution {
@@ -95,7 +102,7 @@ data class RegistrationDraft(
         val manual = confirmedSpeciesId?.let { id -> catalogue.species.find { it.id == id } }
         val identified = manual ?: named?.takeIf { it in candidates } ?: candidates.singleOrNull()?.takeIf { family != null }
         val conflicts = when {
-            forTeamReview && (readings("CP").size > 1 || readings("TITLE").size > 1) -> "The page changed. Rescan this slot."
+            forTeamReview && ((trainerCp == null && readings("CP").size > 1) || readings("TITLE").size > 1) -> "The page changed. Rescan this slot."
             boundaryConflict -> "The name or CP changed. Start a new scan for another Pokémon."
             manual == null && named != null && family != null && textKey(named.name) !in family ->
                 "The name and candy belong to different Pokémon families. Re-read the name, start the next Pokémon, or choose the species if this is a nickname."
@@ -107,14 +114,14 @@ data class RegistrationDraft(
         }
         val missing = buildList {
             if (identified == null) add("species")
-            if (readings("CP").singleOrNull() == null) add("CP at the top")
+            if (trainerCp == null && readings("CP").singleOrNull() == null) add("CP at the top")
             if (candies.isEmpty() && manual == null && !(forTeamReview && identified != null && named == identified)) add("candy family")
             if (fast.isEmpty()) add("fast move")
             if (charged.isEmpty()) add("charged move")
             if (charged.size < 2 && readings("MOVES_END").isEmpty()) add("bottom of the move list")
         }
         return RegistrationResolution(identified, candidates.takeIf { family != null }.orEmpty(), title,
-            readings("CP").singleOrNull()?.toIntOrNull(), fast.singleOrNull(), charged, candies, missing, conflicts)
+            if (trainerCp != null) trainerCp.value else readings("CP").singleOrNull()?.toIntOrNull(), fast.singleOrNull(), charged, candies, missing, conflicts)
     }
 
     fun card(resolution: RegistrationResolution): OwnedPokemon? {

@@ -31,6 +31,11 @@ fun GuidedRegistrationScreen(
 ) {
     val controller = viewModel.guidedRegistration
     val state by controller.state.collectAsState()
+    var editCp by remember(state.draft?.cardId) { mutableStateOf(false) }
+    if (editCp) ImportCpDialog(state.resolution?.cp, { editCp = false }) { cp ->
+        state.draft?.let { controller.setImportCp(it.cardId, cp, team = false) }
+        editCp = false
+    }
     var choosingSpecies by remember { mutableStateOf(false) }
     var selected by remember { mutableIntStateOf(0) }
     val keyboard = rememberTerminalKeyboardController()
@@ -43,11 +48,12 @@ fun GuidedRegistrationScreen(
         if (state.draft?.saved == true) {
             add("OPEN CARD" to { onCard(requireNotNull(state.draft).cardId) })
         } else {
-            add((if (state.scanning) "STOP SCAN" else "LEGACY SINGLE-CARD SCAN") to {
+            if (state.draft != null) add("Save card" to { controller.saveCard() })
+            add((if (state.scanning) "STOP SCAN" else "Scan one Pokémon in GO") to {
                 if (state.scanning) viewModel.stopGuidedRegistration() else viewModel.startGuidedRegistration()
             })
-            add("CHOOSE SPECIES" to { choosingSpecies = true; selected = 0 })
-            if (state.resolution?.ready == true) add("SAVE CARD" to { controller.saveCard() })
+            if (state.draft != null) add("Edit CP" to { editCp = true })
+            add("Choose species" to { choosingSpecies = true; selected = 0 })
         }
         if (state.draft != null) add("NEW SCAN" to { controller.newCard(); selected = 0 })
         add("SCREENSHOTS / DRAGGY BOXES" to { viewModel.stopGuidedRegistration(); onCalibration() })
@@ -83,12 +89,13 @@ fun GuidedRegistrationScreen(
         onLeft = { if (keyboard.isVisible) keyboard.handleLeft() },
         onRight = { if (keyboard.isVisible) keyboard.handleRight() },
         onA = ::activate,
-        startLabel = if (keyboard.isVisible) "DONE" else if (choosingSpecies) "SELECT" else if (state.draft?.saved == true) "OPEN" else if (state.scanning) "STOP" else "SCAN",
+        startLabel = if (keyboard.isVisible) "DONE" else if (choosingSpecies) "SELECT" else if (state.draft?.saved == true) "OPEN" else if (state.resolution?.ready == true) "SAVE" else if (state.scanning) "STOP" else "SCAN",
         onStart = {
             when {
                 keyboard.isVisible -> keyboard.close()
                 choosingSpecies -> activate()
                 state.draft?.saved == true -> onCard(requireNotNull(state.draft).cardId)
+                state.resolution?.ready == true -> controller.saveCard()
                 state.scanning -> viewModel.stopGuidedRegistration()
                 !state.loading -> viewModel.startGuidedRegistration()
             }
@@ -121,12 +128,12 @@ fun GuidedRegistrationScreen(
             LazyColumn(Modifier.fillMaxSize().padding(12.dp), state = listState) {
                 item { TerminalMenuOption("SEARCH: $queryText", selected = selected == 0, onClick = { keyboard.open() }) }
                 items(choices.size) { index ->
-                    TerminalMenuOption(choices[index].name, selected = selected == index + 1, onClick = {})
+                    TerminalMenuOption(choices[index].name, selected = selected == index + 1, onClick = { controller.confirmSpecies(choices[index].id); choosingSpecies = false; selected = 0 })
                 }
             }
         } else {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TerminalHeader("import tools")
+                TerminalHeader("single card import")
                 state.resolution?.species?.let { species ->
                     AsyncImage(model = species.spriteUrl, contentDescription = species.name, modifier = Modifier.size(112.dp))
                     Text(species.name, color = TerminalGreen, fontSize = 20.sp)
@@ -148,7 +155,7 @@ fun GuidedRegistrationScreen(
                 Text("Use one set of boxes for the whole Pokémon detail page. Scroll each field into its box, tap the box, then confirm the reading. SAVE CARD finishes the registration when you are ready.", color = TerminalDimGreen, fontSize = 13.sp)
                 Text("A nickname stays on the card. Candy identifies the family; types, evolutions and moves help identify the species. You can choose when it is unclear.", color = TerminalDimGreen, fontSize = 13.sp)
                 Text("Choose Pokémon GO in Android's screen-sharing prompt. Shadow text can be read in its box. Shiny, favorite and gender icons ask for your confirmation; no icon classification is assumed.", color = TerminalDimGreen, fontSize = 12.sp)
-                Text("In CARD SCAN → PROGRESS → ADJUST BOXES, drag any box into position. SAVE BOXES keeps this same layout for later scans. The guides briefly disappear for each read so they cannot cover the captured field.", color = TerminalDimGreen, fontSize = 12.sp)
+                Text("In Single card → Details → ADJUST BOXES, drag any box into position. SAVE BOXES keeps this same layout for later scans. The guides briefly disappear for each read so they cannot cover the captured field.", color = TerminalDimGreen, fontSize = 12.sp)
                 Text("LISTEN FOR CRY offers species candidates for your confirmation. Turn music off, leave sound effects on, then tap the Pokémon when listening starts. A cry helps identify species, not the individual card.", color = TerminalDimGreen, fontSize = 12.sp)
             }
         }

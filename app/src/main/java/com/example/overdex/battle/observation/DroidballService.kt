@@ -966,6 +966,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private fun setupOverlay() {
         fieldWindowScreenOffsetY = null
         val bounds = displayBounds()
+        val bulkImportHud = registrationMode && registrationController.bulkMode
         val savedBattleHudLayout = battleHudLayoutStore.load(bounds.width(), bounds.height())
         val bodyCanvasWidthPx = DroidballFieldGeometry.bodyCanvasWidthPx(bounds.width())
         fieldBodyCanvasWidthPx = bodyCanvasWidthPx
@@ -984,7 +985,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             gravity = Gravity.TOP or Gravity.START
             x = if (registrationMode) (bounds.width() - (184 * resources.displayMetrics.density).roundToInt()).coerceAtLeast(0)
                 else DroidballFieldGeometry.dockedWindowLeftPx(bounds.width(), bodyCanvasWidthPx)
-            y = 350
+            y = if (bulkImportHud) BulkImportHudGeometry.windowTop(
+                BulkImportHudGeometry.DEFAULT_TOP_PX, BulkImportHudGeometry.contentHeightLimit(bounds.height()), bounds.height(), 0
+            ) else 350
         }
         freeOverlayX = params.x
         freeOverlayY = params.y
@@ -998,10 +1001,14 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         expanded = registrationPanelExpanded.value,
                         onExpandedChange = { registrationPanelExpanded.value = it },
                         onDrag = ::moveOverlayBy,
+                        bulkHeightLimit = if (bulkImportHud)
+                            (BulkImportHudGeometry.contentHeightLimit(bounds.height()) / resources.displayMetrics.density).dp
+                        else null,
                         onReview = {
                             startActivity(Intent(this@DroidballService, com.example.overdex.MainActivity::class.java)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                .putExtra(if (registrationController.teamMode) "open_team_import" else "open_guided_registration", true))
+                                .putExtra(if (registrationController.teamMode) "open_team_import" else "open_guided_registration", true)
+                                .putExtra("bulk_import", registrationController.bulkMode))
                         },
                     )
                 } else {
@@ -1072,8 +1079,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 overlayView!!.getLocationOnScreen(location)
                 fieldWindowScreenOffsetY = location[1] - params.y
             }
-            if (!overlayAnchoredToBattleHud && (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) {
-                alignFreeOverlayWindow()
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                if (bulkImportHud) clampBulkImportHud()
+                else if (!overlayAnchoredToBattleHud) alignFreeOverlayWindow()
             }
         }
 
@@ -1326,6 +1334,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         if (overlayAnchoredToBattleHud || overlayJourneyTravel) return
         val view = overlayView ?: return
         val params = overlayParams ?: return
+        if (registrationMode && registrationController.bulkMode) {
+            clampBulkImportHud(deltaX.toInt(), deltaY.toInt())
+            return
+        }
         params.x += deltaX.toInt()
         params.y += deltaY.toInt()
         // The expanded panel centers the body above itself. Keep the body
@@ -1333,6 +1345,23 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val bodyWidth = fieldBodyCanvasWidthPx
         freeOverlayX = params.x + if (!registrationMode && overlayPanelVisible) (view.width - bodyWidth).coerceAtLeast(0) / 2 else 0
         freeOverlayY = params.y
+        windowManager.updateViewLayout(view, params)
+    }
+
+    private fun clampBulkImportHud(dx: Int = 0, dy: Int = 0) {
+        val view = overlayView ?: return
+        val params = overlayParams ?: return
+        if (!view.isAttachedToWindow) return
+        val bounds = displayBounds()
+        val x = BulkImportHudGeometry.windowLeft(params.x + dx, view.width, bounds.width())
+        val y = BulkImportHudGeometry.windowTop(
+            params.y + dy, view.height, bounds.height(), overlayWindowScreenOffsetY(view, params)
+        )
+        if (x == params.x && y == params.y) return
+        params.x = x
+        params.y = y
+        freeOverlayX = x
+        freeOverlayY = y
         windowManager.updateViewLayout(view, params)
     }
 

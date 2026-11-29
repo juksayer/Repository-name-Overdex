@@ -35,7 +35,7 @@ internal class ReplayFinishingEvidence(
     ): ReplayFaintTiming {
         val confirmed = knockout?.timing as? ReplayFaintTiming.Cry
         if (confirmed != null) return confirmed
-        if (link != null && (link.basis == ReplayShieldCounter.BASIS || link.basis == LiveFinishingHitResolver.CRY_EFFECT ||
+        if (link != null && (link.basis == MatchEndAttackCredit.BASIS || link.basis == ReplayShieldCounter.BASIS || link.basis == LiveFinishingHitResolver.CRY_EFFECT ||
                 link.basis == LiveFinishingHitResolver.AUDIBLE_FAST || link.basis == INCOMING_WHOLE_CRY)) {
             link.departedBy?.let { return ReplayFaintTiming.Cry(it) }
         }
