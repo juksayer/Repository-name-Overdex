@@ -63,6 +63,9 @@ private fun workflowPreview(node: ActionNode, title: String): DirectorySelection
         InstrumentCommand.OpenSearch ->
             "Browse Pokémon species, types, moves, and their reference cards." to
                 listOf("A open binder", "In binder: arrows browse · Select search", "A details · B return")
+        InstrumentCommand.OpenGettingStarted ->
+            "Find walkthroughs for Pokémon import, battles, tournaments, calibration, and Trainer Comms." to
+                listOf("A open · B return")
         InstrumentCommand.OpenFieldNotes ->
             "Read field notes and find matching Pokémon in your owned collection." to
                 listOf("A open · B return")

@@ -1,5 +1,8 @@
 package com.example.overdex.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -61,6 +65,8 @@ fun TrainerCommsScreen(
     onBack: () -> Unit,
     archiveDirectory: ArchiveDirectoryManager,
     onOpenSharedReplay: (accountId: String, replay: SharedReplay) -> Unit,
+    openRequest: Pair<String, String>? = null,
+    onOpenRequestHandled: () -> Unit = {},
 ) {
     val repository = services.repository
     val context = LocalContext.current
@@ -78,6 +84,27 @@ fun TrainerCommsScreen(
     var dialog by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var alertsEnabled by remember(state.accountId) {
+        mutableStateOf(TrainerCommsNotifications.enabled(context, state.accountId))
+    }
+    LaunchedEffect(openRequest) {
+        val (account, room) = openRequest ?: return@LaunchedEffect
+        val ready = withTimeoutOrNull(8_000) {
+            repository.state.first { current ->
+                current.accountId == account && current.snapshot.conversations.any { it.id == room }
+            }
+        }
+        if (ready != null && repository.state.value.accountId == account) {
+            try {
+                repository.selectConversation(room)
+            } catch (_: IllegalArgumentException) {
+                notice = "This conversation is unavailable on the current account."
+            }
+        } else {
+            notice = "This conversation is unavailable on the current account."
+        }
+        onOpenRequestHandled()
+    }
     val conversation = state.selectedConversation
     var draft by remember(state.accountId, state.selectedConversationId) {
         mutableStateOf(state.snapshot.drafts[state.selectedConversationId].orEmpty())
@@ -133,6 +160,25 @@ fun TrainerCommsScreen(
                 notice = commsErrorMessage(e)
             } finally { busy = false }
         }
+    }
+    fun setMessageAlerts(account: String, enable: Boolean) {
+        work {
+            try {
+                TrainerCommsNotifications.setEnabled(context, account, enable)
+            } finally {
+                withContext(Dispatchers.Main) {
+                    alertsEnabled = TrainerCommsNotifications.enabled(context, state.accountId)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                notice = if (enable) "Message alerts enabled on this device." else "Message alerts turned off."
+            }
+        }
+    }
+    val alertPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val account = state.accountId
+        if (granted && account != null) setMessageAlerts(account, true)
+        else notice = "Allow Overdex notifications to enable message alerts."
     }
     fun copyReplayCode(uri: android.net.Uri, account: String, conversationId: String) {
         dialog = null
@@ -313,6 +359,18 @@ fun TrainerCommsScreen(
             CommsAction("NEW CHAT") { choosingMembers = true; selectedMembers = emptySet() },
             CommsAction("MY CODE") { dialog = "profile" },
             CommsAction("ACCOUNT") { dialog = "account" },
+            CommsAction(if (alertsEnabled) "DISABLE MESSAGE ALERTS" else "ENABLE MESSAGE ALERTS", state.accountId != null) {
+                val account = state.accountId
+                if (account != null) {
+                    if (!alertsEnabled && Build.VERSION.SDK_INT >= 33 &&
+                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        alertPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        setMessageAlerts(account, !alertsEnabled)
+                    }
+                }
+            },
             CommsAction("RECONNECT") { work { services.reconnect() } },
             CommsAction("BACK") { onBack() })
     }

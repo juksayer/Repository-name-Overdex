@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
 /** Lives with the application, rather than restarting listeners on Activity recreation. */
-class TrainerCommsServices private constructor(context: Context) {
+class TrainerCommsServices private constructor(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val repository = CommsRepository(PreferencesCommsStore(context), scope)
     private val auth: FirebaseAuth?
@@ -31,6 +31,7 @@ class TrainerCommsServices private constructor(context: Context) {
             mutableEmail.value = user?.email
             scope.launch {
                 if (source.currentUser?.takeUnless { it.isAnonymous }?.uid != user?.uid) return@launch
+                if (user != null) TrainerCommsNotifications.refresh(context)
                 repository.activate(user?.uid, user?.let {
                     FirebaseCommsBackend(it.uid, source, FirebaseFirestore.getInstance())
                 })
@@ -49,6 +50,7 @@ class TrainerCommsServices private constructor(context: Context) {
     }
     suspend fun signOut() {
         // Hide account history immediately, then clear the SDK session.
+        TrainerCommsNotifications.clearLocal(context)
         repository.activate(null, null)
         auth?.signOut()
     }

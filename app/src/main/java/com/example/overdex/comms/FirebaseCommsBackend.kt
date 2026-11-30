@@ -137,6 +137,9 @@ class FirebaseCommsBackend(
                     "text" to message.text, "sentAt" to message.sentAt, "serverSentAt" to FieldValue.serverTimestamp()))
             }
         }.await()
+        auth.currentUser?.takeIf { it.uid == accountId }?.let { sender ->
+            TrainerCommsPushWorker.notifySent(sender, message)
+        }
     }
 
     private fun DocumentSnapshot.trainerOrNull(): CommsTrainer? = if (!exists()) null else

@@ -56,6 +56,7 @@ import com.example.overdex.battle.observation.CountdownBurstRecorder
 import com.example.overdex.battle.observation.CountdownGlyphMatcher
 import com.example.overdex.battle.observation.CountdownSampleRecorder
 import com.example.overdex.battle.observation.DroidballService
+import com.example.overdex.comms.TrainerCommsNotifications
 import com.example.overdex.comms.TrainerCommsServices
 import com.example.overdex.ui.screens.TrainerCommsScreen
 import com.example.overdex.data.PartnerRepository
@@ -174,6 +175,7 @@ class MainActivity : ComponentActivity() {
     private var openedArchiveUri = mutableStateOf<Uri?>(null)
     private var archiveLoadInProgress = mutableStateOf(false)
     private var notificationStartRequest = mutableStateOf(0)
+    private val trainerCommsOpenRequest = mutableStateOf<Pair<String, String>?>(null)
     private var departureJob: Job? = null
     private var pendingGoHandoff = false
 
@@ -300,6 +302,8 @@ class MainActivity : ComponentActivity() {
                         archiveLoadInProgress = archiveLoadInProgress,
                         archiveDirectoryManager = archiveDirectoryManager,
                         notificationStartRequest = notificationStartRequest.value,
+                        trainerCommsOpenRequest = trainerCommsOpenRequest.value,
+                        onTrainerCommsOpenHandled = { trainerCommsOpenRequest.value = null },
                         onOpenArchive = {
                             if (!archiveLoadInProgress.value) {
                                 archiveLoadInProgress.value = true
@@ -349,6 +353,7 @@ class MainActivity : ComponentActivity() {
         }
         requestInitialOptionalCapabilities()
         consumeDroidballNotificationIntent(intent)
+        TrainerCommsNotifications.consumeOpenRequest(intent)?.let { trainerCommsOpenRequest.value = it }
     }
 
     /**
@@ -450,6 +455,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeDroidballNotificationIntent(intent)
+        TrainerCommsNotifications.consumeOpenRequest(intent)?.let { trainerCommsOpenRequest.value = it }
         if (intent.getBooleanExtra("open_team_import", false)) pokedexViewModel.openTeamImport(intent.getBooleanExtra("bulk_import", false))
         if (intent.getBooleanExtra("open_guided_registration", false)) pokedexViewModel.openGuidedRegistration()
     }
@@ -491,6 +497,8 @@ fun PokedexApp(
     onOpenArchive: () -> Unit = {},
     onStartObservation: () -> Unit = {},
     notificationStartRequest: Int = 0,
+    trainerCommsOpenRequest: Pair<String, String>? = null,
+    onTrainerCommsOpenHandled: () -> Unit = {},
 
 ){
     val navController = rememberNavController()
@@ -533,6 +541,13 @@ fun PokedexApp(
         onHandled = { viewModel.acknowledgeMatchSummary(it) },
     )
 
+    LaunchedEffect(trainerCommsOpenRequest) {
+        if (trainerCommsOpenRequest != null) {
+            viewModel.markBooted()
+            navController.navigate("private_chat") { launchSingleTop = true }
+        }
+    }
+
     LaunchedEffect(notificationStartRequest) {
         com.example.overdex.battle.observation.requestDroidballNotificationStart(
             notificationStartRequest, DroidballService.isRunning(),
@@ -574,6 +589,7 @@ fun PokedexApp(
             when (command) {
                 InstrumentCommand.LaunchDroidball -> navController.navigate("droidball_readiness")
                 InstrumentCommand.OpenSearch -> navController.navigate("list")
+                InstrumentCommand.OpenGettingStarted -> navController.navigate("getting_started") { launchSingleTop = true }
                 InstrumentCommand.OpenFieldNotes -> navController.navigate("field_notes")
                 InstrumentCommand.OpenCollection -> navController.navigate("specimens/collection?binder=all")
                 is InstrumentCommand.OpenOwnedBinder -> {
@@ -1082,6 +1098,13 @@ fun PokedexApp(
                     onBack = { navController.debugPopBackStack() }
                 )
             }
+            composable("getting_started") {
+                com.example.overdex.ui.screens.GettingStartedScreen(
+                    viewModel = viewModel,
+                    filterSettings = filterSettings,
+                    onBack = { navController.debugPopBackStack() },
+                )
+            }
             composable("tournaments") {
                 com.example.overdex.ui.screens.TournamentScreen(
                     services = com.example.overdex.tournament.TournamentServices.get(context.applicationContext),
@@ -1100,6 +1123,8 @@ fun PokedexApp(
             composable("private_chat") {
                 TrainerCommsScreen(
                     services = trainerComms,
+                    openRequest = trainerCommsOpenRequest,
+                    onOpenRequestHandled = onTrainerCommsOpenHandled,
                     trainerRepository = trainerRepository,
                     viewModel = viewModel,
                     archiveDirectory = archiveDirectoryManager,

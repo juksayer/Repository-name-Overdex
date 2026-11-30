@@ -1,9 +1,21 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
     id("com.google.gms.google-services")
+}
+
+val localProperties = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+    .asText.map { contents -> Properties().apply { contents.reader().use(::load) } }
+val trainerCommsWorkerUrl = providers.gradleProperty("odxTrainerCommsWorkerUrl")
+    .orElse(localProperties.map { it.getProperty("odxTrainerCommsWorkerUrl", "") })
+    .orElse("").get().trim().trimEnd('/')
+require(trainerCommsWorkerUrl.isEmpty() ||
+    Regex("https://[A-Za-z0-9.-]+").matches(trainerCommsWorkerUrl)) {
+    "Set odxTrainerCommsWorkerUrl to the HTTPS origin of the Trainer Comms Worker."
 }
 
 android {
@@ -21,6 +33,8 @@ android {
 
         versionCode = 1
         versionName = "1.0"
+
+        buildConfigField("String", "TRAINER_COMMS_WORKER_URL", "\"$trainerCommsWorkerUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -41,6 +55,7 @@ android {
         buildConfig = true
     }
 
+    sourceSets.getByName("main").assets.srcDir(rootProject.layout.projectDirectory.dir("docs/guides"))
     sourceSets.getByName("test").kotlin.srcDir("src/sharedTest/kotlin")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/sharedTest/kotlin")
 
@@ -98,6 +113,7 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.1.2"))
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-messaging")
     
     // QR Code
     implementation("com.google.zxing:core:3.5.4")

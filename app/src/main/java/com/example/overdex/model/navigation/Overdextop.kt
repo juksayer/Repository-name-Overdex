@@ -94,6 +94,7 @@ object OverdextopCatalog {
     val destinations: List<OverdextopEntry> = listOf(
         droidball, pokedex, currentTeam, binders,
         program("manage_binders", "manage binders", "Create or edit views of your owned Pokémon.", OverdextopIcon.BINDER, InstrumentCommand.ManageBinders),
+        program("getting_started", "getting started", "Read the Overdex player guide.", OverdextopIcon.PROGRAMS, InstrumentCommand.OpenGettingStarted),
         program("add_pokemon", "add Pokémon", "Add a Pokémon card to your collection.", OverdextopIcon.POKEDEX, InstrumentCommand.AddSpecimen),
         history,
         program("match_replay", "match replay", "Watch a saved match.", OverdextopIcon.REPLAY, InstrumentCommand.OpenMatchReplay),

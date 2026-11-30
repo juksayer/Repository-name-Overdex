@@ -476,6 +476,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         listOf(
             ActionNode("Launch Droidball", InstrumentCommand.LaunchDroidball),
             ActionNode("OVERDEX", InstrumentCommand.OpenSearch),
+            ActionNode("Getting Started", InstrumentCommand.OpenGettingStarted),
             ActionNode("Field Notes", InstrumentCommand.OpenFieldNotes, TreeNodeIcon.JOURNAL),
             DirectoryNode("BATTLE", listOf(
                 ActionNode("Add Pokémon", InstrumentCommand.AddSpecimen),
