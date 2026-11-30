@@ -13,9 +13,14 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.example.overdex.battle.custody.ActivePokemonSide
+import com.example.overdex.battle.custody.FastMoveIdentified
 import com.example.overdex.battle.forecast.OpponentEnergyHud
 import com.example.overdex.battle.observation.DroidballOverlayPresentation
 import com.example.overdex.battle.observation.droidballOverlayWindowFlags
@@ -43,7 +48,7 @@ class HudChargeTextProtectionDeviceTest {
             })
             p.reset()
             p.recordOpponentSpecies("Sealeo", 364, emptyList(), emptyList())
-            p.recordOpponentSpecies("Sneasel", 215, listOf("Snarl" to PokemonType.DARK),
+            p.recordOpponentSpecies("Sneasel", 215, listOf("Snarl" to PokemonType.DARK, "Feint Attack" to PokemonType.DARK),
                 listOf("Thunder Punch" to PokemonType.ELECTRIC, "Ice Punch" to PokemonType.ICE))
             p.recordBattleBadgePresent()
             p.showBattleHud(userRequested = true)
@@ -52,12 +57,13 @@ class HudChargeTextProtectionDeviceTest {
             manager = activity.getSystemService(WindowManager::class.java)
             val bounds = manager.maximumWindowMetrics.bounds
             val box = BattleHudOverlayGeometry.defaultPanelBox(bounds.width(), bounds.height(), bounds.height(),
-                BattleCalibration(), activity.resources.displayMetrics.density)
+                BattleCalibration(announcementRegion = com.example.overdex.model.AnchorRegion(.0744f, .2134f, .8512f, .0375f)),
+                activity.resources.displayMetrics.density)
             window = FrameLayout(activity).apply {
                 setViewTreeLifecycleOwner(activity)
                 setViewTreeViewModelStoreOwner(activity)
                 setViewTreeSavedStateRegistryOwner(activity)
-                addView(ComposeView(activity).apply { setContent { BattleOverlay(panelWidthPx = box.width, maxBattlePanelHeightPx = box.height) } },
+                addView(ComposeView(activity).apply { setContent { BattleOverlay(panelWidthPx = box.width, maxBattlePanelHeightPx = box.height, overlapsNativeBadge = false, badgeJointPx = box.badgeJointPx) } },
                     FrameLayout.LayoutParams(-2, -2))
             }
             manager.addView(window, WindowManager.LayoutParams(-2, -2,
@@ -65,7 +71,14 @@ class HudChargeTextProtectionDeviceTest {
                 PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = box.left; y = box.top })
         }
         try {
-            compose.onNodeWithText("Snarl", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("Snarl", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithText("Feint Attack", useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Thunder Punch, electric type", useUnmergedTree = true).assertIsDisplayed()
+            compose.runOnUiThread {
+                p.recordOpponentFastMove(FastMoveIdentified(ActivePokemonSide.OPPONENT, "Sneasel",
+                    "Snarl", 1_500_000_000L, null, 0, "EFFECTIVENESS_TEXT"))
+            }
+            compose.onNodeWithText("✓ Snarl", useUnmergedTree = true).assertIsDisplayed()
             val bench = compose.onNodeWithContentDescription("Estimated Charged Move ready on the bench", useUnmergedTree = true)
             bench.assertIsDisplayed()
             val rosterBefore = compose.onNodeWithContentDescription("Sneasel sprite", useUnmergedTree = true)
@@ -74,7 +87,7 @@ class HudChargeTextProtectionDeviceTest {
             val origin = IntArray(2)
             compose.runOnUiThread { expandedHeight = window.height; window.getLocationOnScreen(origin) }
             compose.runOnUiThread { p.setChargeTextProtection(true) }
-            compose.onNodeWithText("Snarl", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("✓ Snarl", useUnmergedTree = true).assertIsDisplayed()
             bench.assertIsDisplayed()
             val rosterProtected = compose.onNodeWithContentDescription("Sneasel sprite", useUnmergedTree = true)
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -85,6 +98,10 @@ class HudChargeTextProtectionDeviceTest {
                 assertEquals(origin.toList(), protectedOrigin.toList())
                 assertEquals("Native capture footprint stays fixed", expandedHeight, window.height)
             }
+            compose.onNodeWithTag("battle-hud-moves").performTouchInput { swipeUp() }
+            compose.onNodeWithText("Ice Punch", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals(rosterBefore, compose.onNodeWithContentDescription("Sneasel sprite", useUnmergedTree = true)
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
             compose.runOnUiThread { p.markOpponentFainted("Sealeo") }
             bench.assertDoesNotExist()
         } finally { compose.runOnUiThread { manager.removeViewImmediate(window); p.reset() } }

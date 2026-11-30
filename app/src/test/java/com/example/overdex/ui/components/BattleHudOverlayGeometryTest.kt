@@ -7,16 +7,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BattleHudOverlayGeometryTest {
-    @Test fun `default window starts one pixel below the complete opponent badge`() {
+    @Test fun `default window joins the opponent badge and keeps its clear lower edge`() {
         val calibration = BattleCalibration()
         val badge = calibration.opponentTeamInfoRegion
         assertEquals(645f, badge.x * 1080, .01f)
         assertEquals(1060f, (badge.x + badge.width) * 1080, .01f)
         assertEquals(225f, badge.y * 2400, .01f)
         assertEquals(350f, (badge.y + badge.height) * 2400, .01f)
-        assertEquals(BattleHudOverlayGeometry.PanelBox(645, 351, 415, 80),
+        assertEquals(BattleHudOverlayGeometry.PanelBox(645, 321, 415, 110, 29),
             BattleHudOverlayGeometry.defaultPanelBox(1080, 2400, 432, calibration, 3f))
-        assertEquals(BattleHudOverlayGeometry.PanelBox(1290, 701, 830, 162),
+        assertEquals(BattleHudOverlayGeometry.PanelBox(1290, 643, 830, 220, 57),
             BattleHudOverlayGeometry.defaultPanelBox(2160, 4800, 864, calibration, 6f))
     }
 
@@ -64,8 +64,22 @@ class BattleHudOverlayGeometryTest {
         val box = BattleHudOverlayGeometry.defaultPanelBox(1080, 2400, 432, calibration, 3f)
         assertEquals(648, box.left)
         assertEquals(410, box.width)
-        assertEquals(289, box.top)
+        assertEquals(288, box.top + box.badgeJointPx)
         assertTrue(box.top + box.height < 528)
+    }
+
+    @Test fun `Moondrop center joins at 265 with the lower box clear of the announcement`() {
+        val calibration = BattleCalibration(
+            opponentTeamInfoRegion = AnchorRegion(645f / 1080, 142f / 2400, 415f / 1080, 123f / 2400),
+            opponentShieldsRegion = AnchorRegion(.69f, .0807f, .10f, .03f),
+            opponentPokeBallsRegion = AnchorRegion(.80f, .0807f, .17f, .0295f),
+            announcementRegion = AnchorRegion(.0744f, .2134f, .8512f, .0375f),
+        )
+        val box = BattleHudOverlayGeometry.defaultPanelBox(1080, 2400, 432, calibration, 3f)
+        assertEquals(645, box.left)
+        assertEquals(415, box.width)
+        assertEquals(265, box.top + box.badgeJointPx)
+        assertEquals(511, box.top + box.height)
     }
 
     @Test fun `Moondrop roster and move labels lift inside the badge-safe window`() {

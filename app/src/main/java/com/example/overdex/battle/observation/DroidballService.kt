@@ -1041,6 +1041,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     fieldMenuHeightPx = FieldBattleMenuGeometry.heightPx(bounds.height()),
                     initialLayout = savedBattleHudLayout,
                     maxBattlePanelHeightPx = battleHudBox.value.height,
+                    badgeJointPx = battleHudBox.value.badgeJointPx,
+                    overlapsNativeBadge = battleHudBox.value.badgeJointPx == 0 && battleHudBox.value.top < badgeCalibration.opponentTeamInfoRegion.let {
+                        ((it.y + it.height) * bounds.height()).roundToInt()
+                    },
                     onDrag = { deltaX, deltaY ->
                         if (overlayAnchoredToBattleHud) moveBattleHudBy(deltaX, deltaY)
                         else moveOverlayBy(deltaX, deltaY)
@@ -1105,10 +1109,11 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 val window = com.example.overdex.model.AnchorRegion(location[0].toFloat() / bounds.width(),
                     location[1].toFloat() / bounds.height(), view.width.toFloat() / bounds.width(),
                     view.height.toFloat() / bounds.height())
-                // Use the full HUD footprint for a panel docked below the badge.
+                // The dock's transparent corner joint carries no labels or roster pixels.
                 val overlapsBadge = window.y < badgeCalibration.opponentTeamInfoRegion.let { it.y + it.height }
                 val inset = if (overlayAnchoredToBattleHud && overlapsBadge)
-                    com.example.overdex.ui.components.BattleHudBadgeStyle.cornerPx(view.width.toFloat())
+                    (battleHudBox.value.badgeJointPx.takeIf { it > 0 }?.let { it + 1f }
+                        ?: com.example.overdex.ui.components.BattleHudBadgeStyle.cornerPx(view.width.toFloat()))
                         .coerceAtMost(view.height / 2f) / bounds.height() else 0f
                 OverlayFootprint(window, window.copy(y = window.y + inset, height = window.height - inset))
             } else {

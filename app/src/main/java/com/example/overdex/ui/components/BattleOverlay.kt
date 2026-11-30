@@ -80,7 +80,7 @@ internal object BattleHudOverlayGeometry {
     fun panelWidthPx(displayWidth: Int): Int =
         (displayWidth * OPPONENT_BADGE_WIDTH / REFERENCE_WIDTH).roundToInt()
 
-    data class PanelBox(val left: Int, val top: Int, val width: Int, val height: Int)
+    data class PanelBox(val left: Int, val top: Int, val width: Int, val height: Int, val badgeJointPx: Int = 0)
 
     private fun protectedRegions(calibration: BattleCalibration) = with(calibration) {
         listOf(playerTeamInfoRegion, playerPokeBallsRegion, playerShieldsRegion,
@@ -99,8 +99,14 @@ internal object BattleHudOverlayGeometry {
                 (region.y + region.height) * displayHeight > top
         }.minOfOrNull { region -> kotlin.math.floor(region.y * displayHeight).toInt() - top - 1 }
             ?: (displayHeight - top)
-        if (left >= 0 && right in (left + 1)..displayWidth && clearance >= (40f * displayHeight / 2400f).roundToInt())
-            return PanelBox(left, top, right - left, minOf(height, clearance))
+        if (left >= 0 && right in (left + 1)..displayWidth && clearance >= (40f * displayHeight / 2400f).roundToInt()) {
+            val width = right - left
+            val seam = top - 1
+            val joint = (BattleHudBadgeStyle.cornerPx(width.toFloat()) +
+                BattleHudBadgeStyle.centerDipPx(width.toFloat())).roundToInt()
+            if (seam >= joint) return PanelBox(left, seam - joint, width, minOf(height, clearance) + joint + 1, joint)
+            return PanelBox(left, top, width, minOf(height, clearance))
+        }
         // A customized text or counter crop may leave no usable dock.
         return panelBox(displayWidth, displayHeight, left, top, right - left, height, calibration, density)
     }
@@ -229,6 +235,8 @@ fun BattleOverlay(
     fieldMenuHeightPx: Int = 484,
     initialLayout: BattleHudLayout = BattleHudLayout(),
     maxBattlePanelHeightPx: Int? = null,
+    overlapsNativeBadge: Boolean = true,
+    badgeJointPx: Int = 0,
     onDrag: (Float, Float) -> Unit = { _, _ -> },
     onDragFinished: () -> Unit = {},
     onHalfPositionsChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
@@ -352,6 +360,8 @@ fun BattleOverlay(
                 configuredPlayerTeam,
                 panelWidthPx,
                 maxBattlePanelHeightPx,
+                overlapsNativeBadge,
+                badgeJointPx,
                 fieldMenuWidthPx,
                 fieldMenuHeightPx,
                 fieldBody.takeIf { journey.fieldOwnsBody },
@@ -370,6 +380,8 @@ private fun OverlayPanel(
     configuredPlayerTeam: List<String>,
     panelWidthPx: Int,
     maxBattlePanelHeightPx: Int?,
+    overlapsNativeBadge: Boolean,
+    badgeJointPx: Int,
     fieldMenuWidthPx: Int,
     fieldMenuHeightPx: Int,
     fieldBody: (@Composable () -> Unit)?,
@@ -389,18 +401,21 @@ private fun OverlayPanel(
     val density = LocalDensity.current
     val (naturalTop, rosterBottom) = BattleHudBadgeStyle.rosterPadding(panelWidthPx.toFloat(), density.density)
     val available = with(density) { maxBattlePanelHeightPx?.toDp() }
-    val compact = available != null && available < with(density) { naturalTop.toDp() } + 49.dp
-    val rosterTop = if (compact) 0f else naturalTop
-    val rosterHeight = if (compact) (requireNotNull(available) - 13.dp).coerceIn(14.dp, 30.dp) else 36.dp
+    val attachedBelowBadge = available != null && !overlapsNativeBadge
+    val topPadding = if (attachedBelowBadge) badgeJointPx.toFloat() else naturalTop
+    val compact = available != null && available < with(density) { topPadding.toDp() } + 49.dp
+    val rosterTop = if (compact && !attachedBelowBadge) 0f else topPadding
+    val rosterHeight = if (compact) (requireNotNull(available) - with(density) { rosterTop.toDp() } - 13.dp)
+        .coerceIn(14.dp, 30.dp) else 36.dp
     val scroll = rememberScrollState()
     Column(
         modifier = Modifier.width(teamInfoWidth).then(if (maxBattlePanelHeightPx == null) Modifier else
             Modifier.heightIn(max = with(LocalDensity.current) { maxBattlePanelHeightPx.toDp() })
-                .drawWithContent {
-                    // A scrolled label must stay below the native counters too.
+                .then(if (attachedBelowBadge) Modifier else Modifier.drawWithContent {
+                    // A dragged panel can still share the native badge's lower corners.
                     if (scroll.value == 0) drawContent() else
                         clipRect(top = rosterTop.coerceAtMost(size.height)) { this@drawWithContent.drawContent() }
-                }.verticalScroll(scroll)),
+                }.verticalScroll(scroll))),
         horizontalAlignment = Alignment.End,
     ) {
         if (isBattleHud) {
@@ -408,15 +423,15 @@ private fun OverlayPanel(
             val estimate = forecast.active?.takeIf { it.speciesName.equals(opponentMoves?.speciesName, ignoreCase = true) }
             val moveLabels = remember(opponentMoves) {
                 BattleHudMoveLabels.forPool(opponentMoves?.let { pool ->
-                    (pool.fastMoves + pool.chargedMoves).map { it.name }
+                    (pool.fastMoves.singleOrNull()?.let(::listOf).orEmpty() + pool.chargedMoves).map { it.name }
                 }.orEmpty())
             }
             // Preserve only the panel's outside padding. The three stock-like
             // inactive cards share their edges so every available pixel can
             // belong to the sprites.
             Column(Modifier.fillMaxWidth()
-                .then(if (compact) Modifier.background(BattleHudBadgeStyle.background, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
-                    else Modifier.battleHudBadgeBackground())
+                .then(if (badgeJointPx > 0 || !compact && !attachedBelowBadge) Modifier.battleHudBadgeBackground()
+                    else Modifier.background(BattleHudBadgeStyle.background, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)))
                 .padding(start = 8.dp, end = 8.dp, top = with(density) { rosterTop.toDp() }, bottom = if (compact) 0.dp else with(density) { rosterBottom.toDp() })) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     repeat(3) { index ->
@@ -434,7 +449,9 @@ private fun OverlayPanel(
             // The live window is measured into a clear band before any frame
             // is read. Keep the list stable there through the charge sequence.
             // Unbounded diagnostic overlays still use the phase protection.
-            if (maxBattlePanelHeightPx != null || !chargeTextProtected) Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp),
+            if (maxBattlePanelHeightPx != null || !chargeTextProtected) Column(Modifier.fillMaxWidth()
+                .then(if (attachedBelowBadge) Modifier.weight(1f, fill = false).verticalScroll(scroll).testTag("battle-hud-moves") else Modifier)
+                .padding(start = 8.dp, bottom = 2.dp),
                 horizontalAlignment = Alignment.End) {
                 if (opponentMoves != null) {
                     val context = LocalContext.current
@@ -448,8 +465,8 @@ private fun OverlayPanel(
                     // the roster or letting type and hazard icons extend outside the window.
                     val rightInset = with(density) { (2.dp.toPx() - 5f).coerceAtLeast(0f).toDp() }
                     Column(Modifier.fillMaxWidth().padding(end = rightInset)) {
-                        if (opponentMoves.fastMoves.isNotEmpty()) {
-                            MovePossibilityLine(opponentMoves.fastMoves, moveLabels, appearance,
+                        opponentMoves.fastMoves.singleOrNull()?.let { fastMove ->
+                            MovePossibilityLine(listOf(fastMove), moveLabels, appearance,
                                 assumedMove = estimate?.takeUnless { it.moveIdentified }?.assumedMoveName)
                         }
                         if (opponentMoves.chargedMoves.isNotEmpty()) {

@@ -1513,7 +1513,7 @@ Implemented in completed Replay and checked against the November 18 Pixel Sealeo
 
 ### Live HUD during a charged move
 
-Once the party screen departs or VS is recognized, hide setup and nickname prompts through the result. An accepted start can arm the display while the opponent badge is missing. The native opponent badge anchors the live HUD. Keep the calibrated HUD box stationary when move rows appear or disappear, clear of the announcement and QTE grade. A badge captured before the current opponent was identified cannot switch the HUD back to an earlier move list.
+Once the party screen departs or VS is recognized, hide setup and nickname prompts through the result. An accepted start can arm the display while the opponent badge is missing. The native opponent badge anchors the live HUD. Keep the calibrated HUD box stationary when move rows appear or disappear, clear of the announcement and QTE grade. A badge captured before the current opponent was identified cannot switch the HUD back to an earlier move list. Show a Fast Move row when the opponent has one confirmed move or only one candidate left. When several are unresolved, give the display space to the Charged Move list.
 
 When a result is accepted, open the post-match menu once. Returning to the battle lobby retires result observation and keeps Next Match and Stop Session available. A delayed battle HUD or party reading cannot reopen combat. A trainer who hides the result menu can reopen it.
 
@@ -1527,7 +1527,7 @@ reader can pass that line to the move resolver. Wrapped or competing move
 lines retain the existing interpretation path. Species, side, and legal move
 checks still determine whether the named attack can be published.
 
-When the calibrated badge is at X 645–1060 and Y 225–350 on a 1080 × 2400 display, dock the default HUD at X 645–1060 with its top at Y 351. If the retained badge is shown, draw it within that same badge rectangle. The HUD's scrollable area ends before the first overlapping protected crop, so announcements and QTE grades can be read while it stays visible.
+Join the center of the default HUD to the calibrated badge’s lower edge, with matching horizontal bounds. Keep the roster below the curved joint. On the 1080 × 2400 Moondrop, the November 29 pointer-location screenshots put the badge at X 645–1060 and Y 142–265. The center join is at Y 265. If the retained badge is shown, draw it within that same badge rectangle. The HUD's scrollable area ends before the first overlapping protected crop, so announcements and QTE grades can be read while it stays visible.
 
 When a known opponent switches out, its estimated energy stops accumulating. Its bench sprite can show estimated readiness if that balance covers a witnessed Charged Move cost, or the lowest legal cost when the moves remain unknown. A confirmed faint removes the indicator. This display creates no Timeline observation.
 
