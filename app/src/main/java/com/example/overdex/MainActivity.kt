@@ -1810,7 +1810,6 @@ fun PokedexApp(
                     }
                     val sourceUri = if (sharedRoute) null else replayUri ?: openedArchiveUri.value
                     val startInReplay = replayUri != null || sharedRoute
-                    var showingReplay by remember(replayUri, sharedRoute) { mutableStateOf(startInReplay) }
                     val openError = if (sharedRoute && sharedReplay == null) "Reopen the code in Trainer Comms."
                         else loadedReplay?.exceptionOrNull()?.let { it.message ?: "Recording unavailable." }
                     if (archive != null || startInReplay) {
@@ -1830,7 +1829,7 @@ fun PokedexApp(
 
                         ODXFiShell(
                             lcdContent = if (archive == null) openingLcd else matchLcdContent,
-                            lcdEdgeToEdgeContent = showingReplay,
+                            lcdEdgeToEdgeContent = true,
                             showBattleOverlay = false,
                             viewModel = viewModel,
                             filterSettings = filterSettings,
@@ -1861,7 +1860,6 @@ fun PokedexApp(
                                 archive = archive,
                                 startInReplay = startInReplay,
                                 sharedReplay = sharedReplay,
-                                onReplayVisibilityChange = { showingReplay = it },
                                 onOpenEditor = if (sharedRoute) null else ({ navController.navigate("replay_editor") }),
                                 onLcdContentUpdate = { matchLcdContent = it },
                                 onBack = {

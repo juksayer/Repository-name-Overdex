@@ -41,18 +41,16 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private enum class ArchiveViewerAction {
-    OPEN_REPLAY,
-    MARK_START,
-    MARK_END_AND_SAVE,
-    CLIP_LIBRARY,
-    DETAILS,
-    BACK;
-
-    fun move(delta: Int): ArchiveViewerAction {
-        val values = entries
-        return values[(ordinal + delta + values.size) % values.size]
-    }
+private enum class ArchiveViewerAction(val label: String) {
+    REPLAY("Replay"),
+    OPEN_REPLAY("Open Replay"),
+    REPLAY_EVENTS("Events"),
+    REPLAY_LEGEND("Marker Legend"),
+    MARK_START("Mark Start"),
+    MARK_END_AND_SAVE("Mark End + Save"),
+    CLIP_LIBRARY("Clip Library"),
+    DETAILS("Article Details"),
+    BACK("Back"),
 }
 
 @Composable
@@ -81,7 +79,6 @@ fun MatchArchiveViewerScreen(
     onOpenEditor: (() -> Unit)? = null,
     startInReplay: Boolean = false,
     sharedReplay: com.example.overdex.battle.replay.SharedReplay? = null,
-    onReplayVisibilityChange: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     var selectedIndex by remember { mutableIntStateOf(0) }
@@ -91,14 +88,15 @@ fun MatchArchiveViewerScreen(
     var excerptStatus by remember { mutableStateOf<String?>(null) }
     var excerptEnd by remember { mutableStateOf<ArchivedRealityArticle?>(null) }
     var savingExcerpt by remember { mutableStateOf(false) }
-    var selectedAction by remember { mutableStateOf(ArchiveViewerAction.OPEN_REPLAY) }
+    var selectedAction by remember { mutableStateOf(ArchiveViewerAction.REPLAY) }
+    var replayExpanded by remember { mutableStateOf(false) }
+    var replayEntryPoint by remember { mutableStateOf(ReplayEntryPoint.Playback) }
     
     val listState = rememberLazyListState()
     val detailScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
 
     val selectedArticle = archive.articles.getOrNull(selectedIndex)
-    SideEffect { onReplayVisibilityChange(showReplay) }
 
     fun markStart() {
         if (savingExcerpt || excerptEnd != null) return
@@ -154,6 +152,7 @@ fun MatchArchiveViewerScreen(
     if (showReplay) {
         MatchReplayScreen(
             archive = archive,
+            entryPoint = replayEntryPoint,
             sharedReplay = sharedReplay,
             allowClipSave = sharedReplay == null,
             playbackLabel = if (sharedReplay != null) "Shared Replay" else null,
@@ -182,89 +181,110 @@ fun MatchArchiveViewerScreen(
         return
     }
 
-    BackHandler {
-        if (showDetails) {
-            showDetails = false
-        } else {
-            onBack()
+    fun back() {
+        when {
+            showDetails -> showDetails = false
+            replayExpanded -> {
+                replayExpanded = false
+                selectedAction = ArchiveViewerAction.REPLAY
+            }
+            else -> onBack()
+        }
+    }
+    BackHandler { back() }
+
+    val replayChildren = listOf(
+        ArchiveViewerAction.OPEN_REPLAY,
+        ArchiveViewerAction.REPLAY_EVENTS,
+        ArchiveViewerAction.REPLAY_LEGEND,
+    )
+    val visibleActions = ArchiveViewerAction.entries.filter { action ->
+        when (action) {
+            ArchiveViewerAction.CLIP_LIBRARY -> onOpenEditor != null
+            in replayChildren -> replayExpanded
+            else -> true
+        }
+    }
+    fun actionEnabled(action: ArchiveViewerAction): Boolean =
+        !savingExcerpt && excerptEnd == null && when (action) {
+            ArchiveViewerAction.MARK_START -> !showDetails && selectedArticle?.monotonicTimeNanos != null
+            ArchiveViewerAction.MARK_END_AND_SAVE ->
+                !showDetails && excerptStart != null && selectedArticle?.monotonicTimeNanos != null
+            ArchiveViewerAction.DETAILS -> selectedArticle != null
+            else -> !showDetails
+        }
+
+    fun activate(action: ArchiveViewerAction) {
+        if (!actionEnabled(action)) return
+        selectedAction = action
+        when (action) {
+            ArchiveViewerAction.REPLAY -> replayExpanded = !replayExpanded
+            ArchiveViewerAction.OPEN_REPLAY, ArchiveViewerAction.REPLAY_EVENTS, ArchiveViewerAction.REPLAY_LEGEND -> {
+                replayEntryPoint = when (action) {
+                    ArchiveViewerAction.REPLAY_EVENTS -> ReplayEntryPoint.Events
+                    ArchiveViewerAction.REPLAY_LEGEND -> ReplayEntryPoint.Legend
+                    else -> ReplayEntryPoint.Playback
+                }
+                showReplay = true
+            }
+            ArchiveViewerAction.MARK_START -> markStart()
+            ArchiveViewerAction.MARK_END_AND_SAVE -> markEndAndSave()
+            ArchiveViewerAction.CLIP_LIBRARY -> onOpenEditor?.invoke()
+            ArchiveViewerAction.DETAILS -> showDetails = !showDetails
+            ArchiveViewerAction.BACK -> back()
         }
     }
 
-    // Handle physical controls
+    fun moveAction(delta: Int) {
+        val current = visibleActions.indexOf(selectedAction)
+        selectedAction = visibleActions[(current + delta).coerceIn(0, visibleActions.lastIndex)]
+    }
+
+    fun moveArticle(delta: Int) {
+        if (showDetails || archive.articles.isEmpty()) return
+        selectedIndex = (selectedIndex + delta).coerceIn(archive.articles.indices)
+        scope.launch { listState.animateScrollToItem(selectedIndex) }
+    }
+
     SideEffect {
         onLcdDrag { }
         onLcdTap { }
         onUp {
-            if (showDetails) {
-                scope.launch { detailScrollState.scrollBy(-100f) }
-            } else if (archive.articles.isNotEmpty()) {
-                selectedIndex = (selectedIndex - 1).coerceAtLeast(0)
-                scope.launch { listState.animateScrollToItem(selectedIndex) }
-            }
+            if (showDetails) scope.launch { detailScrollState.scrollBy(-100f) }
+            else moveAction(-1)
         }
         onDown {
-            if (showDetails) {
-                scope.launch { detailScrollState.scrollBy(100f) }
-            } else if (archive.articles.isNotEmpty()) {
-                selectedIndex = (selectedIndex + 1).coerceAtMost(archive.articles.size - 1)
-                scope.launch { listState.animateScrollToItem(selectedIndex) }
-            }
+            if (showDetails) scope.launch { detailScrollState.scrollBy(100f) }
+            else moveAction(1)
         }
-        onLeft {
-            if (!showDetails) selectedAction = selectedAction.move(-1)
-        }
-        onRight {
-            if (!showDetails) selectedAction = selectedAction.move(1)
-        }
-        onA {
-            if (savingExcerpt || excerptEnd != null) {
-                // A save commits the source snapshot before publishing the clip.
-            } else if (showDetails) {
-                showDetails = false
-            } else {
-                when (selectedAction) {
-                    ArchiveViewerAction.MARK_START -> markStart()
-                    ArchiveViewerAction.MARK_END_AND_SAVE -> markEndAndSave()
-                    ArchiveViewerAction.CLIP_LIBRARY -> onOpenEditor?.invoke()
-                    ArchiveViewerAction.OPEN_REPLAY -> showReplay = true
-                    ArchiveViewerAction.DETAILS -> showDetails = selectedArticle != null
-                    ArchiveViewerAction.BACK -> onBack()
-                }
-            }
-        }
-        onB {
-            if (showDetails) {
-                showDetails = false
-            } else {
-                onBack()
-            }
-        }
+        onLeft { moveArticle(-1) }
+        onRight { moveArticle(1) }
+        onA { activate(if (showDetails) ArchiveViewerAction.DETAILS else selectedAction) }
+        onB { back() }
     }
 
     PublishMatchLcd(onLcdContentUpdate) {
-        MatchLcdColumn {
-            MatchLcdText("ID: ${archive.matchId}")
-            MatchLcdText("ARTICLES: ${archive.articles.size}   SELECTED: ${selectedIndex + 1}")
-            MatchLcdButton("OPEN REPLAY", { selectedAction = ArchiveViewerAction.OPEN_REPLAY; showReplay = true },
-                selected = selectedAction == ArchiveViewerAction.OPEN_REPLAY, enabled = !savingExcerpt)
-            MatchLcdButton("MARK START", { selectedAction = ArchiveViewerAction.MARK_START; markStart() },
-                selected = selectedAction == ArchiveViewerAction.MARK_START, enabled = selectedArticle?.monotonicTimeNanos != null)
-            MatchLcdButton("MARK END + SAVE", { selectedAction = ArchiveViewerAction.MARK_END_AND_SAVE; markEndAndSave() },
-                selected = selectedAction == ArchiveViewerAction.MARK_END_AND_SAVE,
-                enabled = excerptStart != null && selectedArticle?.monotonicTimeNanos != null)
-            excerptStatus?.let { MatchLcdText(it) }
-            if (savingExcerpt) MatchLcdText("SAVING CLIP…")
-            onOpenEditor?.let { open ->
-                MatchLcdButton("CLIP LIBRARY", open, selected = selectedAction == ArchiveViewerAction.CLIP_LIBRARY,
-                    enabled = !savingExcerpt)
-            }
-            MatchLcdButton(if (showDetails) "CLOSE DETAILS" else "ARTICLE DETAILS", {
-                selectedAction = ArchiveViewerAction.DETAILS
-                showDetails = !showDetails
-            }, selected = selectedAction == ArchiveViewerAction.DETAILS, enabled = selectedArticle != null)
-            MatchLcdButton("BACK", onBack, selected = selectedAction == ArchiveViewerAction.BACK, enabled = !savingExcerpt)
-            MatchLcdText("←/→ ACTION   ↑/↓ ARTICLE   A SELECT")
-        }
+        EventRail(
+            entries = visibleActions.map { action ->
+                EventRailEntry(
+                    key = action,
+                    label = if (showDetails && action == ArchiveViewerAction.DETAILS) {
+                        "Close Details"
+                    } else action.label,
+                    marker = when (action) {
+                        ArchiveViewerAction.REPLAY, ArchiveViewerAction.OPEN_REPLAY -> EventRailMarker.Replay
+                        ArchiveViewerAction.MARK_START, ArchiveViewerAction.MARK_END_AND_SAVE,
+                        ArchiveViewerAction.CLIP_LIBRARY -> EventRailMarker.Clip
+                        else -> EventRailMarker.Article
+                    },
+                    child = action in replayChildren,
+                    expanded = replayExpanded.takeIf { action == ArchiveViewerAction.REPLAY },
+                    enabled = actionEnabled(action),
+                    activate = { activate(action) },
+                )
+            },
+            selection = selectedAction,
+        )
     }
 
     TerminalScreen {
@@ -272,6 +292,16 @@ fun MatchArchiveViewerScreen(
 
         Column(modifier = Modifier.fillMaxSize()) {
             TerminalHeader(text = "MATCH ARCHIVE")
+            TerminalText("ID: ${archive.matchId}", color = Color.White, fontSize = 11.sp)
+            TerminalText(
+                text = "ARTICLES: ${archive.articles.size}    SELECTED: " +
+                    (selectedArticle?.let { selectedIndex + 1 } ?: "—"),
+                color = Color.White,
+                fontSize = 11.sp,
+            )
+            val status = if (savingExcerpt) "SAVING CLIP…" else excerptStatus
+            status?.let { TerminalText(it, color = TerminalGreen, fontSize = 11.sp) }
+            Spacer(Modifier.height(6.dp))
             if (archive.articles.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     TerminalText(text = "ARCHIVE IS EMPTY", color = Color.Gray)

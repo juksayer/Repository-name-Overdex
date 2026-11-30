@@ -126,6 +126,8 @@ import kotlinx.coroutines.withContext
 import com.example.overdex.battle.replay.ReplayExcerptStore
 import com.example.overdex.battle.replay.ReplayWindow
 
+enum class ReplayEntryPoint { Playback, Events, Legend }
+
 /** A clean CRT battle stage. Replay transport and diagnostics live in the ODX-Fi LCD. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
@@ -164,6 +166,7 @@ fun MatchReplayScreen(
     initialPlaybackSpeed: Float = 1f,
     onPlaybackSpeedChange: (Float) -> Unit = {},
     pairedReplayScene: ((com.example.overdex.battle.replay.ReplayScene, Long) -> com.example.overdex.battle.replay.ReplayScene)? = null,
+    entryPoint: ReplayEntryPoint = ReplayEntryPoint.Playback,
 ) {
     val replayContext = LocalContext.current
     var preparation by remember(archive, impactArchiveUri, replayPreparation, sharedReplay) {
@@ -426,11 +429,25 @@ fun MatchReplayScreen(
     var clipEnd by remember(replayArchive) { mutableStateOf<Long?>(null) }
     var savingClip by remember { mutableStateOf(false) }
     var clipStatus by remember { mutableStateOf<String?>(null) }
-    var lcdView by remember(replayArchive.matchId, playbackWindow) { mutableStateOf(ReplayLcdView.Playback) }
-    var lcdSection by remember(replayArchive.matchId, playbackWindow) { mutableStateOf<ReplayLcdSection?>(null) }
+    var lcdView by remember(replayArchive.matchId, playbackWindow, entryPoint) {
+        mutableStateOf(when (entryPoint) {
+            ReplayEntryPoint.Playback -> ReplayLcdView.Playback
+            ReplayEntryPoint.Events -> ReplayLcdView.Events
+            ReplayEntryPoint.Legend -> ReplayLcdView.Menu
+        })
+    }
+    var lcdSection by remember(replayArchive.matchId, playbackWindow, entryPoint) {
+        mutableStateOf(ReplayLcdSection.Legend.takeIf { entryPoint == ReplayEntryPoint.Legend })
+    }
     var compactTabs by remember { mutableStateOf(false) }
     var viewChooserOpen by remember(replayArchive.matchId, playbackWindow) { mutableStateOf(false) }
-    var focusedAction by remember(replayArchive.matchId, playbackWindow) { mutableStateOf("play") }
+    var focusedAction by remember(replayArchive.matchId, playbackWindow, entryPoint) {
+        mutableStateOf(when (entryPoint) {
+            ReplayEntryPoint.Playback -> "play"
+            ReplayEntryPoint.Events -> "next"
+            ReplayEntryPoint.Legend -> "menu"
+        })
+    }
     var revealFocus by remember { mutableStateOf(false) }
     var eventScrollRevision by remember(replayArchive.matchId, playbackWindow) { mutableIntStateOf(0) }
     val completion by rememberUpdatedState(onPlaybackComplete)
