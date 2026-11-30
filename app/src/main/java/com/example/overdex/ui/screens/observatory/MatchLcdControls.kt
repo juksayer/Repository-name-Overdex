@@ -1,14 +1,9 @@
 package com.example.overdex.ui.screens.observatory
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Text
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -61,36 +56,9 @@ internal fun PublishMatchLcd(
 }
 
 @Composable
-internal fun MatchLcdColumn(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(4.dp), content = content)
-}
-
-@Composable
 internal fun MatchLcdText(text: String, modifier: Modifier = Modifier) {
     Text(text, modifier, color = TerminalGreen, fontFamily = FontFamily.Monospace,
         fontSize = 10.sp, lineHeight = 12.sp)
-}
-
-@Composable
-internal fun MatchLcdButton(
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    selected: Boolean = false,
-    enabled: Boolean = true
-) {
-    val requester = remember { BringIntoViewRequester() }
-    LaunchedEffect(selected) { if (selected) requester.bringIntoView() }
-    OutlinedButton(onClick = onClick, enabled = enabled,
-        modifier = modifier.fillMaxWidth().heightIn(min = 40.dp)
-            .bringIntoViewRequester(requester).semantics { this.selected = selected },
-        contentPadding = PaddingValues(horizontal = 5.dp, vertical = 4.dp),
-        border = BorderStroke(1.dp, TerminalGreen.copy(alpha = if (selected) 1f else 0.35f)),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = TerminalGreen,
-            containerColor = TerminalGreen.copy(alpha = if (selected) 0.15f else 0f))) {
-        Text(label, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1, softWrap = false)
-    }
 }
 
 /** Compact LCD control: padded text, with the entire allocated cell tappable. */

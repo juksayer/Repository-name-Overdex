@@ -830,6 +830,31 @@ fun MatchReplayScreen(
                 selected = action.selected, alignedStart = alignedStart, revealFocus = revealFocus, compact = true)
         }
 
+        @Composable fun MenuRail(actions: List<ReplayLcdAction>) {
+            EventRailRows(
+                entries = actions.map { action ->
+                    EventRailEntry(
+                        key = action.id,
+                        label = action.label,
+                        marker = when {
+                            section == ReplayLcdSection.Clips || action.id == "clips" -> EventRailMarker.Clip
+                            section == ReplayLcdSection.Settings || action.id == "settings" -> EventRailMarker.Replay
+                            else -> EventRailMarker.Article
+                        },
+                        enabled = action.enabled,
+                        description = action.description,
+                        activate = {
+                            focusedAction = action.id
+                            revealFocus = true
+                            action.run()
+                        },
+                    )
+                },
+                selection = activeAction?.id,
+                revealSelection = revealFocus,
+            )
+        }
+
         BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
             val stackControls = maxWidth < 184.dp || LocalDensity.current.fontScale > 1.35f
             Column(Modifier.fillMaxSize().verticalScroll(lcdScroll), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -838,7 +863,6 @@ fun MatchReplayScreen(
                         activeAction?.id == "view-${it.name}"
                     }, activeAction?.id == "views", chooser.run, ::changeView, { compactTabs = it })
                 } else {
-                    Action(menuBack)
                     ReplayLcdText(section.title, heading = true)
                 }
                 if (viewChooserOpen) return@Column
@@ -906,7 +930,7 @@ fun MatchReplayScreen(
                         if (section == ReplayLcdSection.Clips) {
                             ReplayLcdText("Clip at ${formatReplayTime(cursor - playbackStart)}")
                         }
-                        menuActions.forEach { Action(it) }
+                        MenuRail(if (section == null) menuActions else listOf(menuBack) + menuActions)
                         when (section) {
                             ReplayLcdSection.Corrections -> {
                                 ReplayLcdText("Select a trainer event to export it, or export all corrections.")

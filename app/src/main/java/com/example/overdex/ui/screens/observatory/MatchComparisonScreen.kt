@@ -37,7 +37,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class ComparisonAction { PREVIOUS, NEXT, OPEN, BACK }
+private enum class ComparisonAction(val label: String) {
+    PREVIOUS("PREV MATCH"), NEXT("NEXT MATCH"), OPEN("OPEN MATCH"), BACK("BACK"),
+}
 
 /** The enclosing ODX-Fi shell owns GlassShield; all actions remain on its separate LCD. */
 @Composable
@@ -104,20 +106,20 @@ fun MatchComparisonScreen(
         onB(onBack)
     }
     PublishMatchLcd(onLcdContentUpdate) {
-        MatchLcdColumn {
-            MatchLcdText(if (ids.isEmpty()) "MATCH COMPARISON" else
-                "MATCH ${selectedIndex.coerceAtLeast(0) + 1} / ${ids.size} · ${comparisonResult(selectedMatch?.summary?.result)}")
-            MatchLcdText("↑/↓ SCROLL   ←/→ ACTION   A SELECT")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                MatchLcdButton("PREV MATCH", { activate(ComparisonAction.PREVIOUS) }, Modifier.weight(1f),
-                    selectedAction == ComparisonAction.PREVIOUS, ids.size > 1)
-                MatchLcdButton("NEXT MATCH", { activate(ComparisonAction.NEXT) }, Modifier.weight(1f),
-                    selectedAction == ComparisonAction.NEXT, ids.size > 1)
-            }
-            MatchLcdButton("OPEN MATCH", { activate(ComparisonAction.OPEN) },
-                selected = selectedAction == ComparisonAction.OPEN, enabled = canOpen)
-            MatchLcdButton("BACK", { activate(ComparisonAction.BACK) }, selected = selectedAction == ComparisonAction.BACK)
-        }
+        EventRail(
+            entries = actions.map { action ->
+                EventRailEntry(action, action.label,
+                    if (action == ComparisonAction.OPEN) EventRailMarker.Replay else EventRailMarker.Article,
+                    enabled = when (action) {
+                        ComparisonAction.PREVIOUS, ComparisonAction.NEXT -> ids.size > 1
+                        ComparisonAction.OPEN -> canOpen
+                        ComparisonAction.BACK -> true
+                    },
+                    activate = { activate(action) },
+                )
+            },
+            selection = selectedAction,
+        )
     }
     TerminalScreen {
         TerminalHeader("MATCH COMPARISON")

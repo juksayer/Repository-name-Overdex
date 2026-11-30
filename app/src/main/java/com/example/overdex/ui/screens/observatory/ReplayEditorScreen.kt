@@ -288,9 +288,15 @@ fun ReplayEditorScreen(
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = TerminalGreen)
             } else message?.let { ReplayLcdText(it) }
             if (!busy) {
-                actions.forEachIndexed { index, title ->
-                    ReplayLcdButton(title, { act(index) }, Modifier.fillMaxWidth(), focused = action == index)
-                }
+                EventRailRows(
+                    entries = actions.mapIndexed { index, title ->
+                        EventRailEntry(index, title,
+                            if (index == 0) EventRailMarker.Replay else EventRailMarker.Clip,
+                            activate = { act(index) },
+                        )
+                    },
+                    selection = action,
+                )
             }
             if (page == EditorPage.EDIT && !busy) {
                 ReplayLcdText("Hold and drag a clip to reorder.")

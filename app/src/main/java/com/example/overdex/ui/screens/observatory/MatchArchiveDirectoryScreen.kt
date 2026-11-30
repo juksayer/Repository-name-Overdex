@@ -183,47 +183,16 @@ fun MatchArchiveDirectoryScreen(
     }
 
     PublishMatchLcd(onLcdContentUpdate) {
-        if (replaySelection) {
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 4.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                when {
-                    busy -> {
-                        ReplayLcdText("Reading saved matches…", heading = true)
-                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = TerminalGreen)
-                    }
-                    selectedEntry != null -> {
-                        ReplayLcdText(dateLabel(selectedEntry), heading = true)
-                        ReplayLcdText(selectedEntry.resultLabel)
-                        ReplayLcdButton(
-                            "Play match", ::openSelected, Modifier.fillMaxWidth(),
-                            enabled = selectedEntry.readError == null,
-                            compact = true,
-                        )
-                        ReplayLcdText("You · ${teamLabel(selectedEntry.summary?.player?.species)}")
-                        ReplayLcdText("Opponent · ${teamLabel(selectedEntry.summary?.opponent?.species)}")
-                        selectedEntry.readError?.let { ReplayLcdText(it) }
-                    }
-                    else -> ReplayLcdText("No saved matches yet.", heading = true)
-                }
-                errorMessage?.let { ReplayLcdText(it) }
-                ReplayLcdButton("Back", { latestBack() }, Modifier.fillMaxWidth(), compact = true)
-            }
-        } else MatchLcdColumn {
-            when {
-                busy -> MatchLcdText("READING SAVED MATCHES…")
-                selectedEntry != null -> {
-                    MatchLcdText("${dateLabel(selectedEntry)}\n${selectedEntry.resultLabel}")
-                    MatchLcdText("YOU: ${teamLabel(selectedEntry.summary?.player?.species)}\nOPPONENT: ${teamLabel(selectedEntry.summary?.opponent?.species)}")
-                }
-                else -> MatchLcdText("No saved matches yet.")
-            }
-            errorMessage?.let { MatchLcdText(it) }
-            MatchLcdButton("OPEN SUMMARY", ::openSelected, selected = selectedEntry != null,
-                enabled = !busy && selectedEntry != null)
-            MatchLcdButton("BACK", { latestBack() })
-        }
+        val canOpen = !busy && selectedEntry != null && (!replaySelection || selectedEntry.readError == null)
+        EventRail(
+            entries = listOf(
+                EventRailEntry("open", if (replaySelection) "Play match" else "OPEN SUMMARY",
+                    EventRailMarker.Replay, enabled = canOpen, activate = ::openSelected),
+                EventRailEntry("back", if (replaySelection) "Back" else "BACK",
+                    EventRailMarker.Article, activate = { latestBack() }),
+            ),
+            selection = "open".takeIf { canOpen },
+        )
     }
 
     TerminalScreen {
@@ -262,7 +231,9 @@ fun MatchArchiveDirectoryScreen(
                 Spacer(Modifier.height(4.dp))
                 TerminalText("READING MATCH…", color = TerminalGreen, fontSize = 11.sp)
             }
-            errorMessage?.let { TerminalText(it, color = Color.Red, fontSize = 11.sp) }
+            selectedEntry?.readError?.let { TerminalText(it, color = Color.Red, fontSize = 11.sp) }
+            errorMessage?.takeIf { it != selectedEntry?.readError }
+                ?.let { TerminalText(it, color = Color.Red, fontSize = 11.sp) }
             Spacer(Modifier.height(6.dp))
             TerminalText(if (busy) "READING SAVED MATCHES…" else "↑/↓ MATCH   A $action   B BACK",
                 color = TerminalDimGreen, fontSize = 11.sp)

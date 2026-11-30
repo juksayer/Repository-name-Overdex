@@ -21,7 +21,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -37,6 +36,8 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -57,79 +58,96 @@ internal data class EventRailEntry<K>(
     val child: Boolean = false,
     val expanded: Boolean? = null,
     val enabled: Boolean = true,
+    val description: String? = null,
     val activate: () -> Unit,
 )
 
 @Composable
-internal fun <K> EventRail(entries: List<EventRailEntry<K>>, selection: K) {
-    val centers = remember { mutableStateMapOf<K, Offset>() }
+internal fun <K> EventRail(
+    entries: List<EventRailEntry<K>>,
+    selection: K?,
+    revealSelection: Boolean = true,
+) {
+    val scroll = rememberScrollState()
+    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+        EventRailRows(entries, selection, revealSelection)
+    }
+}
+
+@Composable
+internal fun <K> EventRailRows(
+    entries: List<EventRailEntry<K>>,
+    selection: K?,
+    revealSelection: Boolean = true,
+) {
+    val centers = remember(entries.map { it.key }) { mutableStateMapOf<K, Offset>() }
     val density = LocalDensity.current
     val railX = with(density) { 12.dp.toPx() }
     val branchIndent = with(density) { 16.dp.toPx() }
-    val scroll = rememberScrollState()
-    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 3.dp)) {
-            Column {
-                entries.forEach { entry ->
-                    key(entry.key) {
-                        val selected = entry.key == selection
-                        val requester = remember { BringIntoViewRequester() }
-                        LaunchedEffect(selected) {
-                            if (selected) requester.bringIntoView()
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .heightIn(min = 21.dp)
-                                .onPlaced { row ->
-                                    centers[entry.key] = Offset(
-                                        railX + if (entry.child) branchIndent else 0f,
-                                        row.positionInParent().y + row.size.height / 2f,
-                                    )
-                                }
-                                .bringIntoViewRequester(requester)
-                                .semantics {
-                                    this.selected = selected
-                                    entry.expanded?.let { stateDescription = if (it) "Expanded" else "Collapsed" }
-                                }
-                                .background(if (selected) Color(0xFF244235) else Color.Transparent)
-                                .clickable(enabled = entry.enabled, role = Role.Button, onClick = entry.activate)
-                                .padding(end = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Spacer(Modifier.width(if (entry.child) 40.dp else 24.dp))
-                            Text(
-                                text = entry.label,
-                                modifier = Modifier.weight(1f),
-                                color = if (entry.enabled) Color(0xFFE6F3E9) else Color(0xFF93A598),
-                                fontSize = 13.sp,
-                                lineHeight = 16.sp,
-                                textDecoration = TextDecoration.Underline.takeIf { selected },
-                            )
-                            entry.expanded?.let {
-                                Text(if (it) "▾" else "▸", color = entry.marker.ink, fontSize = 13.sp)
+    Box(Modifier.fillMaxWidth().padding(horizontal = 3.dp)) {
+        Column {
+            entries.forEach { entry ->
+                key(entry.key) {
+                    val selected = entry.key == selection
+                    val requester = remember { BringIntoViewRequester() }
+                    LaunchedEffect(selected, revealSelection) {
+                        if (selected && revealSelection) requester.bringIntoView()
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 21.dp)
+                            .onPlaced { row ->
+                                centers[entry.key] = Offset(
+                                    railX + if (entry.child) branchIndent else 0f,
+                                    row.positionInParent().y + row.size.height / 2f,
+                                )
                             }
+                            .bringIntoViewRequester(requester)
+                            .semantics {
+                                this.selected = selected
+                                focused = selected
+                                entry.description?.let { contentDescription = it }
+                                entry.expanded?.let { stateDescription = if (it) "Expanded" else "Collapsed" }
+                            }
+                            .background(if (selected) Color(0xFF244235) else Color.Transparent)
+                            .clickable(enabled = entry.enabled, role = Role.Button, onClick = entry.activate)
+                            .padding(end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Spacer(Modifier.width(if (entry.child) 40.dp else 24.dp))
+                        Text(
+                            text = entry.label,
+                            modifier = Modifier.weight(1f),
+                            color = if (entry.enabled) Color(0xFFE6F3E9) else Color(0xFF93A598),
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
+                            textDecoration = TextDecoration.Underline.takeIf { selected },
+                        )
+                        entry.expanded?.let {
+                            Text(if (it) "▾" else "▸", color = entry.marker.ink, fontSize = 13.sp)
                         }
                     }
                 }
             }
+        }
 
-            val focusedEntry = entries.firstOrNull { it.key == selection }
-            val target = centers[selection]
-            if (focusedEntry != null && target != null) {
-                val fillCenter by animateOffsetAsState(target, tween(150), label = "Event Rail selection")
-                Canvas(Modifier.matchParentSize()) {
-                    val markers = entries.mapNotNull { entry -> centers[entry.key]?.let { entry to it } }
-                    val railInk = Color(0xFF587564)
-                    if (markers.isNotEmpty()) {
-                        drawLine(railInk, Offset(railX, markers.first().second.y), Offset(railX, markers.last().second.y))
-                    }
-                    markers.forEach { (entry, center) ->
-                        if (entry.child) drawLine(railInk, Offset(railX, center.y), center)
-                        drawRailMarker(entry.marker, center, 4.dp.toPx(), Color(0xFF121910), outline = false)
-                        drawRailMarker(entry.marker, center, 4.dp.toPx(), entry.marker.ink, outline = true)
-                    }
-                    drawRailMarker(focusedEntry.marker, fillCenter, 2.8.dp.toPx(), focusedEntry.marker.ink, outline = false)
-                }
+        val focusedEntry = entries.firstOrNull { it.key == selection }
+        val fillCenter = selection?.let { centers[it] }?.let { target ->
+            animateOffsetAsState(target, tween(150), label = "Event Rail selection")
+        }
+        Canvas(Modifier.matchParentSize()) {
+            val markers = entries.mapNotNull { entry -> centers[entry.key]?.let { entry to it } }
+            val railInk = Color(0xFF587564)
+            if (markers.isNotEmpty()) {
+                drawLine(railInk, Offset(railX, markers.first().second.y), Offset(railX, markers.last().second.y))
+            }
+            markers.forEach { (entry, center) ->
+                if (entry.child) drawLine(railInk, Offset(railX, center.y), center)
+                drawRailMarker(entry.marker, center, 4.dp.toPx(), Color(0xFF121910), outline = false)
+                drawRailMarker(entry.marker, center, 4.dp.toPx(), entry.marker.ink, outline = true)
+            }
+            if (focusedEntry != null && fillCenter != null) {
+                drawRailMarker(focusedEntry.marker, fillCenter.value, 2.8.dp.toPx(), focusedEntry.marker.ink, outline = false)
             }
         }
     }

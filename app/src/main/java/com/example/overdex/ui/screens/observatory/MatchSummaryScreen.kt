@@ -153,7 +153,11 @@ fun MatchSummaryRoute(
         onOpenExportedMatch = onOpenExportedMatch)
 }
 
-private enum class SummaryAction { OPEN_MATCHES, INSPECT, REPLAY_ONLY, COMPACT, FULL, OPEN_EXPORTED, BACK }
+private enum class SummaryAction(val label: String) {
+    OPEN_MATCHES("OPEN MATCH HISTORY"), INSPECT("INSPECT TIMELINE / REPLAY"),
+    REPLAY_ONLY("EXPORT REPLAY ONLY"), COMPACT("EXPORT COMPACT"), FULL("EXPORT FULL"),
+    OPEN_EXPORTED("OPEN EXPORTED MATCH"), BACK("BACK"),
+}
 
 /** CRT is read-only; every control is on the LCD and reachable by instrument buttons. */
 @Composable
@@ -224,32 +228,29 @@ fun MatchSummaryScreen(
         onB(onBack)
     }
     PublishMatchLcd(onLcdContentUpdate) {
-        MatchLcdColumn {
-            MatchLcdText("↑/↓ SCROLL   ←/→ ACTION   A SELECT")
-            MatchLcdButton("OPEN MATCH HISTORY", { activate(SummaryAction.OPEN_MATCHES) }, selected = selected == SummaryAction.OPEN_MATCHES)
-            if (archive != null) {
-                MatchLcdButton("INSPECT TIMELINE / REPLAY", { activate(SummaryAction.INSPECT) }, selected = selected == SummaryAction.INSPECT)
-                MatchLcdButton("EXPORT REPLAY ONLY", { activate(SummaryAction.REPLAY_ONLY) },
-                    selected = selected == SummaryAction.REPLAY_ONLY, enabled = !exporting)
-                if (selected == SummaryAction.REPLAY_ONLY) MatchLcdText("ALL RECORDED READINGS · NO IMAGES / AUDIO")
-                if (archive.mediaIncluded) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MatchLcdButton("EXPORT COMPACT", { activate(SummaryAction.COMPACT) }, Modifier.weight(1f), selected == SummaryAction.COMPACT, !exporting)
-                    if (fullExportAvailable) MatchLcdButton("EXPORT FULL", { activate(SummaryAction.FULL) }, Modifier.weight(1f), selected == SummaryAction.FULL, !exporting)
-                }
-            }
-            if (exporting) {
-                if (exportProgress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
-                else LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth())
-            }
-            exportStatus?.let { MatchLcdText(it) }
-            MatchLcdButton("OPEN EXPORTED MATCH", { activate(SummaryAction.OPEN_EXPORTED) },
-                selected = selected == SummaryAction.OPEN_EXPORTED)
-            MatchLcdButton("BACK", { activate(SummaryAction.BACK) }, selected = selected == SummaryAction.BACK)
-            summary?.let { MatchLcdText("ID: ${it.matchId}\nEXPORTS: DOWNLOADS/ODXMATCHES") }
-        }
+        EventRail(
+            entries = actions.map { action ->
+                val isExport = action in setOf(SummaryAction.REPLAY_ONLY, SummaryAction.COMPACT, SummaryAction.FULL)
+                EventRailEntry(action, action.label, when {
+                    isExport -> EventRailMarker.Clip
+                    action == SummaryAction.INSPECT -> EventRailMarker.Replay
+                    else -> EventRailMarker.Article
+                }, enabled = !isExport || !exporting, activate = { activate(action) })
+            },
+            selection = selected,
+        )
     }
     TerminalScreen {
         TerminalHeader("MATCH SUMMARY")
+        summary?.let { TerminalText("ID: ${it.matchId}\nEXPORTS: DOWNLOADS/ODXMATCHES", fontSize = 11.sp) }
+        if (selected == SummaryAction.REPLAY_ONLY) {
+            TerminalText("ALL RECORDED READINGS · NO IMAGES / AUDIO", fontSize = 11.sp)
+        }
+        exportStatus?.let { TerminalText(it, fontSize = 11.sp) }
+        if (exporting) {
+            if (exportProgress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { exportProgress }, modifier = Modifier.fillMaxWidth())
+        }
         Column(Modifier.weight(1f).fillMaxWidth().testTag("match-summary-content").verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             when {

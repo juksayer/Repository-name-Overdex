@@ -4,11 +4,15 @@ import android.content.res.Configuration
 import android.view.KeyEvent
 import android.view.ViewConfiguration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.Box
@@ -51,8 +55,13 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.key.onPreviewKeyEvent
@@ -95,6 +104,8 @@ import com.example.overdex.ui.theme.TerminalGreen
 import java.util.UUID
 
 
+private val instrumentButtonLift = 2.5.dp
+
 @Composable
 fun InstrumentButton(
     onClick: () -> Unit,
@@ -113,16 +124,27 @@ fun InstrumentButton(
     val click = rememberUpdatedState(onClick)
     val longClick = rememberUpdatedState(onLongClick)
     val pressChanged = rememberUpdatedState(onPressChanged)
+    val interactionSource = remember { MutableInteractionSource() }
+    val clickablePressed by interactionSource.collectIsPressedAsState()
+    var pointerPressed by remember { mutableStateOf(false) }
+    val pressed = enabled && (pointerPressed || clickablePressed)
+    val travel = animateFloatAsState(
+        if (pressed) 1f else 0f,
+        animationSpec = tween(if (pressed) 60 else 110),
+        label = "Instrument button travel",
+    )
     val interactionModifier = if (onPressChanged != null && enabled) {
         // A repeated action recomposes its screen. Callback identity must not
         // cancel the still-held pointer or synthesize an early release.
         Modifier.pointerInput(enabled) {
             detectTapGestures(
                 onPress = {
-                    pressChanged.value?.invoke(true)
+                    pointerPressed = true
                     try {
+                        pressChanged.value?.invoke(true)
                         tryAwaitRelease()
                     } finally {
+                        pointerPressed = false
                         pressChanged.value?.invoke(false)
                     }
                 },
@@ -132,9 +154,11 @@ fun InstrumentButton(
         }
     } else {
         Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
             enabled = enabled,
             onClick = onClick,
-            onLongClick = onLongClick
+            onLongClick = onLongClick,
         )
     }
 
@@ -142,30 +166,43 @@ fun InstrumentButton(
         modifier = modifier
             .testTag("odxfi-button-${contentDescription ?: label ?: "control"}")
             .size(width = 56.dp, height = 36.dp)
-            .background(color)
             .drawBehind {
-                // Precision chamfers and depth
-                val strokeWidth = 1.dp.toPx()
-                // Top Highlight
-                drawLine(
-                    color = Color.White.copy(alpha = 0.05f),
-                    start = Offset(0f, 0f),
-                    end = Offset(size.width, 0f),
-                    strokeWidth = strokeWidth
+                val inset = 1.dp.toPx()
+                val lift = instrumentButtonLift.toPx()
+                val corner = CornerRadius(3.dp.toPx())
+                val faceTop = inset + lift * travel.value
+                val faceBottom = size.height - inset - lift * (1f - travel.value)
+                val tint = if (enabled) color else lerp(color, Color.Black, .25f)
+                val capWidth = size.width - 2f * inset
+                if (capWidth <= 0f || faceBottom <= faceTop) return@drawBehind
+
+                // The socket and hit target stay put while the cap sinks into its rim.
+                drawRoundRect(lerp(tint, Color.Black, .72f), cornerRadius = corner)
+                drawRoundRect(
+                    lerp(tint, Color.Black, .38f),
+                    topLeft = Offset(inset, inset + lift),
+                    size = Size(capWidth, size.height - 2f * inset - lift),
+                    cornerRadius = corner,
                 )
-                // Right Shadow
-                drawLine(
-                    color = Color.Black.copy(alpha = 0.5f),
-                    start = Offset(size.width, 0f),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = strokeWidth
+                drawRoundRect(
+                    brush = Brush.verticalGradient(
+                        0f to lerp(tint, Color.White, .46f),
+                        .39f to lerp(tint, Color.White, .20f),
+                        .43f to tint,
+                        .82f to lerp(tint, Color.Black, .08f),
+                        1f to lerp(tint, Color.Black, .22f),
+                        startY = faceTop,
+                        endY = faceBottom,
+                    ),
+                    topLeft = Offset(inset, faceTop),
+                    size = Size(capWidth, faceBottom - faceTop),
+                    cornerRadius = corner,
                 )
-                // Bottom Shadow
                 drawLine(
-                    color = Color.Black.copy(alpha = 0.8f),
-                    start = Offset(0f, size.height),
-                    end = Offset(size.width, size.height),
-                    strokeWidth = strokeWidth * 2
+                    Color.White.copy(alpha = if (enabled) .44f else .20f),
+                    start = Offset(inset + corner.x, faceTop + .5.dp.toPx()),
+                    end = Offset(size.width - inset - corner.x, faceTop + .5.dp.toPx()),
+                    strokeWidth = 1.dp.toPx(),
                 )
             }
             .then(interactionModifier)
@@ -179,6 +216,7 @@ fun InstrumentButton(
                 tint = labelColor,
                 modifier = Modifier
                     .size(20.dp)
+                    .graphicsLayer { translationY = instrumentButtonLift.toPx() * travel.value }
                     .rotate(iconRotationDegrees)
             )
         } else if (label != null) {
@@ -188,7 +226,9 @@ fun InstrumentButton(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
-                modifier = Modifier.rotate(labelRotationDegrees)
+                modifier = Modifier
+                    .graphicsLayer { translationY = instrumentButtonLift.toPx() * travel.value }
+                    .rotate(labelRotationDegrees)
             )
         }
     }

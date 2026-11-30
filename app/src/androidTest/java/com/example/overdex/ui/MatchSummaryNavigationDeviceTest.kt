@@ -148,25 +148,25 @@ class MatchSummaryNavigationDeviceTest {
     }
 
     @Test fun archiveDetailsAreReachableThroughThePhysicalActionCycle() {
-        var right: () -> Unit = {}; var a: () -> Unit = {}; var b: () -> Unit = {}
+        var down: () -> Unit = {}; var a: () -> Unit = {}; var b: () -> Unit = {}
         compose.setContent {
             var lcd by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
             Column {
                 Box(Modifier.size(320.dp, 300.dp).glassShield()) {
-                    MatchArchiveViewerScreen(fixture(), onBack = {}, onOpenEditor = {}, onRight = { right = it }, onA = { a = it },
+                    MatchArchiveViewerScreen(fixture(), onBack = {}, onOpenEditor = {}, onDown = { down = it }, onA = { a = it },
                         onB = { b = it }, onLcdContentUpdate = { lcd = it })
                 }
                 Box(Modifier.size(220.dp, 170.dp)) { lcd?.invoke() }
             }
         }
-        repeat(4) { compose.runOnIdle { right() }; compose.waitForIdle() }
-        compose.onNodeWithText("ARTICLE DETAILS").assertIsDisplayed().assertIsSelected()
+        repeat(4) { compose.runOnIdle { down() }; compose.waitForIdle() }
+        compose.onNodeWithText("Article Details").assertIsDisplayed().assertIsSelected()
         compose.runOnIdle { a() }; compose.waitForIdle()
-        compose.onNodeWithText("CLOSE DETAILS").assertIsDisplayed()
+        compose.onNodeWithText("Close Details").assertIsDisplayed()
         compose.runOnIdle { a() }; compose.waitForIdle()
-        compose.onNodeWithText("ARTICLE DETAILS").assertIsDisplayed()
+        compose.onNodeWithText("Article Details").assertIsDisplayed()
         compose.runOnIdle { a() }; compose.waitForIdle()
         compose.runOnIdle { b() }; compose.waitForIdle()
-        compose.onNodeWithText("ARTICLE DETAILS").assertIsDisplayed()
+        compose.onNodeWithText("Article Details").assertIsDisplayed()
     }
 }

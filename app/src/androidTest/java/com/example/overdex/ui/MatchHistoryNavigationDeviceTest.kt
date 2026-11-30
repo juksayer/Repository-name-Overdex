@@ -118,7 +118,9 @@ class MatchHistoryNavigationDeviceTest {
         press { a() }
         awaitText("[ MATCH ARCHIVE ]")
         compose.onNodeWithText("ID: older-loss").assertIsDisplayed()
-        press { a() } // OPEN REPLAY is the initial archive action.
+        press { a() } // Expand Replay.
+        press { down() }
+        press { a() } // Open Replay.
         compose.waitUntil(15_000) {
             compose.onAllNodesWithContentDescription("Bulbasaur").fetchSemanticsNodes().isNotEmpty()
         }
@@ -126,6 +128,7 @@ class MatchHistoryNavigationDeviceTest {
         compose.onNodeWithContentDescription("Charmander").assertDoesNotExist()
         press { b() } // Replay → Timeline.
         awaitText("[ MATCH ARCHIVE ]")
+        press { b() } // Collapse Replay.
         press { b() } // Timeline → the older selected summary.
         awaitText("GOOD EFFORT")
         compose.onNodeWithText("ID: older-loss\nEXPORTS: DOWNLOADS/ODXMATCHES").assertExists()
