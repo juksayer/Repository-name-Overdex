@@ -559,7 +559,7 @@ class MatchReplayModel(
             hpEvidence::acceptsSingleHit, ::sameFastMoveExchange)
         val missingTick = ReplayMissingTickFinish.resolve(exchangeArticles, identifiedFastMoveArticles, sliverChanges, fastMoveCycles,
             ::combatantFor, ::appearanceAt, ::sameFastMoveExchange)
-        val recovered = observed + count + fastAudio + sliverLinks + terminalAudio + counters +
+        val recovered = observed + count + evidence.countChargeWithDeparture(knockoutTrack.knockouts) + fastAudio + sliverLinks + terminalAudio + counters +
             listOfNotNull(evidence.incomingCryFinish(audioRecovery, retainedSliverEvidence.impactLights), cryCharge, frameLink, lastOpponentFastLink, terminalChargeDeparture?.candidate, missingTick)
         val visual = retainedVisualFinish?.takeIf { it.faint in presentedKnockouts }?.credit
         fun superseded(link: ReplayFinishingAttribution) = visual?.let {

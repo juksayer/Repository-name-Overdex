@@ -114,6 +114,7 @@ internal class ReplayKnockoutTrack(
                 },
                 basis = if (earlierHp != null) "VERIFIED_HP_WITH_COUNT_CORROBORATION" else ReplayTeamLossProjection.BASIS,
                 verifiedPokeBallsAtNanos = start,
+                replacementHpArticleIds = resolution.replacementHpArticleIds,
                 timing = earlierHp?.let { ReplayFaintTiming.ZeroHp(ReplayTimeBound(it.atNanos, it.emptyArticleId)) }
                     ?: ReplayFaintTiming.window(after, by),
             )
@@ -242,6 +243,7 @@ internal data class ReplayKnockout(
     /** Earlier independent HP proof must not backdate a later resource count. */
     val verifiedPokeBallsAtNanos: Long = presentationAtNanos,
     val timing: ReplayFaintTiming = ReplayFaintTiming.Unknown,
+    val replacementHpArticleIds: Set<String> = emptySet(),
 ) {
     // Leave a visible beat lying down before the next sprite replaces it.
     val finishByNanos: Long? get() = replacementAtNanos?.let {

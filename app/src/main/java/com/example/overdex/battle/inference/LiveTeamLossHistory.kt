@@ -73,12 +73,18 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
                     article.sourceId.id == "OPPONENT_ACTIVE_HP_BAR_WITNESS"
                 val qualified = qualifiedHandoffBar(p.barLeft, p.barTop, p.barRight, p.barBottom,
                     p.sourceWidth, p.sourceHeight, article.confidence)
+                val chargedRed = article.sourceId.id == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS" &&
+                    p.fillColor == "RED"
+                val qualifiedFraction = p.filledFraction.takeIf {
+                    qualified && (ordinary || chargedRed) && p.fillColor != "EMPTY" &&
+                        p.barRight - p.barLeft >= (p.barBottom - p.barTop) * 6
+                }
                 when {
                     p.filledFraction > 0f && p.filledFraction <= 1f ->
                         TeamLossObservation.Alive(id, at,
                             ordinary && p.fillColor in setOf("GREEN", "YELLOW", "RED") &&
                                 article.confidence?.let { it in .80f..1f } == true,
-                            ordinary && qualified && p.fillColor != "EMPTY")
+                            ordinary && qualified && p.fillColor != "EMPTY", qualifiedFraction, chargedRed)
                     side == ActivePokemonSide.OPPONENT && article.sourceId.id == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS" &&
                         p.filledFraction == 0f && p.fillColor == "EMPTY" && qualified ->
                         TeamLossObservation.ChargedEmpty(id, at)

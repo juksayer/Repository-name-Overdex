@@ -23,13 +23,25 @@ sealed interface TeamLossObservation {
 
     /** A valid independent positive-HP measurement, not an inferred attack or replay HP. */
     data class Alive(override val articleId: String, override val atNanos: Long,
-        val ordinaryLiveBar: Boolean = false, val qualifiedNativeBar: Boolean = false) : TeamLossObservation
+        val ordinaryLiveBar: Boolean = false, val qualifiedNativeBar: Boolean = false,
+        val qualifiedFraction: Float? = null, val chargedRedBar: Boolean = false, val liveProfile: Boolean = false) : TeamLossObservation
 
     data class LocalizedCry(override val articleId: String, override val atNanos: Long,
         val speciesId: Int) : TeamLossObservation
 
+    data class CenteredDamage(override val articleId: String, override val atNanos: Long) : TeamLossObservation
+
     data class ChargedEmpty(override val articleId: String, override val atNanos: Long) : TeamLossObservation
 }
+
+/** A centered visible trail is impact corroboration, not measured depletion. */
+internal fun qualifiedCenteredDamage(left: Int, top: Int, right: Int, bottom: Int,
+    width: Int, height: Int, interior: Int, live: Int, damage: Int, status: String,
+    confidence: Float?): Boolean =
+    qualifiedHandoffBar(left, top, right, bottom, width, height, confidence) &&
+        right - left >= 6 * (bottom - top) && interior in 1..(right - left) &&
+        kotlin.math.abs(left + right - width) <= width / 12 && live == 0 &&
+        damage in 3..interior && status in setOf("DAMAGE_COLOR", "SUSTAINED_DAMAGE_COLOR", "UNRESOLVED_COLOR")
 
 /** Shared minimum geometry/provenance gate for the charged-zero/entrant-bar handoff. */
 internal fun qualifiedHandoffBar(left: Int, top: Int, right: Int, bottom: Int, width: Int?, height: Int?,
@@ -59,6 +71,7 @@ data class TeamLossResolution(
     val evidenceReferences: List<String>,
     /** Certain owners of this one count interval; list order does not establish faint order. */
     val resolvedCandidates: List<TeamLossCandidate> = listOfNotNull(resolved),
+    val replacementHpArticleIds: Set<String> = emptySet(),
 )
 
 /** Independent proof of who occupied the opening slot across the countdown-to-GO boundary. */
@@ -89,7 +102,8 @@ object TeamLossResolver {
         }
     }
 
-    private data class AliveProof(val at: Long, val articleId: String, val identityIds: List<String>, val ordinaryLiveBar: Boolean, val qualifiedNativeBar: Boolean)
+    private data class AliveProof(val at: Long, val articleId: String, val identityIds: List<String>, val ordinaryLiveBar: Boolean, val qualifiedNativeBar: Boolean, val qualifiedFraction: Float?,
+        val chargedRedBar: Boolean, val liveProfile: Boolean)
     private data class Loss(
         val before: TeamLossObservation.Count,
         val after: TeamLossObservation.Count,
@@ -97,6 +111,7 @@ object TeamLossResolver {
         val incomplete: Boolean,
         val contradicted: Boolean,
         val evidence: MutableSet<String>,
+        val replacementHpIds: Set<String>,
         var resolvedCandidates: List<TeamLossCandidate> = emptyList(),
     )
 
@@ -141,7 +156,7 @@ object TeamLossResolver {
             val appearance = appearances.getOrNull(appearanceIndex) ?: return@forEach
             val key = appearance.key ?: return@forEach
             val identityIds = appearance.identities.filter { it.atNanos <= proof.atNanos }.map { it.articleId }
-            alive.getOrPut(key) { mutableListOf() } += AliveProof(proof.atNanos, proof.articleId, identityIds, proof.ordinaryLiveBar, proof.qualifiedNativeBar)
+            alive.getOrPut(key) { mutableListOf() } += AliveProof(proof.atNanos, proof.articleId, identityIds, proof.ordinaryLiveBar, proof.qualifiedNativeBar, proof.qualifiedFraction, proof.chargedRedBar, proof.liveProfile)
         }
 
         val countGroups = clean.filterIsInstance<TeamLossObservation.Count>()
@@ -150,6 +165,7 @@ object TeamLossResolver {
             invalid.filterIsInstance<TeamLossObservation.Count>().map { it.atNanos }
         val counts = countGroups.filterKeys { it !in conflictingCountTimes }.values.map { it.first() }
         val cries = clean.filterIsInstance<TeamLossObservation.LocalizedCry>()
+        val damageTrails = clean.filterIsInstance<TeamLossObservation.CenteredDamage>()
         val chargeEmpties = clean.filterIsInstance<TeamLossObservation.ChargedEmpty>()
         val losses = mutableListOf<Loss>()
         var baseline: TeamLossObservation.Count? = null
@@ -182,6 +198,7 @@ object TeamLossResolver {
             val firstBadge = survivor?.identities?.first { it.atNanos == survivor.at && it.exactNativeBadge }
             val fastBadgeBoundary = survivor?.at?.takeIf { it - count.atNanos <= 3 * SECOND && survivorHp != null }
             var survivalBoundary = fastBadgeBoundary
+            val entrantHpIds = mutableSetOf<String>()
             if (fastBadgeBoundary != null && firstBadge != null && survivorHp != null) {
                 evidence += firstBadge.articleId
                 evidence += survivorHp.articleId
@@ -214,13 +231,112 @@ object TeamLossResolver {
                     survivalBoundary = entrance.atNanos
                     evidence += listOf(outgoingBadge.articleId, empty.articleId, outgoingCry.articleId,
                         entrance.articleId, firstBadge.articleId, living.articleId)
+                } else if (outgoingBadge != null && outgoingBadge.speciesId != firstBadge.speciesId &&
+                    survivor.at - count.atNanos <= 3 * SECOND) {
+                    // A large discontinuity cannot be attributed as healing. Only
+                    // reassign specific HP readings when two independently named
+                    // appearances bracket the count loss. No zero is required.
+                    val departingBars = alive[outgoing?.key].orEmpty()
+                    val low = departingBars.lastOrNull {
+                        it.at < count.atNanos && it.qualifiedFraction != null &&
+                            it.at > before.atNanos && it.at > outgoingBadge.atNanos
+                    }?.takeIf {
+                        count.atNanos - it.at <= 4 * SECOND && it.chargedRedBar &&
+                            requireNotNull(it.qualifiedFraction) in 0f..0.20f
+                    }
+                    val departure = low?.let { bar -> cries.filter {
+                        it.atNanos < count.atNanos && it.atNanos - bar.at in 1..2 * SECOND
+                    }.takeIf { it.map { row -> row.speciesId }.distinct() == listOf(outgoingBadge.speciesId) }
+                        ?.lastOrNull() }
+                    val entry = cries.filter {
+                        it.atNanos > count.atNanos && it.atNanos < survivor.at
+                    }.takeIf { it.map { row -> row.speciesId }.distinct() == listOf(firstBadge.speciesId) }
+                        ?.firstOrNull()
+                    val fresh = alive[survivor.key].orEmpty().firstOrNull {
+                        it.qualifiedNativeBar && it.qualifiedFraction != null && it.at - survivor.at in 0..2 * SECOND
+                    }
+                    if (low != null && departure != null && entry != null && fresh != null) {
+                        val nextFraction = requireNotNull(fresh.qualifiedFraction)
+                        val lowFraction = requireNotNull(low.qualifiedFraction)
+                        val jumped = departingBars.filter {
+                            val fraction = it.qualifiedFraction
+                            it.qualifiedNativeBar && it.at > entry.atNanos && it.at < survivor.at &&
+                                fraction != null && fraction - lowFraction >= 0.40f &&
+                                kotlin.math.abs(fraction - nextFraction) <= 0.10f
+                        }
+                        if (jumped.isNotEmpty()) {
+                            entrantHpIds += jumped.map { it.articleId }
+                            evidence += listOf(outgoingBadge.articleId, low.articleId, departure.articleId,
+                                entry.articleId, firstBadge.articleId, fresh.articleId)
+                            evidence += entrantHpIds
+                        }
+                    }
+                }
+            }
+            // A native badge can lag entry by several seconds. Bound ownership
+            // by the entry cry and continuous ordinary HP, not by the OCR clock.
+            // A weaker/absent zero is not itself grounds to discard survival.
+            if (fastBadgeBoundary == null && survivalBoundary == null && entrantHpIds.isEmpty() &&
+                before.count - count.count == 1 && count.count in 1..2) {
+                val old = appearances.lastOrNull { it.at < count.atNanos && it.until > count.atNanos }
+                val next = appearances.firstOrNull { it.at > count.atNanos }
+                val oldBadge = old?.identities?.lastOrNull {
+                    it.atNanos < count.atNanos && it.exactNativeBadge && it.speciesId != null
+                }
+                val nextBadge = next?.identities?.firstOrNull {
+                    it.atNanos == next.at && it.exactNativeBadge && it.speciesId != null
+                }
+                if (oldBadge != null && nextBadge != null && oldBadge.speciesId != nextBadge.speciesId &&
+                    nextBadge.atNanos - count.atNanos <= 7 * SECOND &&
+                    old?.identities.orEmpty().none { it.atNanos in count.atNanos until nextBadge.atNanos }) {
+                    val trail = damageTrails.lastOrNull {
+                        it.atNanos > maxOf(before.atNanos, oldBadge.atNanos) &&
+                            count.atNanos - it.atNanos in 1..4 * SECOND
+                    }
+                    val out = trail?.let { frame -> cries.filter {
+                        it.atNanos in frame.atNanos until count.atNanos && it.atNanos - frame.atNanos <= SECOND
+                    }.singleOrNull { it.speciesId == oldBadge.speciesId } }
+                    val entry = cries.filter {
+                        it.atNanos in (count.atNanos + 1) until nextBadge.atNanos
+                    }.takeIf { it.map { cry -> cry.speciesId }.distinct() == listOf(nextBadge.speciesId) }
+                        ?.firstOrNull()?.takeIf { it.atNanos - count.atNanos <= 3 * SECOND &&
+                            nextBadge.atNanos - it.atNanos <= 4 * SECOND }
+                    val oldBars = alive[old?.key].orEmpty()
+                    val low = trail?.let { frame -> oldBars.lastOrNull {
+                        it.at in (frame.atNanos - 2 * SECOND)..frame.atNanos &&
+                            it.chargedRedBar && it.qualifiedFraction?.let { fill -> fill in 0f..0.20f } == true
+                    } }
+                    val fresh = alive[next?.key].orEmpty().firstOrNull {
+                        it.qualifiedNativeBar && it.qualifiedFraction != null &&
+                            it.at - nextBadge.atNanos in 0..SECOND
+                    }
+                    if (trail != null && out != null && entry != null && fresh != null && low != null &&
+                        cries.none { it.atNanos in trail.atNanos until count.atNanos && it.speciesId != oldBadge.speciesId }) {
+                        val bridge = oldBars.filter { it.at in (entry.atNanos + 1) until nextBadge.atNanos &&
+                            it.qualifiedNativeBar && it.qualifiedFraction != null }
+                        val first = bridge.firstOrNull()
+                        val samples = bridge + fresh
+                        if (first != null && first.at - entry.atNanos <= SECOND &&
+                            requireNotNull(first.qualifiedFraction) - requireNotNull(low.qualifiedFraction) >= .40f &&
+                            requireNotNull(fresh.qualifiedFraction) - requireNotNull(low.qualifiedFraction) >= .25f &&
+                            samples.zipWithNext().all { (a, b) ->
+                                b.at - a.at <= SECOND && requireNotNull(b.qualifiedFraction) <= requireNotNull(a.qualifiedFraction) + .04f
+                            }) {
+                            val times = bridge.mapTo(hashSetOf()) { it.at }
+                            entrantHpIds += oldBars.filter { it.at in times &&
+                                (it.qualifiedNativeBar || it.qualifiedFraction == null && it.liveProfile) }.map { it.articleId }
+                            evidence += listOf(oldBadge.articleId, low.articleId, trail.articleId, out.articleId,
+                                entry.articleId, nextBadge.articleId, fresh.articleId)
+                            evidence += entrantHpIds
+                        }
+                    }
                 }
             }
             val candidates = interval.filter { it.key != null }.groupBy { it.key!! }
                 .mapNotNull { (key, visits) ->
                     // Identity alone may linger after a KO. Positive HP after the loss is independent survival proof.
                     val proof = alive[key]?.firstOrNull {
-                        it.at > count.atNanos && (survivalBoundary == null ||
+                        it.at > count.atNanos && it.articleId !in entrantHpIds && (survivalBoundary == null ||
                             (fastBadgeBoundary == null && it.at < survivalBoundary) || it.at >= survivor!!.at)
                     }
                     if (proof != null) {
@@ -264,14 +380,14 @@ object TeamLossResolver {
                 (initialGap && knownTeamSize != 3 && otherSurvivors.size != 2) || interval.any { it.key == null } ||
                     conflictingCountTimes.any { it > before.atNanos && it <= count.atNanos },
                 survivingAfterZero != null,
-                evidence)
+                evidence, entrantHpIds)
         }
         resolveUniqueAssignments(losses)
         return losses.map { loss -> TeamLossResolution(
             loss.after.articleId, loss.after.atNanos, loss.before.count, loss.after.count,
             loss.candidates,
             loss.resolvedCandidates.singleOrNull().takeIf { loss.before.count - loss.after.count == 1 },
-            loss.evidence.sorted(), loss.resolvedCandidates,
+            loss.evidence.sorted(), loss.resolvedCandidates, loss.replacementHpIds,
         ) }
     }
 

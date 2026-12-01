@@ -7,6 +7,7 @@ import com.example.overdex.battle.inference.ConfirmedOpeningLead
 import com.example.overdex.battle.inference.TeamLossObservation
 import com.example.overdex.battle.inference.TeamLossResolution
 import com.example.overdex.battle.inference.TeamLossResolver
+import com.example.overdex.battle.inference.qualifiedCenteredDamage
 import com.example.overdex.battle.inference.qualifiedHandoffBar
 import com.example.overdex.battle.inference.qualifiedHandoffCry
 
@@ -16,6 +17,21 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
     private val uniqueSources = sourceArticles.groupBy { it.articleId }
         .mapNotNull { (id, copies) -> copies.distinct().singleOrNull()?.let { id to it } }.toMap()
     private val hpEvidence = ReplayHpEvidence(sourceArticles)
+    private val playerIdentities = uniqueSources.values.filter { row ->
+        val p = row.payload as? ArchivedActivePokemonSpeciesWitnessed
+        row.monotonicTimeNanos != null && p?.side == "PLAYER" && p.speciesId != null &&
+            p.ocrMatchBasis?.startsWith("EXACT") == true && row.confidence?.let { it in .80f..1f } == true &&
+            (row.sourceId == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" || isSideLocatedSpeciesSource(row.sourceId))
+    }.sortedBy { it.monotonicTimeNanos }
+    private fun corroboratedPlayerCry(speciesId: Int, at: Long): Boolean {
+        val owner = playerIdentities.lastOrNull { it.monotonicTimeNanos!! <= at } ?: return false
+        val p = owner.payload as ArchivedActivePokemonSpeciesWitnessed
+        // A very recent exact player entry can explain a cry between opponent
+        // entry and badge. A stale player name can't exclude an opponent cue.
+        return p.speciesId == speciesId && at - owner.monotonicTimeNanos!! <= 1_000_000_000L &&
+            playerIdentities.none { it.monotonicTimeNanos == owner.monotonicTimeNanos && it.payload != p }
+    }
+
     private val observationsBySide = listOf("PLAYER", "OPPONENT").associateWith { side ->
         // Keep contradictory copies here: the shared resolver needs them as
         // unknown barriers rather than silently bridging the missing evidence.
@@ -30,23 +46,36 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
                     val ordinary = side == "OPPONENT" && article.sourceId == "OPPONENT_ACTIVE_HP_BAR_WITNESS"
                     val qualified = qualifiedHandoffBar(p.barLeft, p.barTop, p.barRight, p.barBottom,
                         p.sourceWidth, p.sourceHeight, article.confidence)
+                    val chargedRed = article.sourceId == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS" &&
+                        p.fillColor == "RED"
+                    val qualifiedFraction = p.filledFraction.takeIf {
+                        qualified && (ordinary || chargedRed) && p.fillColor != "EMPTY" &&
+                            p.barRight - p.barLeft >= (p.barBottom - p.barTop) * 6
+                    }
                     when {
                         hpEvidence.supportsSurvivalAtCapture(article) ->
                             TeamLossObservation.Alive(article.articleId, at,
                                 ordinary && p.fillColor in setOf("GREEN", "YELLOW", "RED") &&
                                     article.confidence?.let { it in .80f..1f } == true,
-                                ordinary && qualified && p.fillColor != "EMPTY")
+                                ordinary && qualified && p.fillColor != "EMPTY", qualifiedFraction, chargedRed)
                         side == "OPPONENT" && article.sourceId == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS" &&
                             p.filledFraction == 0f && p.fillColor == "EMPTY" && qualified ->
                             TeamLossObservation.ChargedEmpty(article.articleId, at)
                         else -> null
                     }
                 } else null
-                is ArchivedBattleCryLocalized -> if (side == "OPPONENT" && qualifiedHandoffCry(
+                is ArchivedBattleCryLocalized -> if (side == "OPPONENT" && !corroboratedPlayerCry(p.speciesId, at) && qualifiedHandoffCry(
                         article.sourceId, p.speciesId, p.referenceSha256, p.durationNanos, p.correlation))
                     TeamLossObservation.LocalizedCry(article.articleId, at, p.speciesId) else null
-                is ArchivedCompleteHpBarObserved -> if (p.side == side && hpEvidence.corroboratedLiveProfile(article))
-                    TeamLossObservation.Alive(article.articleId, at) else null
+                is ArchivedCompleteHpBarObserved -> when {
+                    p.side == side && hpEvidence.corroboratedLiveProfile(article) ->
+                        TeamLossObservation.Alive(article.articleId, at, liveProfile = true)
+                    p.side == side && side == "OPPONENT" && article.sourceId == "COMPLETE_OPPONENT_HP_BAR_FRAME_WITNESS" &&
+                        qualifiedCenteredDamage(p.barLeft, p.barTop, p.barRight, p.barBottom, p.sourceWidth, p.sourceHeight,
+                            p.interiorColumns, p.liveColumns, p.damageColumns, p.status, article.confidence) ->
+                        TeamLossObservation.CenteredDamage(article.articleId, at)
+                    else -> null
+                }
                 is ArchivedPlayerPokeBallCountMeasured -> if (side == "PLAYER" && p.maximumCount == 3)
                     TeamLossObservation.Count(article.articleId, at, p.visibleCount) else null
                 is ArchivedOpponentBattleResourceCountMeasured -> if (side == "OPPONENT" &&

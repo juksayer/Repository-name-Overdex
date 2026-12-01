@@ -1621,3 +1621,87 @@ empty bar, badges and living-bar sources. The count still bounds the faint;
 this rule does not retime it to the cry, republish a species reading, or name
 the finishing move. An early surviving reading, fresh intervening badge, or
 competing entrance cue does not qualify for this exception.
+
+### Apparent HP recovery at the last opponent handoff
+
+**LOSS-HANDOFF-02 — scoped opponent identity rule; Dec. 1 Moondrop archive
+`e7d493f5`.** If the count drops from two to one, an appearance cannot recover
+from a qualified red charged-impact bar at 20% HP or less to a side-only
+reading at least 40 percentage points higher and use that reading to veto its
+own faint. To associate the higher reading with the final entrant, require a
+recent exact outgoing badge, a matching localized outgoing cry after the low
+bar, a different localized cry after the count falls, the entrant's matching
+exact badge within three seconds of that count, and a fresh ordinary HP
+measurement within 10 percentage points of the apparent jump. Only reassign
+the specific bar readings between the entrance cry and the new badge that
+meet those bounds. An earlier positive reading, an unexplained sliver, a
+competing identity or cry, a living return, or a count other than two to one
+does not qualify for this exception. Without independent evidence the jump
+does not identify a faint. With this evidence, the final entrant is alive and
+the outgoing member is the one the count lost. Preserve the original HP
+testimony and cite the supporting sources. This does not declare an exact
+impact, grant finishing-move credit, or change HP sampling or display globally.
+
+### Charged finishing credit without a zero-HP sample
+
+**CREDIT-COUNT-CRY-01 — original two-to-one Replay case.** After move
+publication is complete, a two-to-one opponent count drop can independently
+establish the named departing Pokémon. If there is one fully named player
+charge for those same appearances, a sided repeat cry within 1.5 seconds
+of the announcement, and a qualified centered damage-color profile within
+350 ms of that cry, the three independent signals can support finishing
+credit. A profile can carry orange damage columns even when the remaining
+interior is unresolved. It is corroboration, not a measured zero-HP reading.
+The cry supplies the estimated landing time. Neither a later native count
+nor a potentially displaced bar retimes an original Article.
+
+Hold credit for a block, changed shields, another plausible attack,
+living return, competing identity, reset, or insufficient evidence. An
+unchanged shield count recovered after the replacement can corroborate the
+exchange only within 12 seconds and before another completed charge. A
+switch without the separate count loss is not this case. This rule does not
+invent a faint, HP measurement, or reward an attack merely for being last.
+The Dec. 1 Moondrop archive `c3a18fd7` covers Quagsire's Drain Punch on Sealeo.
+
+**Replay inference principle.** If an observed later event could not have
+occurred without an earlier event, show the earlier event in Replay as a
+traceable inference, not as a directly measured Article. Use only the
+identity, cause, and timing the evidence actually entails. A count drop proves
+a faint occurred; it need not establish the exact frame, move, or recipient
+without further evidence.
+
+### Non-final knockout reconstruction across changing appearances
+
+**KO-CHAIN-01 — implemented for verified non-final opponent losses in completed Replay.**
+After the result and move publication have settled, reconcile a verified
+single team-count loss with the outgoing and incoming appearances. Use
+independent later identity and survival evidence to decide which appearance
+owns earlier side-only readings; do not treat a replacement's positive HP
+as proof the outgoing Pokémon survived. This reasoning is not specific
+to a particular species, move, or a drop from two to one. If exactly one
+outgoing appearance can account for the loss, name the faint. Otherwise
+keep the loss and leave its owner unresolved.
+
+Separately, credit an attack as the inferred cause only when an independently
+established use, recipient-compatible impact/departure evidence, and the
+resolved faint belong to the same exchange, with no credible shield,
+survival, or competing attack. A late count, late badge, or late publication
+may corroborate the exchange on its own source clock; none establishes an
+exact damage frame. A zero-HP sample is one possible corroborator, not a
+requirement. Keep each partial result rather than withholding a proven
+faint or guessing its cause.
+
+Use paired Dec. 1 Moondrop archives as distinct acceptance cases, not as
+permission to loosen all timing or confidence gates: `eb4c06a4` already
+names Clefable after the 3-to-2 drop but does not link Rock Tomb; `79e0b5a3`
+has a 2-to-1 drop and a delayed Seviper badge, so resolve Murkrow's ownership
+before considering Dragon Pulse credit. Require living switch, shielded
+attack, conflicting identity, and competing attack controls. The existing
+Sealeo routes remain separate controls. The shared credit route uses the
+same count, recipient, charge and impact checks for both count transitions.
+When the native badge lags, reassign only the credible replacement-bar
+trajectory between the independently localized entry and its verified
+badge. Co-timed or closely bracketed copies of the same bar do not become
+separate survival evidence. Preserve competing/unexplained readings.
+For player-side and final-result-only cases this is still a design rule,
+not an expansion of the runtime path.

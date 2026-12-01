@@ -194,6 +194,35 @@ class TeamLossResolverTest {
         assertNull(loss(rows + alive("real-survival", 21 * sec + sec / 2)).resolved)
     }
 
+    @Test
+    fun `large apparent recovery is the final entrant only when independently bracketed`() {
+        val sec = 1_000_000_000L
+        val old = TeamLossObservation.Identity("old", sec, "Sealeo", 364, exactNativeBadge = true)
+        val two = count("two", 2 * sec, 2)
+        val low = TeamLossObservation.Alive("low", 3 * sec, qualifiedFraction = .11f, chargedRedBar = true)
+        val departure = TeamLossObservation.LocalizedCry("out-cry", 4 * sec, 364)
+        val one = count("one", 6 * sec, 1)
+        val entry = TeamLossObservation.LocalizedCry("in-cry", 6 * sec + sec / 2, 134)
+        val jump = TeamLossObservation.Alive("jump", 7 * sec, qualifiedNativeBar = true, qualifiedFraction = .94f)
+        val new = TeamLossObservation.Identity("new", 8 * sec, "Vaporeon", 134, exactNativeBadge = true)
+        val fresh = jump.copy(articleId = "fresh", atNanos = 9 * sec, qualifiedFraction = .91f)
+        val rows = listOf(old, two, low, departure, one, entry, jump, new, fresh)
+        fun loss(input: List<TeamLossObservation>) = TeamLossResolver.resolve(input).single().resolved?.speciesName
+
+        assertEquals("Sealeo", loss(rows))
+        assertEquals(TeamLossResolver.resolve(rows), TeamLossResolver.resolve(rows.reversed()))
+        assertTrue(TeamLossResolver.resolve(rows).single().evidenceReferences.containsAll(rows.map { it.articleId }))
+        for (required in listOf(low, departure, entry, new, fresh)) assertNull(loss(rows - required))
+        assertNull(loss(rows - jump + jump.copy(qualifiedFraction = .16f)))
+        assertNull(loss(rows - fresh + fresh.copy(qualifiedFraction = .45f)))
+        assertNull(loss(rows + alive("pre-cry-survival", entry.atNanos - 1)))
+        assertNull(loss(rows + alive("post-cry-unexplained", entry.atNanos + 1)))
+        assertNull(loss(rows + entry.copy(articleId = "competing-cry", speciesId = 184)))
+        assertNull(loss(rows + old.copy(articleId = "reappeared", atNanos = (new.atNanos + 2 * sec))))
+        assertNull(loss(rows - two - one + two.copy(count = 3) + one.copy(count = 2)))
+        assertTrue(TeamLossResolver.resolve(rows - one + one.copy(count = 2)).isEmpty())
+    }
+
     private fun resolve(vararg observations: TeamLossObservation) = TeamLossResolver.resolve(observations.toList())
     private fun id(id: String, at: Long, name: String, dex: Int? = null) =
         TeamLossObservation.Identity(id, at, name, dex)
