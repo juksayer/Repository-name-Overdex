@@ -242,6 +242,7 @@ fun BattleOverlay(
     onHalfPositionsChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
     onLayoutStateChanged: (anchoredToBattleHud: Boolean, panelVisible: Boolean) -> Unit = { _, _ -> },
     onJourneyOffsetChanged: (bodyWidths: Float) -> Unit = {},
+    recentRecordText: String? = null,
 ) {
     val requestedMode by DroidballOverlayPresentation.mode.collectAsState()
     val expanded by DroidballOverlayPresentation.expanded.collectAsState()
@@ -365,6 +366,7 @@ fun BattleOverlay(
                 fieldMenuWidthPx,
                 fieldMenuHeightPx,
                 fieldBody.takeIf { journey.fieldOwnsBody },
+                recentRecordText,
             )
         }
     }
@@ -385,6 +387,7 @@ private fun OverlayPanel(
     fieldMenuWidthPx: Int,
     fieldMenuHeightPx: Int,
     fieldBody: (@Composable () -> Unit)?,
+    recentRecordText: String?,
 ) {
     val teamEditingAllowed by DroidballOverlayPresentation.teamEditingAllowed.collectAsState()
     val chargeTextProtected by DroidballOverlayPresentation.chargeTextProtected.collectAsState()
@@ -393,7 +396,7 @@ private fun OverlayPanel(
     val trainerFaints by DroidballOverlayPresentation.trainerReportedFaints.collectAsState()
     if (!isBattleHud) {
         FieldBattleMenu(mode, inferredPlayerTeam, playerTeamConfirmed, configuredPlayerTeam,
-            teamEditingAllowed, fieldMenuWidthPx, fieldMenuHeightPx, fieldBody)
+            teamEditingAllowed, fieldMenuWidthPx, fieldMenuHeightPx, fieldBody, recentRecordText)
         return
     }
     // Match the calibrated opponent badge exactly at every display width.

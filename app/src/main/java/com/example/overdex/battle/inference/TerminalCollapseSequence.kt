@@ -94,3 +94,77 @@ internal object TerminalCollapseSequences {
         return result
     }
 }
+
+internal data class TerminalWhiteCoreSequence(
+    override val startedAt: Long,
+    override val clearedAt: Long,
+    override val evidenceReferences: List<String>,
+) : TerminalFinishSequence
+
+/** A sustained foreground disk followed by two readable clear frames; no KO is implied. */
+internal object TerminalWhiteCoreSequences {
+    fun find(frames: List<TerminalEffectFrame>): List<TerminalWhiteCoreSequence> {
+        data class Run(val first: TerminalEffectFrame, var lastBright: Long, var brightCount: Int,
+            var clearCount: Int = 0, val refs: MutableSet<String> = linkedSetOf())
+        var previous: TerminalParticleSample? = null
+        var run: Run? = null
+        val result = mutableListOf<TerminalWhiteCoreSequence>()
+        for ((at, copies) in frames.groupBy { it.sample.sourceAtNanos }.toSortedMap()) {
+            if (copies.map { it.sample }.distinct().size != 1) { previous = null; run = null; continue }
+            val frame = copies.minBy { it.articleId }
+            val s = frame.sample
+            val old = previous
+            previous = s
+            val reading = s.whiteCore
+            val bounds = s.bounds
+            if ((s.status != "SAMPLED" && s.status != "CLUTTER") || reading == null ||
+                bounds?.size != 4 || s.sourceWidth <= 0 || s.sourceHeight <= 0 ||
+                bounds[0] !in 0 until bounds[2] || bounds[2] > s.sourceWidth ||
+                bounds[1] !in 0 until bounds[3] || bounds[3] > s.sourceHeight) {
+                run = null
+                continue
+            }
+            if (old == null || s.previousSourceAtNanos != old.sourceAtNanos ||
+                at - old.sourceAtNanos !in 1..250_000_000L || bounds != old.bounds ||
+                s.sourceWidth != old.sourceWidth || s.sourceHeight != old.sourceHeight ||
+                s.publicationStream != old.publicationStream ||
+                (s.publicationSequence != null && old.publicationSequence != null &&
+                    s.publicationSequence <= old.publicationSequence)) run = null
+            val core = reading.strongest
+            if (core != null && (core.fraction !in .9..1.0 || !core.x.isFinite() || !core.y.isFinite() ||
+                    core.x < bounds[0] || core.x >= bounds[2] || core.y < bounds[1] || core.y >= bounds[3])) {
+                run = null
+                continue
+            }
+            val active = run
+            val origin = active?.first?.sample?.whiteCore?.strongest
+            val established = active != null && active.brightCount >= 3 &&
+                active.lastBright - active.first.sample.sourceAtNanos >= 100_000_000L
+            val nearOrigin = core != null && origin != null &&
+                hypot(core.x - origin.x, core.y - origin.y) <= s.sourceWidth * .09
+            if (core != null && (!established || nearOrigin)) {
+                if (active == null || !nearOrigin || active.clearCount != 0 ||
+                    at - active.first.sample.sourceAtNanos > 1_500_000_000L) {
+                    run = Run(frame, at, 1, refs = linkedSetOf(frame.articleId))
+                } else {
+                    active.brightCount++
+                    active.lastBright = at
+                    active.refs += frame.articleId
+                }
+            } else if (active != null) {
+                // A separated leftover sparkle is not the sustained foreground core.
+                if (!established || at - active.lastBright > 350_000_000L) {
+                    run = null
+                } else {
+                    active.refs += frame.articleId
+                    if (core == null) active.clearCount++
+                    if (active.clearCount == 2) {
+                        result += TerminalWhiteCoreSequence(active.first.sample.sourceAtNanos, at, active.refs.toList())
+                        run = null
+                    }
+                }
+            }
+        }
+        return result
+    }
+}

@@ -60,6 +60,9 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.asSharedFlow
 import java.util.UUID
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.receiveAsFlow
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -171,15 +174,29 @@ class Match(
     private val rawArticlePublication = RawArticlePublication(realityTimeline::articleForSequence)
     private val announcementInbox = Channel<RealityArticle>(16, BufferOverflow.DROP_OLDEST)
     internal val capturedAnnouncements = announcementInbox.receiveAsFlow()
+    private val protectedAnnouncementInbox = Channel<Unit>(Channel.CONFLATED)
+    internal val protectedAnnouncementWakeups = protectedAnnouncementInbox.receiveAsFlow()
+    internal val protectedAnnouncements = ProtectedAnnouncementFrames()
+    internal val movePublicationBarrier = MovePublicationBarrier {
+        announcementInbox.close()
+        protectedAnnouncementInbox.close()
+    }
+    internal fun hasRecordedResult(): Boolean = recordedEnd != null
+    private val finalizationMutex = Mutex()
+    private var creditsFinalized = false
 
     // Custody already owns the saved crop. This input is only for OCR scheduling.
     // The ledger creates the canonical article with the same ID and its actual publication time.
-    internal fun offerAnnouncementCrop(receipt: TestimonyRecord) {
+    internal fun offerAnnouncementCrop(receipt: TestimonyRecord, rank: TransientTextProbe.Reading? = null) {
         if (receipt.sourceId.id != BattleWitnessContracts.announcementCropCapture.witnessId &&
             receipt.sourceId.id != BattleWitnessContracts.chargedImpactAnnouncementCapture.witnessId) return
         val crop = receipt.payload as? CropCaptured ?: return
         if (crop.cropProvenance.cropName != BattleCropContracts.announcement.cropName) return
-        announcementInbox.trySend(receipt.asRawArticle(recordedAt = 0L))
+        val article = receipt.asRawArticle(recordedAt = 0L)
+        if (receipt.sourceId.id == BattleWitnessContracts.chargedImpactAnnouncementCapture.witnessId &&
+            rank != null && protectedAnnouncements.offer(article, rank)) {
+            protectedAnnouncementInbox.trySend(Unit)
+        } else announcementInbox.trySend(article)
     }
 
     internal fun announcementEvidenceId(receipt: TestimonyRecord): ArticleId =
@@ -222,7 +239,6 @@ class Match(
         com.example.overdex.battle.inference.LiveTeamLossHistory(ActivePokemonSide.OPPONENT, rebuildCounter("hud_faints"), faintHistoryCache),
         realityTimeline::getArticles)
     internal val finishingReviewDiagnostics = processingDiagnostics?.let { com.example.overdex.battle.inference.FinishingReviewDiagnostics() }
-    private val finishingHits = com.example.overdex.battle.inference.LiveFinishingHitResolver(finishingReviewDiagnostics)
 
     private fun broadcastArticle(article: RealityArticle, alreadyAnnounced: Boolean = false) {
         faintSignals.observe(article)
@@ -239,9 +255,16 @@ class Match(
         if (!alreadyAnnounced) _articles.tryEmit(article)
         if (LiveDepartureMoveSoundWitness.isInput(article)) departureAudioWake.tryEmit(Unit)
         preBattleRoute.publish(article)
-        // Raw and inline-derived articles pass this point once, in ledger order.
-        // Publish the link beside its faint without feeding it back through the faint witness.
-        for ((credit, references, source) in finishingHits.accept(article)) {
+    }
+
+    /** Resolve from the complete published ledger, never from a live prefix. */
+    private fun finalizeFinishingCredits(end: RealityArticle) {
+        val finishingHits = com.example.overdex.battle.inference.LiveFinishingHitResolver(finishingReviewDiagnostics)
+        val endAt = end.monotonicTimeNanos ?: return
+        realityTimeline.getArticles().filter { article ->
+            article.matchId == MatchId(matchId) && (article.monotonicTimeNanos ?: Long.MAX_VALUE) <= endAt
+        }.forEach(finishingHits::index)
+        for ((credit, references, source) in finishingHits.resolveCompleted()) {
             val decision = RealityArticle(
                 id = ArticleId(UUID.randomUUID().toString()),
                 perceivedAt = source.perceivedAt,
@@ -569,6 +592,8 @@ class Match(
                 )
                 realityTimeline.append(end)
                 recordedEnd = end
+                movePublicationBarrier.seal()
+                appendMoveGate(end, "PENDING")
                 acceptedChargeCapturePreparation.close()
                 _articles.emit(end)
             }
@@ -736,6 +761,8 @@ class Match(
 
                 processingSpan?.next("raw_publication.timeline_append")
                 if (!outcomePublished) realityTimeline.append(article)
+                if (article.payload == com.example.overdex.battle.custody.MatchRecordStarted && recordedEnd == null)
+                    appendMoveGate(article, "WAITING_FOR_RESULT")
                 processingSpan?.next("raw_publication.hp_timing")
                 // Record the actual append boundary, independently of the HP
                 // reader's delivery/processing/submission clocks. The Timeline
@@ -1281,15 +1308,39 @@ class Match(
     }
 
     /** Include receipts produced by the bounded saved-audio review in the archive snapshot. */
-    suspend fun awaitArchiveEvidencePublished() {
+    suspend fun awaitArchiveEvidencePublished() = finalizationMutex.withLock {
         awaitEvidenceQueueDrained()
-        if (departureAudioWorker?.isActive == true) {
-            val target = realityTimeline.getArticles().size
-            departureAudioWake.tryEmit(Unit)
-            withTimeoutOrNull(5_000L) { departureAudioReviewedThrough.first { it >= target } }
+        val end = recordedEnd
+        val movesDrained = if (end == null || creditsFinalized) false else {
+            movePublicationBarrier.seal()
+            withTimeoutOrNull(12_000L) { movePublicationBarrier.await() } == true
         }
         finalHitRecording?.publishForArchive(this)
         awaitEvidenceQueueDrained()
+        val audioWorker = departureAudioWorker
+        val audioDrained = if (audioWorker != null) {
+            val target = realityTimeline.getArticles().indexOfLast(LiveDepartureMoveSoundWitness::isInput) + 1
+            if (audioWorker.isActive && departureAudioReviewedThrough.value < target) {
+                departureAudioWake.tryEmit(Unit)
+                withTimeoutOrNull(5_000L) { departureAudioReviewedThrough.first { it >= target } }
+            }
+            departureAudioReviewedThrough.value >= target
+        } else true
+        awaitEvidenceQueueDrained()
+        if (end != null && !creditsFinalized) withContext(matchDispatcher) {
+            val ready = movesDrained && audioDrained
+            if (ready) finalizeFinishingCredits(end)
+            // Archive and Replay must distinguish a completed result with pending
+            // recognition from a ledger whose move-producing readers drained.
+            appendMoveGate(end, if (ready) "DRAINED" else "UNRESOLVED")
+            creditsFinalized = true
+        }
+    }
+
+    private fun appendMoveGate(end: RealityArticle, state: String) {
+        realityTimeline.append(end.copy(id = ArticleId(UUID.randomUUID().toString()),
+            sourceId = SourceId(com.example.overdex.battle.archive.MatchEndAttackCredit.GATE_SOURCE),
+            payload = RawTestimony(state), recordedAt = publicationClockMillis(), predecessorIds = listOf(end.id)))
     }
 
     private suspend fun awaitPublicationOf(accepted: List<CustodyRecord>) {
@@ -1310,6 +1361,8 @@ class Match(
      */
     fun release() {
         announcementInbox.cancel()
+        protectedAnnouncementInbox.cancel()
+        protectedAnnouncements.clear()
         rawArticlePublication.close()
         acceptedChargeCapturePreparation.close()
         speciesChecks.stop()

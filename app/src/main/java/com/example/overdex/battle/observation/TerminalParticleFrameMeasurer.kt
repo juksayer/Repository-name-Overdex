@@ -2,10 +2,13 @@ package com.example.overdex.battle.observation
 
 import android.graphics.Bitmap
 import com.example.overdex.battle.custody.TerminalFlashFeature
+import com.example.overdex.battle.custody.TerminalWhiteCore
+import com.example.overdex.battle.custody.TerminalWhiteCoreReading
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.roundToInt
 
 private val BattleCropBounds.width get() = right - left
 private val BattleCropBounds.height get() = bottom - top
@@ -28,6 +31,7 @@ internal data class TerminalParticleFrameMeasurement(
     val cluster: List<TerminalParticlePoint> = emptyList(),
     val flashes: List<TerminalFlashFeature> = emptyList(),
     val appearance: com.example.overdex.battle.custody.TerminalAppearanceMeasurement? = null,
+    val whiteCore: TerminalWhiteCoreReading? = null,
 )
 
 /**
@@ -56,24 +60,30 @@ internal class TerminalParticleFrameMeasurer {
         newestAt = null
     }
 
-    fun measure(bitmap: Bitmap, bounds: BattleCropBounds, sourceAtNanos: Long): TerminalParticleFrameMeasurement =
-        measurePixels(bitmap.width, bitmap.height, bounds, sourceAtNanos) { pixels ->
+    fun measure(bitmap: Bitmap, bounds: BattleCropBounds, sourceAtNanos: Long,
+        scanWhiteCore: Boolean = false): TerminalParticleFrameMeasurement =
+        measurePixels(bitmap.width, bitmap.height, bounds, sourceAtNanos, scanWhiteCore) { pixels ->
             bitmap.getPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
         }
 
     internal fun measure(width: Int, height: Int, bounds: BattleCropBounds, sourceAtNanos: Long,
         pixelAt: (Int, Int) -> Int): TerminalParticleFrameMeasurement =
-        measurePixels(width, height, bounds, sourceAtNanos) { pixels ->
+        measure(width, height, bounds, sourceAtNanos, false, pixelAt)
+
+    internal fun measure(width: Int, height: Int, bounds: BattleCropBounds, sourceAtNanos: Long,
+        scanWhiteCore: Boolean, pixelAt: (Int, Int) -> Int): TerminalParticleFrameMeasurement =
+        measurePixels(width, height, bounds, sourceAtNanos, scanWhiteCore) { pixels ->
             for (y in 0 until bounds.height) for (x in 0 until bounds.width) {
                 pixels[y * bounds.width + x] = pixelAt(bounds.left + x, bounds.top + y)
             }
         }
 
-    private fun measurePixels(width: Int, height: Int, bounds: BattleCropBounds, at: Long,
+    private fun measurePixels(width: Int, height: Int, bounds: BattleCropBounds, at: Long, scanWhiteCore: Boolean,
         read: (IntArray) -> Unit): TerminalParticleFrameMeasurement {
         fun result(status: TerminalParticleReadStatus, oldAt: Long? = null,
-            points: List<TerminalParticlePoint> = emptyList(), flashes: List<TerminalFlashFeature> = emptyList()) =
-            TerminalParticleFrameMeasurement(status, at, oldAt, points, flashes)
+            points: List<TerminalParticlePoint> = emptyList(), flashes: List<TerminalFlashFeature> = emptyList(),
+            whiteCore: TerminalWhiteCoreReading? = null) =
+            TerminalParticleFrameMeasurement(status, at, oldAt, points, flashes, whiteCore = whiteCore)
         if (at >= 0 && newestAt?.let { at <= it } == true) return result(TerminalParticleReadStatus.OLD_FRAME)
         if (at >= 0) newestAt = at
         if (at < 0 || width <= 0 || height <= 0 || bounds.left < 0 || bounds.top < 0 ||
@@ -105,12 +115,15 @@ internal class TerminalParticleFrameMeasurer {
             at - oldAt > MAX_FRAME_GAP_NANOS -> TerminalParticleReadStatus.SOURCE_GAP
             else -> TerminalParticleReadStatus.SAMPLED
         }
+        val whiteCore = if (scanWhiteCore && status == TerminalParticleReadStatus.SAMPLED)
+            measureWhiteCore(nextGeometry) else null
         val measured = if (status == TerminalParticleReadStatus.SAMPLED) findCluster(nextGeometry) else null
         val swap = previous; previous = current; current = swap
         geometry = nextGeometry; previousAt = at
         return result(if (status == TerminalParticleReadStatus.SAMPLED && measured == null)
             TerminalParticleReadStatus.CLUTTER else status,
-            oldAt.takeIf { status == TerminalParticleReadStatus.SAMPLED }, measured?.cluster.orEmpty(), measured?.flashes.orEmpty())
+            oldAt.takeIf { status == TerminalParticleReadStatus.SAMPLED }, measured?.cluster.orEmpty(), measured?.flashes.orEmpty(),
+            whiteCore)
     }
 
     private data class Features(val cluster: List<TerminalParticlePoint>, val flashes: List<TerminalFlashFeature>)
@@ -230,6 +243,53 @@ internal class TerminalParticleFrameMeasurer {
                 cluster.maxOf { it.y } - cluster.minOf { it.y } >= space.width * .04) best = cluster
         }
         return Features(best, flashes)
+    }
+
+    /** Independent of component size: a large burst can contain the whole disk. */
+    private fun measureWhiteCore(space: Geometry): TerminalWhiteCoreReading? {
+        val w = space.bounds.width
+        val h = space.bounds.height
+        val radius = (15.0 * space.width / 544).roundToInt().coerceAtLeast(1)
+        val stride = (radius * 2 / 3).coerceAtLeast(1)
+        // Only the feet neighborhood within the adjustable receiving crop.
+        // Keep the full disk inside this subregion, not just its center.
+        val startX = (w * .10).roundToInt() + radius
+        val endX = (w * .70).roundToInt() - radius
+        val startY = (h * .55).roundToInt() + radius
+        val endY = (h * .95).roundToInt() - radius
+        if (startX >= endX || startY >= endY) return null
+        val candidates = mutableListOf<TerminalWhiteCore>()
+        var brightCenters = 0
+        var testedCenters = 0
+        for (y in startY until endY step stride) for (x in startX until endX step stride) {
+            testedCenters++
+            if (low(current[y * w + x]) < 245) continue
+            brightCenters++
+            val fraction = nearWhiteDiskFraction(x, y, radius, w)
+            if (fraction >= .9) candidates += TerminalWhiteCore(
+                (x + space.bounds.left).toDouble(), (y + space.bounds.top).toDouble(), fraction)
+        }
+        // A broad foreground whiteout cannot establish a localized disk.
+        if (brightCenters > testedCenters / 2) return null
+        if (candidates.isEmpty()) return TerminalWhiteCoreReading()
+        val cx = candidates.map { it.x }.average()
+        val cy = candidates.map { it.y }.average()
+        return TerminalWhiteCoreReading(candidates.maxWithOrNull(
+            compareBy<TerminalWhiteCore> { it.fraction }.thenBy { -kotlin.math.hypot(it.x - cx, it.y - cy) }))
+    }
+
+    /** The grid supplies only complete circles inside the readable region. */
+    private fun nearWhiteDiskFraction(cx: Int, cy: Int, radius: Int, width: Int): Double {
+        var nearWhite = 0
+        var samples = 0
+        for (dy in -radius..radius) {
+            val dx = sqrt((radius * radius - dy * dy).toDouble()).toInt()
+            for (x in cx - dx..cx + dx) {
+                samples++
+                if (low(current[(cy + dy) * width + x]) >= 245) nearWhite++
+            }
+        }
+        return nearWhite.toDouble() / samples
     }
 
     private fun low(color: Int) = minOf(color ushr 16 and 255, color ushr 8 and 255, color and 255)

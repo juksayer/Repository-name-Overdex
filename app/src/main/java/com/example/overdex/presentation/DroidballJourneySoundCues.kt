@@ -91,7 +91,7 @@ class DroidballJourneySoundCues {
         val duration = DroidballChoreography.durationMillis(phase)
         if (elapsed >= duration) return null
         return when (phase) {
-            DroidballJourneyPhase.DEPARTING -> if (elapsed >= duration * 57L / 100L) 0 else null
+            DroidballJourneyPhase.DEPARTING -> if (elapsed >= DroidballChoreography.DEPARTURE_ROLL_AT_MILLIS) 0 else null
             DroidballJourneyPhase.ARRIVING -> when {
                 elapsed < ceilingPercent(duration, 39L) -> 0
                 elapsed >= duration * 85L / 100L -> 1

@@ -66,7 +66,7 @@ internal class TerminalParticleObservationBuffer(
             publication?.streamId, publication?.sequenceNumber, (now() - started).coerceAtLeast(0L),
             reading?.cluster.orEmpty().map { TerminalParticleFeature(it.x, it.y, it.area, it.width, it.height,
                 it.freshFraction, it.haloCoverage, it.haloWeakestQuadrant, it.brightnessFalloff) },
-            reading?.flashes.orEmpty(), reading?.appearance)
+            reading?.flashes.orEmpty(), reading?.appearance, reading?.whiteCore)
         if (samples.size >= BATCH_SIZE || at - samples.first().sourceAtNanos >= BATCH_SPAN_NANOS) flush(false)
         return status
     }

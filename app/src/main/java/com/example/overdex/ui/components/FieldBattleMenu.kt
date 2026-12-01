@@ -48,6 +48,7 @@ internal fun FieldBattleMenu(
     widthPx: Int,
     heightPx: Int,
     droidball: (@Composable () -> Unit)? = null,
+    recentRecordText: String? = null,
 ) {
     val width = with(LocalDensity.current) { widthPx.toDp() }
     val height = with(LocalDensity.current) { heightPx.toDp() }
@@ -64,7 +65,7 @@ internal fun FieldBattleMenu(
     }
     val detail = when {
         ready -> "Start the battle in Pokémon GO. The HUD will appear when the battle is visible."
-        mode == DroidballOverlayMode.RESULT -> "Outcome saved. Ready for the next match."
+        mode == DroidballOverlayMode.RESULT -> "Result observed. Ready for the next match."
         inferredTeam.any { it != null } -> inferredTeam.joinToString(" · ") { it ?: "?" }
         configuredTeam.size == 3 -> configuredTeam.joinToString(" · ")
         mode == DroidballOverlayMode.SEEKING_TEAM_SELECT -> "Keep Choose Your Party visible while your team is read."
@@ -75,7 +76,11 @@ internal fun FieldBattleMenu(
         Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Text(heading, color = FieldMenuInk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text(detail, color = FieldMenuInk, fontSize = 10.sp, lineHeight = 12.sp)
+                if (mode == DroidballOverlayMode.RESULT && recentRecordText != null) {
+                    Text(recentRecordText, color = FieldMenuInk, fontSize = 10.sp, lineHeight = 12.sp)
+                } else {
+                    Text(detail, color = FieldMenuInk, fontSize = 10.sp, lineHeight = 12.sp)
+                }
             }
             // Keep the existing body/control inside the paper. A separate row
             // above it would cover GO's CP restriction and its OCR aperture.
@@ -116,6 +121,10 @@ internal fun FieldBattleMenu(
                 if (mode == DroidballOverlayMode.SEEKING_TEAM_SELECT) {
                     FieldMenuAction("IGNORE SCREEN", Modifier.weight(1f)) {
                         DroidballService.emitSignal(DroidballSignal.IgnoreCurrentScreenRequested)
+                    }
+                } else if (mode == DroidballOverlayMode.RESULT) {
+                    FieldMenuAction("STOP AND RETURN TO OVERDEX", Modifier.weight(1.65f)) {
+                        DroidballService.emitSignal(DroidballSignal.StopAndReturnRequested)
                     }
                 } else {
                     FieldMenuAction("RESTART OBSERVATION", Modifier.weight(1f), teamEditingAllowed) {

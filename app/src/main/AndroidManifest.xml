@@ -76,6 +76,14 @@
             </intent-filter>
         </activity>
 
+            <!-- Screen-share consent from the notification does not bring up the instrument. -->
+        <activity
+            android:name=".battle.observation.DroidballConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.droidballConsent"
+            android:theme="@style/Theme.Overdex.DroidballConsent" />
+
         <receiver
             android:name=".battle.observation.DroidballNotificationReceiver"
             android:exported="false" />

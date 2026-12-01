@@ -16,6 +16,13 @@ internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, proje
         (it.payload as? ArchivedActivePokemonFaintedWitnessed)?.basis == TerminalChargedFaintResolver.BASIS
     }
     private val records = source.mapNotNull { it.terminalFinishRecord() }
+    private val playerShieldRecords = source.mapNotNull { a ->
+        val shield = a.payload as? ArchivedPlayerShieldCountMeasured ?: return@mapNotNull null
+        val at = a.monotonicTimeNanos ?: return@mapNotNull null
+        if (a.sourceId != "PLAYER_SHIELDS_WITNESS" || shield.maximumCount != 2 || shield.visibleCount !in 0..2)
+            return@mapNotNull null
+        TerminalFinishRecord(a.articleId, at, a.sourceId, a.confidence, PlayerShieldCountMeasured(shield.visibleCount))
+    }
     private fun reviewedAudio(recoveredCries: List<ReplayRecoveredCry>, onsetToleranceNanos: Long = 0) =
         recoveredCries.distinct().mapNotNull { cry ->
             val fragment = cry.supportedFragment(unique, onsetToleranceNanos) ?: return@mapNotNull null
@@ -52,7 +59,8 @@ internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, proje
     val finalPlayerHandoffReferences = handoff.singleOrNull { it.basis == DepartureCryFaint.LAST }?.evidenceReferences.orEmpty()
     val handoffDepartureAudioIds = handoff.mapTo(hashSetOf()) { it.sourceArticleId }
 
-    val resolutionsByArticleId = (DepartureCryFaint.resolve(records + audioRecords) + TerminalChargedFaintResolver.resolve(records) + handoff)
+    val resolutionsByArticleId = (DepartureCryFaint.resolve(records + audioRecords) + TerminalChargedFaintResolver.resolve(records + playerShieldRecords) + handoff +
+        ReplayBurstFaint.resolve(records + audioRecords))
         .distinctBy { it.side to TeamLossResolver.speciesKey(it.owner.speciesName) }
         .filterNot { loss -> existing.any { a ->
             (a.payload as? ArchivedActivePokemonFaintedWitnessed)?.let {

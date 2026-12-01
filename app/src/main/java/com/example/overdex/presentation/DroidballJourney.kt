@@ -10,9 +10,11 @@ data class DroidballJourneyState(
     val generation: Long = 0,
     val startedAtNanos: Long = 0,
     val departurePresented: Boolean = false,
+    val audioOnlyDeparture: Boolean = false,
 ) {
     val shellOwnsBody: Boolean get() = when (phase) {
-        DroidballJourneyPhase.DOCKED, DroidballJourneyPhase.DEPARTING, DroidballJourneyPhase.DOCKING -> true
+        DroidballJourneyPhase.DOCKED, DroidballJourneyPhase.DOCKING -> true
+        DroidballJourneyPhase.DEPARTING -> !audioOnlyDeparture
         else -> false
     }
     val fieldOwnsBody: Boolean get() = when (phase) {
@@ -36,10 +38,26 @@ object DroidballJourney {
         move(DroidballJourneyPhase.DEPARTING, now)
         return mutableState.value.generation
     }
+    /** The shade already opened GO's field, so play the departure without a shell renderer. */
+    @Synchronized fun departInField(now: Long = System.nanoTime()) {
+        mutableState.value = DroidballJourneyState(
+            DroidballJourneyPhase.DEPARTING, mutableState.value.generation + 1, now,
+            audioOnlyDeparture = true,
+        )
+    }
+
+    @Synchronized fun fieldDepartureFinished(generation: Long, now: Long = System.nanoTime()) {
+        val current = mutableState.value
+        if (current.generation == generation && current.audioOnlyDeparture &&
+            now - current.startedAtNanos >= DroidballChoreography.DEPARTURE_MILLIS * 1_000_000L) {
+            move(DroidballJourneyPhase.ARRIVING, now)
+        }
+    }
+
     /** Shared by shell instances; duplicate frame timestamps cannot advance twice. */
     @Synchronized fun departureFrame(generation: Long, frameNanos: Long): Long? {
         val current = mutableState.value
-        if (current.generation != generation || current.phase != DroidballJourneyPhase.DEPARTING) return null
+        if (current.generation != generation || current.phase != DroidballJourneyPhase.DEPARTING || current.audioOnlyDeparture) return null
         departureElapsedMillis = departureClock.frameElapsedMillis(frameNanos)
         if (departureElapsedMillis >= DroidballChoreography.DEPARTURE_MILLIS && !current.departurePresented) {
             // Stay DEPARTING until the Activity claims the handoff. Stop/Home still
@@ -68,7 +86,7 @@ object DroidballJourney {
     @Synchronized fun returnToShell(now: Long = System.nanoTime()): Long {
         val phase = mutableState.value.phase
         if (phase in setOf(DroidballJourneyPhase.FIELD, DroidballJourneyPhase.ARRIVING)) move(DroidballJourneyPhase.RETURNING, now)
-        else if (phase !in setOf(DroidballJourneyPhase.DOCKED, DroidballJourneyPhase.DOCKING,
+        else if (mutableState.value.audioOnlyDeparture || phase !in setOf(DroidballJourneyPhase.DOCKED, DroidballJourneyPhase.DOCKING,
                 DroidballJourneyPhase.DEPARTING, DroidballJourneyPhase.RETURNING))
             move(DroidballJourneyPhase.DOCKING, now)
         return mutableState.value.generation

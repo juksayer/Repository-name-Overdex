@@ -8,7 +8,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 
-data class BundledCalibrationSampleLabel(val name: String, val deviceLabel: String)
+data class BundledCalibrationSampleLabel(
+    val name: String,
+    val deviceLabel: String,
+    val tags: Set<String> = emptySet(),
+)
 
 /** Labels describe supplied sources; decoded image headers remain the geometry authority. */
 object BundledCalibrationSampleCatalog {
@@ -25,7 +29,9 @@ object BundledCalibrationSampleCatalog {
             if (!FILE_NAME.matches(file)) return@mapNotNull null
             val name = (entry["name"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
             val device = (entry["deviceLabel"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null
-            file to BundledCalibrationSampleLabel(name, device)
+            val tags = (entry["tags"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
+            file to BundledCalibrationSampleLabel(name, device, tags)
         }.toMap()
     }
 

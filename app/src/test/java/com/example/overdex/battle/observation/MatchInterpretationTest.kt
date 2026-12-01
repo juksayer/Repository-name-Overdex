@@ -216,7 +216,9 @@ class MatchInterpretationTest {
         delay(150)
 
         val articles = timeline.getArticles()
-        assertEquals(2, articles.size)
+        assertEquals(3, articles.size)
+        assertEquals("MATCH_MOVE_PUBLICATION_GATE", articles[2].sourceId.id)
+        assertEquals("PENDING", (articles[2].payload as RawTestimony).data)
 
         // First article: original witness article
         val witnessArticle = articles[0]

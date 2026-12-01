@@ -99,7 +99,8 @@ internal class TerminalParticleWitness(
         lastFrameReceipt = System.nanoTime()
         val status = buffer?.accept(frame.bitmap.width, frame.bitmap.height, bounds, at, wall, frame.publication,
             readable || appearanceReadable, independentAppearanceReadable = appearanceReadable) {
-            val particle = if(readable) pixels.measure(frame.bitmap, requireNotNull(bounds), at) else {
+            val particle = if(readable) pixels.measure(frame.bitmap, requireNotNull(bounds), at,
+                scanWhiteCore = assignment.side == ActivePokemonSide.PLAYER && gate.scanPlayerWhiteCore(at)) else {
                 pixels.reset(); TerminalParticleFrameMeasurement(TerminalParticleReadStatus.UNREADABLE,at)
             }
             val measured = if(appearanceReadable) appearance?.measure(frame.bitmap,appearanceRegions,at) else {

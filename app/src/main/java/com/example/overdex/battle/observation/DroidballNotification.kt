@@ -118,8 +118,8 @@ internal fun buildDroidballNotification(
     )
     val start = PendingIntent.getActivity(
         context, 1,
-        Intent(context, MainActivity::class.java).setAction(DROIDBALL_START_ACTION)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        Intent(context, DroidballConsentActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     fun serviceControl(action: String): PendingIntent = PendingIntent.getBroadcast(
@@ -150,7 +150,7 @@ internal fun buildDroidballNotification(
             DroidballNotificationControl.START -> builder.addAction(0, "Start", start)
             DroidballNotificationControl.STOP -> builder.addAction(0, "Stop", serviceControl(DROIDBALL_STOP_ACTION))
             DroidballNotificationControl.NEXT_MATCH -> builder.addAction(0, "Next match", serviceControl(DROIDBALL_NEXT_ACTION))
-            DroidballNotificationControl.OVERDEX -> builder.addAction(0, "Overdex", openApp)
+            DroidballNotificationControl.OVERDEX -> builder.addAction(0, "Return to Overdex", openApp)
         }
     }
     return builder.build()

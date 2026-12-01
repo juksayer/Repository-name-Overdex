@@ -53,7 +53,10 @@ class ReplayFinishingChargeAssociationTest {
             assertTrue(model.finishingChargeAssociations.none { it.recipientSpeciesName.startsWith("Gourgeist") })
             if (device == "pixel") {
                 assertTrue(model.finishingChargeAssociations.none { it.moveName == "Rock Tomb" })
-                assertEquals(10, model.eventMarkers.count { it.kind == ReplayEventMarkerKind.FAST_MOVE && it.sourceArticleIds.isNotEmpty() })
+                val backed = model.eventMarkers.filter { it.kind == ReplayEventMarkerKind.FAST_MOVE && it.sourceArticleIds.isNotEmpty() }
+                assertEquals(10, backed.count { !it.label.startsWith("Hit observed · ") })
+                val hpHit = backed.single { it.label.startsWith("Hit observed · ") }
+                assertNull(hpHit.finishingAttribution)
             }
             assertEquals(before, MatchArchiveSerializer.serialize(archive))
         }

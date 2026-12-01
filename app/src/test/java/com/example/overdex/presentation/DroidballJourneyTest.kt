@@ -101,6 +101,42 @@ class DroidballJourneyTest {
         assertNull(DroidballJourney.departureFrame(departure, 40))
     }
 
+    @Test fun `shade starts departure audio without showing the shell then enters field normally`() {
+        val startedAt = 10_000_000_000L
+        DroidballJourney.departInField(startedAt)
+        val departure = DroidballJourney.state.value
+        assertTrue(departure.audioOnlyDeparture)
+        assertFalse(departure.shellOwnsBody)
+        assertFalse(departure.fieldOwnsBody)
+        assertNull(DroidballJourney.departureFrame(departure.generation, startedAt))
+        assertFalse(DroidballJourney.departureFinished(departure.generation, startedAt))
+        val sounds = DroidballJourneySoundCues()
+        assertEquals(listOf(DroidballSoundCue.ROLL_START),
+            sounds.frame(departure, DroidballChoreography.DEPARTURE_ROLL_AT_MILLIS))
+        val endsAt = startedAt + DroidballChoreography.DEPARTURE_MILLIS * 1_000_000L
+        DroidballJourney.fieldDepartureFinished(departure.generation, endsAt - 1)
+        assertEquals(departure, DroidballJourney.state.value)
+        DroidballJourney.fieldDepartureFinished(departure.generation, endsAt)
+        val arrival = DroidballJourney.state.value
+        assertEquals(DroidballJourneyPhase.ARRIVING, arrival.phase)
+        assertTrue(arrival.fieldOwnsBody)
+        assertFalse(arrival.shellOwnsBody)
+        assertEquals(listOf(DroidballSoundCue.ROLL_STOP), sounds.phaseChanged(arrival))
+        assertEquals(listOf(DroidballSoundCue.ROLL_START), sounds.frame(arrival, 0))
+    }
+
+    @Test fun `stop or explicit return prevents stale shade departure from showing field overlay`() {
+        for (stop in listOf(true, false)) {
+            DroidballJourney.departInField(10)
+            val generation = DroidballJourney.state.value.generation
+            if (stop) DroidballJourney.stopped(false, 12) else DroidballJourney.returnToShell(12)
+            val afterUserAction = DroidballJourney.state.value
+            DroidballJourney.fieldDepartureFinished(generation, 20_000_000_000L)
+            assertEquals(afterUserAction, DroidballJourney.state.value)
+            assertFalse(afterUserAction.fieldOwnsBody)
+        }
+    }
+
     private fun presentDeparture(generation: Long) {
         for (millis in 0L..DroidballChoreography.DEPARTURE_MILLIS step 16L) {
             DroidballJourney.departureFrame(generation, millis * 1_000_000L)

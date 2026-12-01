@@ -100,6 +100,7 @@ internal object TerminalChargedFaintResolver {
         val batches = rows.filter { r -> r.source == "TERMINAL_PARTICLE_WITNESS" &&
             (r.payload as? TerminalParticleObservations)?.requestedRecipient == side }
         val resolved = mutableListOf<TerminalChargedFaintResolution>()
+        val whiteCoreResolved = mutableListOf<TerminalChargedFaintResolution>()
         for ((phase, sourceBatches) in batches.groupBy { (it.payload as TerminalParticleObservations).phaseAtNanos }) {
             val frames = sourceBatches.flatMap { r ->
                 val p = r.payload as TerminalParticleObservations
@@ -107,6 +108,8 @@ internal object TerminalChargedFaintResolver {
                     it.sourceAtNanos <= outcome.at }.map { TerminalEffectFrame(r.id, it) }
             }
             val ordinary = TerminalCollapseSequences.find(frames)
+            val whiteCore = if (side == ActivePokemonSide.PLAYER)
+                TerminalWhiteCoreSequences.find(frames) else emptyList()
             val barSupport = eligible.filter { it.at >= phase && it.source == "COMPLETE_${side.name}_HP_BAR_FRAME_WITNESS" &&
                 (it.payload as? CompleteHpBarObserved)?.side == side }
             val colorPairs = barSupport.mapNotNull { orange ->
@@ -134,7 +137,7 @@ internal object TerminalChargedFaintResolver {
             val supported = if (ordinary.isEmpty() && colorPairs.isNotEmpty()) TerminalCollapseSequences.find(frames) { sample, core ->
                 colorPairs.any { supportsCore(it, sample, core) }
             } else emptyList()
-            val sequences: List<TerminalFinishSequence> = ordinary + supported +
+            val sequences: List<TerminalFinishSequence> = ordinary + supported + whiteCore +
                 if (side == ActivePokemonSide.PLAYER) TerminalAppearanceSequences.find(frames) else emptyList()
             for (sequence in sequences) {
                 if (outcome.at - sequence.clearedAt !in 0..20_000_000_000L) continue
@@ -220,7 +223,17 @@ internal object TerminalChargedFaintResolver {
                         else -> false
                     }
                 }
-                if (invalidated || colorProof?.let { proof -> barSupport.any {
+                val playerShieldSpent = if (sequence in whiteCore) {
+                    val shields = eligible.filter {
+                        it.source == "PLAYER_SHIELDS_WITNESS" && (it.payload as? PlayerShieldCountMeasured)?.maximumCount == 2
+                    }
+                    shields.zipWithNext().any { (before, after) ->
+                        after.at > before.at && after.at in charge.at..outcome.at &&
+                            (after.payload as PlayerShieldCountMeasured).visibleCount <
+                            (before.payload as PlayerShieldCountMeasured).visibleCount
+                    }
+                } else false
+                if (invalidated || playerShieldSpent || colorProof?.let { proof -> barSupport.any {
                         it.at > proof.second.at && (it.payload as CompleteHpBarObserved).liveColumns > 0
                     } } == true) continue
                 // A later independent positive frame with a fresh same-species badge
@@ -233,7 +246,8 @@ internal object TerminalChargedFaintResolver {
                                     TeamLossResolver.speciesKey(it.speciesName) == ownerKey } == true }
                     }) continue
                 val sourceId = frames.lastOrNull { it.sample.sourceAtNanos == sequence.clearedAt }?.articleId ?: continue
-                resolved += TerminalChargedFaintResolution(side,
+                val target = if (sequence in whiteCore) whiteCoreResolved else resolved
+                target += TerminalChargedFaintResolution(side,
                     TeamLossCandidate(ownerRow.id, ownerRow.at, owner.speciesName, owner.speciesId),
                     sequence.clearedAt, sourceId,
                     (sequence.evidenceReferences + chargeSupport.map { it.id } +
@@ -242,7 +256,10 @@ internal object TerminalChargedFaintResolver {
             }
         }
         // Two separate candidate departures before the result leave timing ambiguous.
-        return resolved.distinctBy { it.atNanos }.singleOrNull()?.let(::listOf).orEmpty()
+        // One departure can produce multiple clocks (body vs. bright core).
+        // Preserve established resolution and ambiguity rules when old evidence is sufficient.
+        return resolved.ifEmpty { whiteCoreResolved }.distinctBy { it.atNanos }
+            .singleOrNull()?.let(::listOf).orEmpty()
     }
 }
 
@@ -285,7 +302,9 @@ internal class LiveTerminalChargedFaintHistory(private val side: ActivePokemonSi
         val at = a.monotonicTimeNanos ?: return false
         if (matchId != null && a.matchId?.value != matchId) return false
         if (a.matchId != null) matchId = a.matchId.value
-        if (!TerminalChargedFaintResolver.relevant(a.payload, a.sourceId.id)) return false
+        val playerShield = side == ActivePokemonSide.PLAYER && a.payload is PlayerShieldCountMeasured &&
+            a.sourceId.id == "PLAYER_SHIELDS_WITNESS"
+        if (!playerShield && !TerminalChargedFaintResolver.relevant(a.payload, a.sourceId.id)) return false
         val r = TerminalFinishRecord(a.id.value, at, a.sourceId.id, a.confidence, a.payload)
         if (rows[r.id] == r) return false
         rows[r.id]?.let { conflicts += it }
@@ -331,7 +350,8 @@ internal class LiveTerminalChargedFaintHistory(private val side: ActivePokemonSi
         val input = rows.values.toList() + conflicts
         val compute = {
             onRebuild?.invoke("terminal_charge_${side.name}", input.size)
-            (DepartureCryFaint.resolve(input) + TerminalChargedFaintResolver.resolve(input)).filter { it.side == side }
+            (DepartureCryFaint.resolve(input.filterNot { it.payload is PlayerShieldCountMeasured }) +
+                TerminalChargedFaintResolver.resolve(input)).filter { it.side == side }
                 .distinctBy { TeamLossResolver.speciesKey(it.owner.speciesName) }
         }
         val next = cache?.terminal(side, input, compute) ?: compute()

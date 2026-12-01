@@ -88,6 +88,95 @@ class PersistedAnnouncementWitnessTest {
         }
     }
 
+    @Test fun `protected impact frame survives ordinary ingress overflow and keeps original evidence clock`() = runBlocking {
+        val custody = InMemoryTestimonyCustody()
+        val timeline = InMemoryRealityTimeline()
+        val match = Match("protected-announcement-test", custody = custody, realityTimeline = timeline,
+            pokemonKnowledge = FakePokemonKnowledge())
+        val at = System.nanoTime() - 3_000_000_000L
+        fun deliver(label: String, millis: Long, paired: Boolean, rank: TransientTextProbe.Reading? = null) {
+            val capture = if (paired) BattleWitnessContracts.chargedImpactAnnouncementCapture
+                else BattleWitnessContracts.announcementCropCapture
+            val record = custody.submitTestimony(SourceId(capture.witnessId),
+                CropCaptured(CropArtifactReference("artifacts/crops/$label.png", "a".repeat(64), 1),
+                    BattleCropProvenance("AnnouncementCrop", 672, 1493, BattleCropBounds(50, 318, 622, 375))),
+                1000L + millis, null, emptyList(), at + millis * 1_000_000)
+            match.offerAnnouncementCrop(record, rank)
+        }
+        val reader = ControlledReader(read = {
+            listOf(text(if (it.label() == "hydro-clearer") "Vaporeon used Hydro Pump!" else ""))
+        })
+        val witness = PersistedAnnouncementWitness(reader, directCapture = true)
+        try {
+            fun rank(signature: Long, score: Float) = TransientTextProbe.Reading(score, true, signature,
+                TransientTextProbe.PixelBounds(74, 16, 488, 46))
+            deliver("hydro-first", 0, true, rank(1, .89f))
+            deliver("hydro-clearer", 1235, true, rank(2, .96f))
+            repeat(32) { deliver("blank-$it", 1300L + it * 5, false) }
+            witness.start(match)
+            reader.request().admit.complete(Unit)
+            await { custody.getRecords().filterIsInstance<TestimonyRecord>()
+                .any { it.sourceId.id == "ANNOUNCEMENT_WITNESS" } }
+            withTimeout(5_000) { match.awaitAcceptedEvidencePublished() }
+            assertEquals("hydro-clearer", reader.reads.single().label())
+            val accepted = timeline.getArticles().single { it.sourceId.id == "ANNOUNCEMENT_WITNESS" }
+            assertEquals("Vaporeon used Hydro Pump!", (accepted.payload as RawTestimony).data)
+            assertEquals(at + 1_235_000_000L, accepted.monotonicTimeNanos)
+            assertEquals(2235L, accepted.perceivedAt)
+            val crop = timeline.getArticles().single { it.id.value == accepted.evidenceReferences!!.first() }
+            assertEquals("hydro-clearer", crop.label())
+            val latency = timeline.getArticles().single { it.sourceId.id == "ANNOUNCEMENT_WITNESS_LATENCY" }
+            assertTrue((latency.payload as RawTestimony).data.toString().contains("selection=PROTECTED_CHARGED_BANNER"))
+        } finally {
+            witness.stop()
+            match.release()
+        }
+    }
+
+    @Test fun `real result waits for the previously admitted announcement before sealing credit`() = runBlocking {
+        val custody = InMemoryTestimonyCustody()
+        val timeline = InMemoryRealityTimeline()
+        val match = Match("credit-drain-announcements", custody = custody, realityTimeline = timeline,
+            pokemonKnowledge = FakePokemonKnowledge())
+        val reader = ControlledReader(read = { listOf(text("Vaporeon used Hydro Pump!")) })
+        val witness = PersistedAnnouncementWitness(reader, directCapture = true)
+        val at = System.nanoTime() - 1_000_000_000L
+        val gate = "MATCH_MOVE_PUBLICATION_GATE"
+        try {
+            witness.start(match)
+            val record = custody.submitTestimony(SourceId(BattleWitnessContracts.announcementCropCapture.witnessId),
+                CropCaptured(CropArtifactReference("artifacts/crops/hydro.png", "a".repeat(64), 1),
+                    BattleCropProvenance("AnnouncementCrop", 672, 1493, BattleCropBounds(50, 318, 622, 375))),
+                2000L, null, emptyList(), at)
+            match.offerAnnouncementCrop(record)
+            val read = reader.request()
+            match.awaitArchiveEvidencePublished()
+            assertTrue(timeline.getArticles().none { it.sourceId.id == gate || it.sourceId.id == "FINISHING_HIT_INTERPRETER" })
+
+            custody.submitTestimony(SourceId("YOU_WIN_WITNESS"), RawTestimony("YOU WIN!"),
+                2500L, null, emptyList(), at + 500_000_000L)
+            await { timeline.getArticles().any { it.sourceId.id == gate } }
+            assertFalse(match.movePublicationBarrier.beginCapture())
+            val archive = launch { match.awaitArchiveEvidencePublished() }
+            assertFalse(archive.isCompleted)
+            assertEquals(listOf("PENDING"), timeline.getArticles().filter { it.sourceId.id == gate }
+                .map { (it.payload as RawTestimony).data })
+            // Detaching the Match at a session boundary must not cancel the old reader.
+            witness.stop()
+            read.admit.complete(Unit)
+            withTimeout(5_000) { archive.join() }
+            val rows = timeline.getArticles()
+            val named = rows.indexOfFirst { it.sourceId.id == "ANNOUNCEMENT_WITNESS" }
+            val complete = rows.indexOfLast { it.sourceId.id == gate }
+            assertTrue(named in 0 until complete)
+            assertEquals(at, rows[named].monotonicTimeNanos)
+            assertEquals("DRAINED", (rows[complete].payload as RawTestimony).data)
+        } finally {
+            witness.stop()
+            match.release()
+        }
+    }
+
     @Test fun `only a complete named move terminates a noisy banner at its exclamation mark`() {
         val names = setOf("shadow ball")
         val banner = "X!X used Shadow Ball!"

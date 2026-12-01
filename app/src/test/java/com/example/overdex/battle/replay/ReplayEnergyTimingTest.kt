@@ -110,6 +110,20 @@ class ReplayEnergyTimingTest {
         assertNull(track.stateAt("OPPONENT", "Sealeo", 4_000_000_000))
     }
 
+    @Test fun `over-cap gain is discarded and is not restored when spending`() {
+        val hits = (1..5).map { witness("hit-$it", it.toDouble()).copy(supportedReferenceGain = 19) } +
+            listOf(witness("cap", 6.0), witness("overflow", 7.0), witness("after-spend", 9.0))
+                .map { it.copy(supportedReferenceGain = 20) }
+        val spend = event("charge", 8.0, ArchivedChargedMoveEnergySpent("OPPONENT", "Sealeo", "Test Charge", 35, "TEST"))
+        val track = ReplayEnergyTrack(listOf(spend), { _, _ -> ReplayCombatant("Sealeo", 364, 0) }, ReplayFastMoveSchedule.build(hits))
+        fun at(s: Int) = track.stateAt("OPPONENT", "Sealeo", s * 1_000_000_000L)
+        assertEquals(ReplayEnergyState(95, 95, 0), at(5))
+        assertEquals(ReplayEnergyState(100, 100, 0), at(6))
+        assertEquals(ReplayEnergyState(100, 100, 0), at(7))
+        assertEquals(ReplayEnergyState(65, 100, 35), at(8))
+        assertEquals(ReplayEnergyState(85, 120, 35), at(9))
+    }
+
     @Test fun `legacy aggregates remain testimony but cannot supply an unbounded balance`() {
         val record = event("aggregate", 1.0, ArchivedFastMoveEnergyDerived("OPPONENT", "Powder Snow", 20, 8, 160, "LEGACY"))
         val track = ReplayEnergyTrack(listOf(record), { _, _ -> ReplayCombatant("Sealeo", 364, 0) }, emptyList())

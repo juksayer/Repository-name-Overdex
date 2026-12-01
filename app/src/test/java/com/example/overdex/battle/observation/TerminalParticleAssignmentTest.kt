@@ -109,6 +109,70 @@ class TerminalParticleAssignmentTest {
         assertNull(gate.particleAssignment())
     }
 
+    @Test fun `player white core arms at charge impact but own verified fast use stops it`() {
+        gate.prepare(cue(AcceptedChargeCaptureCueKind.ATTACK_INCOMING))
+        assertFalse(gate.scanPlayerWhiteCore(clock))
+        clock += second
+        gate.observe(article(ChargeMoveUsedAnnounced))
+        val impact = clock
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        clock += second
+        val use = FastMoveUseObserved("use", player, opponent, evidenceKinds = listOf("HP_DAMAGE_TICK"))
+        gate.observe(article(use, impact - 1).copy(sourceId = SourceId("FAST_MOVE_USE_INTERPRETER")))
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        gate.observe(article(use.copy(evidenceKinds = listOf("ACTOR_MOTION"))).copy(sourceId = SourceId("FAST_MOVE_USE_INTERPRETER")))
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        gate.observe(article(use).copy(sourceId = SourceId("FAST_MOVE_USE_INTERPRETER")))
+        assertFalse(gate.scanPlayerWhiteCore(clock))
+        assertNotNull("Existing charge measurements remain independent", gate.particleAssignment())
+        clock += second
+        gate.observe(article(ChargedMoveEnergySpent(opponent, "Jumpluff", "Aerial Ace", 45,
+            "ANNOUNCED_NAMED_CHARGED_MOVE_AND_REFERENCE_ENERGY_COST")).copy(sourceId = SourceId("CHARGED_MOVE_ANNOUNCEMENT_INTERPRETER")))
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+    }
+
+    @Test fun `native shield decrement and new player appearance close independent low hp attention`() {
+        fun shield(count: Int) = gate.observe(article(PlayerShieldCountMeasured(count)).copy(sourceId = SourceId("PLAYER_SHIELDS_WITNESS")))
+        shield(2)
+        clock += second
+        gate.observe(article(ActiveHpBarMeasured(player, 0, 0, 100, 10, .12f)))
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        clock += 100_000_000
+        shield(2)
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        clock += 100_000_000
+        shield(1)
+        assertFalse(gate.scanPlayerWhiteCore(clock))
+        clock += 100_000_000
+        gate.observe(article(FastMoveUseObserved("incoming", opponent, player, evidenceKinds = listOf("HP_DAMAGE_TICK"))))
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        clock += 100_000_000
+        gate.observe(article(ActivePokemonSpeciesWitnessed(player, "New", appearanceStartedAtNanos = clock)))
+        assertFalse(gate.scanPlayerWhiteCore(clock))
+    }
+
+    @Test fun `orange opens once and a performed player charge closes it until a fresh orange transition`() {
+        fun color(live: Int, damage: Int, status: String) = gate.observe(article(CompleteHpBarObserved(
+            player, 0, 0, 100, 10, 544, 1136, 100, live, damage, status, null, null, 185f, null
+        )).copy(sourceId = SourceId("COMPLETE_PLAYER_HP_BAR_FRAME_WITNESS")))
+        color(0, 20, "DAMAGE_COLOR")
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        clock += 100_000_000
+        gate.observe(article(ChargedMoveEnergySpent(player, "Gourgeist", "Seed Bomb", 45,
+            "ANNOUNCED_NAMED_CHARGED_MOVE_AND_REFERENCE_ENERGY_COST")).copy(sourceId = SourceId("CHARGED_MOVE_ANNOUNCEMENT_INTERPRETER")))
+        assertFalse(gate.scanPlayerWhiteCore(clock))
+        clock += 100_000_000
+        color(0, 20, "SUSTAINED_DAMAGE_COLOR")
+        assertFalse(gate.scanPlayerWhiteCore(clock))
+        clock += 100_000_000
+        color(30, 0, "LIVE_COLOR")
+        clock += 100_000_000
+        color(0, 15, "DAMAGE_COLOR")
+        assertTrue(gate.scanPlayerWhiteCore(clock))
+        clock += TerminalVisualCaptureGate.WINDOW_NANOS
+        assertFalse(gate.scanPlayerWhiteCore(clock))
+    }
+
     @Test fun `departure opens only the bounded particle window outside a charge`() {
         gate.request(opponent, TerminalVisualTrigger.DEPARTURE, clock, listOf("departure"))
         assertNotNull(gate.captureWindow(opponent))

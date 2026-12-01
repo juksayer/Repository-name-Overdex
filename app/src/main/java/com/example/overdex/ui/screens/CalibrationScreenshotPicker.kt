@@ -56,16 +56,20 @@ internal fun CalibrationScreenshotPicker(
     screenHeight: Int,
     onChoose: (String) -> Unit,
     onDismiss: () -> Unit,
+    allSamples: List<CalibrationSample> = samples,
+    showSuggestedLabel: Boolean = false,
 ) {
-    var highlightedId by remember { mutableStateOf(selectedId ?: samples.firstOrNull()?.reference?.id) }
-    LaunchedEffect(samples.map { it.reference.id }) {
-        if (samples.none { it.reference.id == highlightedId }) {
-            highlightedId = samples.firstOrNull { it.reference.id == selectedId }?.reference?.id
-                ?: samples.firstOrNull()?.reference?.id
+    var showingAll by remember { mutableStateOf(false) }
+    val visibleSamples = if (showingAll) allSamples else samples
+    var highlightedId by remember { mutableStateOf(selectedId ?: visibleSamples.firstOrNull()?.reference?.id) }
+    LaunchedEffect(visibleSamples.map { it.reference.id }) {
+        if (visibleSamples.none { it.reference.id == highlightedId }) {
+            highlightedId = visibleSamples.firstOrNull { it.reference.id == selectedId }?.reference?.id
+                ?: visibleSamples.firstOrNull()?.reference?.id
         }
     }
-    val highlightedIndex = samples.indexOfFirst { it.reference.id == highlightedId }
-    val highlighted = samples.getOrNull(highlightedIndex)
+    val highlightedIndex = visibleSamples.indexOfFirst { it.reference.id == highlightedId }
+    val highlighted = visibleSamples.getOrNull(highlightedIndex)
     // Each highlight owns its readiness; a late callback for a retired image cannot enable Use.
     var highlightedReady by remember(highlighted?.reference?.id, highlighted?.imageModel) { mutableStateOf(false) }
 
@@ -77,7 +81,19 @@ internal fun CalibrationScreenshotPicker(
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("CHOOSE SCREENSHOT", color = TerminalGreen, fontSize = 17.sp)
-                Text("Preview a picture, then use it for calibration.", color = TerminalGreen, fontSize = 12.sp)
+                if (samples != allSamples) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(when {
+                            showingAll -> "All screenshots"
+                            showSuggestedLabel -> "Suggested for this crop"
+                            else -> "Current screen filter"
+                        }, color = TerminalGreen, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showingAll = !showingAll },
+                            modifier = Modifier.testTag("calibration-screenshot-show-all")) {
+                            Text(if (showingAll) "SHOW FILTERED" else "SHOW ALL", color = TerminalGreen)
+                        }
+                    }
+                }
                 BoxWithConstraints(Modifier.weight(1f)) {
                     val previewHeight = (maxHeight * .42f).coerceIn(80.dp, 260.dp)
                     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -112,21 +128,21 @@ internal fun CalibrationScreenshotPicker(
                         }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             TextButton(enabled = highlightedIndex > 0,
-                                onClick = { highlightedId = samples[highlightedIndex - 1].reference.id },
+                                onClick = { highlightedId = visibleSamples[highlightedIndex - 1].reference.id },
                                 modifier = Modifier.testTag("calibration-screenshot-previous")) {
                                 Text("PREVIOUS", color = TerminalGreen)
                             }
-                            Text(if (highlighted == null) "0 / 0" else "${highlightedIndex + 1} / ${samples.size}",
+                            Text(if (highlighted == null) "0 / 0" else "${highlightedIndex + 1} / ${visibleSamples.size}",
                                 color = TerminalGreen, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                            TextButton(enabled = highlightedIndex >= 0 && highlightedIndex < samples.lastIndex,
-                                onClick = { highlightedId = samples[highlightedIndex + 1].reference.id },
+                            TextButton(enabled = highlightedIndex >= 0 && highlightedIndex < visibleSamples.lastIndex,
+                                onClick = { highlightedId = visibleSamples[highlightedIndex + 1].reference.id },
                                 modifier = Modifier.testTag("calibration-screenshot-next")) {
                                 Text("NEXT", color = TerminalGreen)
                             }
                         }
                         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("calibration-screenshot-list"),
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            items(samples, key = { it.reference.id }) { sample ->
+                            items(visibleSamples, key = { it.reference.id }) { sample ->
                                 ScreenshotRow(sample, sample.reference.id == highlightedId) {
                                     highlightedId = sample.reference.id
                                 }

@@ -16,6 +16,15 @@ internal class ReplayRhythmHp(
     evidence: ReplayHpEvidence,
     supported: List<ReplayFastMoveCycle> = emptyList(),
 ) {
+    private val hpSourceIds = articles.asSequence().mapNotNull { row ->
+        val side = when (val p = row.payload) {
+            is ArchivedActiveHpBarMeasured -> p.side
+            is ArchivedCompleteHpBarObserved -> p.side
+            else -> return@mapNotNull null
+        }
+        if (row.monotonicTimeNanos == null || ChargedImpactHpSource.matches(row.sourceId)) return@mapNotNull null
+        (side to row.monotonicTimeNanos) to row.articleId
+    }.groupBy({ it.first }, { it.second })
     private val samples = mutableMapOf<String, TreeMap<Long, ArchivedActiveHpBarMeasured>>()
     private val profiles = mutableMapOf<String, TreeMap<Long, ArchivedCompleteHpBarObserved>>()
     private val unusableProfiles = mutableMapOf<String, MutableSet<Long>>()
@@ -104,7 +113,7 @@ internal class ReplayRhythmHp(
     }
 
     /** One positive, source-timed orange edge replaces two decorations only if two ordinary hits could not fit. */
-    fun oneReception(anchor: ReplayFastMoveCycle, first: Long, second: Long, from: Long, until: Long): Long? {
+    fun oneReception(anchor: ReplayFastMoveCycle, first: Long, second: Long, from: Long, until: Long): ReplayRhythmReception? {
         val duration = anchor.witness.durationNanos ?: return null
         if (second - first != duration || duration <= 0) return null
         val recipient = if (anchor.witness.side == "PLAYER") "OPPONENT" else "PLAYER"
@@ -144,7 +153,8 @@ internal class ReplayRhythmHp(
         val minLoss = minMeasuredLoss(anchor, bars, measuredFrom, before.key) ?: return null
         val observed = lossColumns.toFloat() / width
         if (minLoss > observed + error || 2 * minLoss <= observed + error) return null
-        return edge.key
+        return ReplayRhythmReception(edge.key,
+            listOf(before.key, edge.key, after.key).flatMap { hpSourceIds[recipient to it].orEmpty() }.toSet())
     }
 
     private fun minMeasuredLoss(anchor: ReplayFastMoveCycle, bars: TreeMap<Long, ArchivedActiveHpBarMeasured>,

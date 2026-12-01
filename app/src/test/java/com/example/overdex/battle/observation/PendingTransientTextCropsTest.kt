@@ -314,6 +314,30 @@ class PendingTransientTextCropsTest {
         assertEquals(listOf("ordinary-text", "newer-blank"), drain(queue, 400).map { it.article.id.value })
     }
 
+    @Test fun `protected queue is bounded and ordinary fallback stays available on overflow`() {
+        val reserve = ProtectedAnnouncementFrames()
+        val read1 = article("first", 200)
+        val read2 = article("second", 2300)
+        assertTrue(reserve.offer(read1, text(1)))
+        assertTrue(reserve.offer(read2, text(2)))
+        assertFalse(reserve.offer(article("overflow", 4400), text(3)))
+        assertFalse(reserve.offer(article("blank", 4500), blank()))
+        assertSame(read1, reserve.select(4500 * MS))
+        assertSame(read2, reserve.select(4500 * MS))
+        assertNull(reserve.select(4500 * MS))
+        assertTrue(reserve.offer(article("stale", 6000), text(4)))
+        assertNull(reserve.select(16_001 * MS))
+    }
+
+    @Test fun `exact source duplicate cannot take a second native turn`() {
+        val queue = PendingTransientTextCrops()
+        val ordinary = article("ordinary", 200)
+        queue.offer(ordinary, text(1))
+        queue.discardSourceTime(200 * MS)
+        assertFalse(queue.canOffer(ordinary))
+        assertNull(queue.select(300 * MS))
+    }
+
     private fun drain(queue: PendingTransientTextCrops, nowMillis: Long): List<PendingTransientTextCrops.Selection> =
         buildList { while (true) add(queue.select(nowMillis * MS) ?: break) }
 

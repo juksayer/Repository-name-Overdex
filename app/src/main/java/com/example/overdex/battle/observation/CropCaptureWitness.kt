@@ -87,30 +87,39 @@ class CropCaptureWitness(
                         frame.capturedAtMonotonicTimeNanos - lastSampledAtNanos < captureIntervalNanos
                     ) return@supplyFrames
                     lastSampledAtNanos = frame.capturedAtMonotonicTimeNanos
-                    val activeCalibration = calibrationProvider()
-                    val primary = resolve(contract, activeCalibration, frame, ::reportAvailability)
-                    val companion = companionCrop?.let { resolve(it, activeCalibration, frame) }
+                    val tracksMoves = contract.crop == BattleCropContracts.announcement ||
+                        companionCrop?.crop == BattleCropContracts.announcement
+                    if (tracksMoves && !match.movePublicationBarrier.beginCapture()) return@supplyFrames
+                    var finished = false
                     try {
-                        if (onAnnouncementPixels != null) {
-                            val strip = if (contract.crop == BattleCropContracts.announcement) primary
-                                else companion.takeIf { companionCrop?.crop == BattleCropContracts.announcement }
-                            if (strip != null) try {
-                                onAnnouncementPixels.invoke(strip, frame.capturedAtMonotonicTimeNanos,
-                                    strip.provenance.overlayBounds(frame.overlayRegion))
-                            } catch (failure: RuntimeException) {
-                                Log.w("CropCapture", "Announcement preview unavailable", failure)
+                        val activeCalibration = calibrationProvider()
+                        val primary = resolve(contract, activeCalibration, frame, ::reportAvailability)
+                        val companion = companionCrop?.let { resolve(it, activeCalibration, frame) }
+                        try {
+                            if (onAnnouncementPixels != null) {
+                                val strip = if (contract.crop == BattleCropContracts.announcement) primary
+                                    else companion.takeIf { companionCrop?.crop == BattleCropContracts.announcement }
+                                if (strip != null) try {
+                                    onAnnouncementPixels.invoke(strip, frame.capturedAtMonotonicTimeNanos,
+                                        strip.provenance.overlayBounds(frame.overlayRegion))
+                                } catch (failure: RuntimeException) {
+                                    Log.w("CropCapture", "Announcement preview unavailable", failure)
+                                }
                             }
-                        }
-                        if (primary != null) {
-                            capture(match, frame, contract, primary, preserveCompleteFrame, onCaptured)
-                            opponentBallBaseline?.invoke(primary, frame.capturedAtMonotonicTimeNanos)?.let { before ->
-                                captureChangedOpponentBalls(match, frame, activeCalibration, before)
+                            if (primary != null) {
+                                capture(match, frame, contract, primary, preserveCompleteFrame, onCaptured)
+                                opponentBallBaseline?.invoke(primary, frame.capturedAtMonotonicTimeNanos)?.let { before ->
+                                    captureChangedOpponentBalls(match, frame, activeCalibration, before)
+                                }
                             }
+                            if (companion != null) capture(match, frame, requireNotNull(companionCrop), companion, false, null)
+                        } finally {
+                            primary?.bitmap?.recycle()
+                            companion?.bitmap?.recycle()
                         }
-                        if (companion != null) capture(match, frame, requireNotNull(companionCrop), companion, false, null)
+                        finished = true
                     } finally {
-                        primary?.bitmap?.recycle()
-                        companion?.bitmap?.recycle()
+                        if (tracksMoves) match.movePublicationBarrier.endCapture(finished)
                     }
                 }
             }
@@ -173,7 +182,19 @@ class CropCaptureWitness(
                 evidenceReferences = emptyList(),
                 monotonicTimeNanos = frame.capturedAtMonotonicTimeNanos,
             )
-            if (contract.crop == BattleCropContracts.announcement) match.offerAnnouncementCrop(receipt)
+            if (contract.crop == BattleCropContracts.announcement) {
+                val rank = if (contract == BattleWitnessContracts.chargedImpactAnnouncementCapture) try {
+                    resolved.withOcrPixels {
+                        readTransientTextPixels(it, testimony.overlayBounds, brightGlyphsOnly = true)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: RuntimeException) {
+                    Log.w("CropCapture", "Charged banner ranking unavailable; using ordinary delivery", error)
+                    null
+                } else null
+                match.offerAnnouncementCrop(receipt, rank)
+            }
             onCaptured?.invoke(testimony, frame.capturedAtWallTimeMillis, frame.capturedAtMonotonicTimeNanos)
         } catch (cancelled: CancellationException) {
             throw cancelled

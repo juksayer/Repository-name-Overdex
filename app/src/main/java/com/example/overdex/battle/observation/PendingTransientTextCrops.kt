@@ -163,6 +163,18 @@ internal class PendingTransientTextCrops(
         } else if (selection.episode != null && episode?.id == selection.episode) episode = null
     }
 
+    /** A preserved paired crop already received this original source frame's read. */
+    @Synchronized
+    fun discardSourceTime(at: Long) {
+        recentSourceTimes += at
+        if (recentSourceTimes.size > RECENT_SOURCE_LIMIT) recentSourceTimes.remove(recentSourceTimes.first())
+        val removed = candidates.filter { it.article.monotonicTimeNanos == at }
+        candidates.removeAll(removed.toSet())
+        if (removed.any { it.episode != null && it.episode == episode?.id }) episode = null
+        if (latest?.article?.monotonicTimeNanos == at) latest = null
+        if (retry?.article?.monotonicTimeNanos == at) retry = null
+    }
+
     @Synchronized
     fun clear() { candidates.clear(); latest = null; episode = null; inFlight = null; retry = null }
 

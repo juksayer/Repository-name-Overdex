@@ -1,6 +1,7 @@
 package com.example.overdex.battle.observation
 
 import com.example.overdex.battle.custody.*
+import com.example.overdex.battle.inference.FastMoveUseEvidence
 import com.example.overdex.battle.reality.RealityArticle
 
 /** Attention reasons only. None asserts a disappearance, a zero bar, or a knockout. */
@@ -50,6 +51,12 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         val interval: Long = FRAME_INTERVAL_NANOS, val limit: Int = MAX_FRAMES,
         val frames: MutableList<Frame> = mutableListOf(), var closed: Boolean = false,
     )
+    private var playerBurst: TerminalParticleAssignment? = null
+    private var playerSurvivedAt = Long.MIN_VALUE
+    private var playerShieldCount: Pair<Long, Int>? = null
+    private var playerOrangeAt: Long? = null
+    private var playerColorAt = Long.MIN_VALUE
+
     private val windows = linkedMapOf<Long, Window>()
     private val lowHp = mutableMapOf<ActivePokemonSide, Hp>()
     private val latestHpAt = mutableMapOf<ActivePokemonSide, Long>()
@@ -70,6 +77,7 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         windows.clear(); lowHp.clear(); latestHpAt.clear(); latestIdentity.clear()
         cooldownUntil.clear(); boundaries.clear(); triggerKeys.clear()
         charge = null
+        playerBurst = null; playerSurvivedAt = Long.MIN_VALUE; playerShieldCount = null; playerOrangeAt = null; playerColorAt = Long.MIN_VALUE
         latestUsedAt = Long.MIN_VALUE
         dimensions = null; dimensionsAt = Long.MIN_VALUE
         accepting = true; sessionAt = at; lifecycleAt = at
@@ -79,7 +87,7 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         accepting = false
         windows.values.forEach { it.closed = true }
         lowHp.clear()
-        charge = null
+        charge = null; playerBurst = null
     }
 
     /** External cues must carry their original source clock and supporting article IDs. */
@@ -108,6 +116,12 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         val key = "$side:$trigger:${evidenceReferences.sorted().joinToString(",").ifEmpty { sourceAt.toString() }}"
         if (!triggerKeys.add(key)) return false
         while (triggerKeys.size > 128) triggerKeys.remove(triggerKeys.first())
+        if (side == player) when (trigger) {
+            TerminalVisualTrigger.CHARGED_IMPACT -> armPlayerBurst(sourceAt, refs, 2 * WINDOW_NANOS)
+            TerminalVisualTrigger.LOW_HP_TRANSITION, TerminalVisualTrigger.FAST_MOVE_WITH_LOW_HP,
+            TerminalVisualTrigger.INDEPENDENT_IMPACT_WITH_LOW_HP -> armPlayerBurst(sourceAt, refs)
+            else -> Unit
+        }
         if (windows.values.any { it.side == side && !it.closed } ||
             sourceAt < (cooldownUntil[side] ?: Long.MIN_VALUE)) return false
         openWindow(side, trigger, sourceAt, refs)
@@ -116,9 +130,41 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
 
     /** Accepted complete-bar measurement can schedule work before Timeline publication. */
     @Synchronized internal fun requestFrameColorHint(payload: CompleteHpBarObserved, sourceAt: Long): Boolean {
-        if (now() - sourceAt !in 0..MAX_SOURCE_AGE_NANOS || !isCompleteBarAttentionHint(payload)) return false
+        if (now() - sourceAt !in 0..MAX_SOURCE_AGE_NANOS) return false
+        val orange = isCompleteBarAttentionHint(payload)
+        if (payload.side == player && accepting && sourceAt >= sessionAt &&
+            sourceAt > (boundaries[player] ?: Long.MIN_VALUE)) observePlayerOrange(sourceAt, orange, emptyList())
+        if (!orange) return false
         return requestInternal(payload.side, TerminalVisualTrigger.FRAME_COLOR_HINT, sourceAt, emptyList(), true)
     }
+
+    private fun observePlayerOrange(at: Long, orange: Boolean, refs: List<String>) {
+        if (at <= playerColorAt) return
+        playerColorAt = at
+        val previous = playerOrangeAt
+        // Adjacent readings of the same orange episode are not a fresh trigger.
+        playerOrangeAt = if (orange) at else null
+        if (orange && (previous == null || at - previous > LOW_HP_FRESH_NANOS)) armPlayerBurst(at, refs)
+    }
+
+    private fun armPlayerBurst(at: Long, refs: List<String>, duration: Long = WINDOW_NANOS) {
+        if (!accepting || !triggerFresh(at) || at < sessionAt ||
+            at <= maxOf(playerSurvivedAt, boundaries[player] ?: Long.MIN_VALUE)) return
+        val current = playerBurst
+        if (current != null && (at < current.phaseAt ||
+                (at < current.until && duration == WINDOW_NANOS))) return
+        playerBurst = TerminalParticleAssignment(player, at, at + duration, refs)
+    }
+
+    private fun retirePlayerBurst(at: Long) {
+        if (!accepting || at < sessionAt || at > now()) return
+        playerSurvivedAt = maxOf(playerSurvivedAt, at)
+        if (playerBurst?.let { it.phaseAt <= at } == true) playerBurst = null
+    }
+
+    /** New measurement only; existing visual and appearance readers keep their own budgets. */
+    @Synchronized internal fun scanPlayerWhiteCore(at: Long): Boolean =
+        accepting && fresh(at) && playerBurst?.let { at in it.phaseAt until it.until } == true
 
     private fun openWindow(side: ActivePokemonSide, trigger: TerminalVisualTrigger, sourceAt: Long, refs: List<String>,
         duration: Long = WINDOW_NANOS, interval: Long = FRAME_INTERVAL_NANOS, limit: Int = MAX_FRAMES) {
@@ -169,6 +215,7 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
                 listOfNotNull(phase.articleId, phase.qteArticleId, phase.impactArticleId).distinct())
         }
         expire()
+        playerBurst?.takeIf { now() in it.phaseAt until it.until }?.let { return it }
         // Reuse the bounded low-HP/departure assignment and the same frame
         // feed. A measured visual sequence is not itself a faint or a switch.
         val window = windows.values.lastOrNull {
@@ -185,7 +232,7 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         dimensionsAt = sourceAt
         if (dimensions != null && dimensions != size) {
             windows.values.forEach { it.closed = true }
-            lowHp.clear(); charge = null
+            lowHp.clear(); charge = null; playerBurst = null; playerOrangeAt = null
             ActivePokemonSide.entries.forEach { boundaries[it] = maxOf(boundaries[it] ?: Long.MIN_VALUE, sourceAt) }
             latestUsedAt = maxOf(latestUsedAt, sourceAt)
         }
@@ -355,7 +402,9 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
             is ActivePokemonFaintedWitnessed -> appearanceBoundary(payload.side, at)
             is PlayerActiveIdentityResolved -> appearanceBoundary(player, payload.appearanceStartedAtNanos)
             is SpeciesCheckMeasured -> if (payload.status == "OPENED" && payload.reason in setOf("SWITCH", "FAINT", "EMPTY_HP")) {
-                appearanceBoundary(payload.side, payload.triggerMonotonicNanos)
+                // A check opening on a suspected faint/empty bar is not proof
+                // that the player switched. Let an already armed disk see the burst.
+                appearanceBoundary(payload.side, payload.triggerMonotonicNanos, retireWhiteCore = false)
             }
             is ActiveHpBarMeasured -> {
                 if (!accepting || !fresh(at) || at < sessionAt || at <= (latestHpAt[payload.side] ?: Long.MIN_VALUE) ||
@@ -369,22 +418,44 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
                     }
                 } else lowHp.remove(payload.side)
             }
-            is FastMoveUseObserved -> request(payload.damagedSide, TerminalVisualTrigger.FAST_MOVE_WITH_LOW_HP,
-                at, listOf(article.id.value))
+            is FastMoveUseObserved -> {
+                if (payload.attackingSide == player && article.sourceId.id == "FAST_MOVE_USE_INTERPRETER" &&
+                    FastMoveUseEvidence.establishesUse(payload.evidenceKinds)) retirePlayerBurst(at)
+                request(payload.damagedSide, TerminalVisualTrigger.FAST_MOVE_WITH_LOW_HP, at, listOf(article.id.value))
+            }
+            is ChargedMoveEnergySpent -> if (article.sourceId.id == "CHARGED_MOVE_ANNOUNCEMENT_INTERPRETER") {
+                if (payload.side == player) retirePlayerBurst(at)
+                else if (charge?.impactAt != at) armPlayerBurst(at, listOf(article.id.value), 2 * WINDOW_NANOS)
+            }
+            is PlayerShieldCountMeasured -> if (accepting && article.sourceId.id == "PLAYER_SHIELDS_WITNESS" &&
+                payload.maximumCount == 2 && at in sessionAt..now()) {
+                val previous = playerShieldCount
+                if (previous == null || at > previous.first) {
+                    playerShieldCount = at to payload.visibleCount
+                    if (previous != null && payload.visibleCount < previous.second) retirePlayerBurst(at)
+                }
+            }
             is CompleteHpBarObserved -> {
                 // A small visible color span can be obscured or nonlethal. It
                 // only opens an acquisition window, even when pixels are unknown.
-                if (article.sourceId.id == "COMPLETE_${payload.side.name}_HP_BAR_FRAME_WITNESS" &&
-                    isCompleteBarAttentionHint(payload))
-                    request(payload.side, TerminalVisualTrigger.COMPLETE_BAR_DAMAGE_HINT, at, listOf(article.id.value))
+                if (article.sourceId.id == "COMPLETE_${payload.side.name}_HP_BAR_FRAME_WITNESS") {
+                    val orange = isCompleteBarAttentionHint(payload)
+                    if (payload.side == player && fresh(at) && accepting && at >= sessionAt &&
+                        at > (boundaries[player] ?: Long.MIN_VALUE)) observePlayerOrange(at, orange, listOf(article.id.value))
+                    if (orange) request(payload.side, TerminalVisualTrigger.COMPLETE_BAR_DAMAGE_HINT, at, listOf(article.id.value))
+                }
             }
             else -> Unit
         }
     }
 
-    private fun appearanceBoundary(side: ActivePokemonSide, at: Long) {
+    private fun appearanceBoundary(side: ActivePokemonSide, at: Long, retireWhiteCore: Boolean = true) {
         if (!accepting || at < sessionAt || at > now()) return
         boundaries[side] = maxOf(boundaries[side] ?: Long.MIN_VALUE, at)
+        if (side == player && retireWhiteCore) {
+            retirePlayerBurst(at)
+            if (playerOrangeAt?.let { it <= at } == true) playerOrangeAt = null
+        }
         lowHp[side]?.takeIf { it.at <= at }?.let { lowHp.remove(side) }
         windows.values.filter { it.side == side && it.from <= at }.forEach { it.closed = true }
         val current = charge

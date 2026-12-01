@@ -435,7 +435,7 @@ class MainActivity : ComponentActivity() {
             pendingGoHandoff = false
             // A successful explicit GO launch plus this activity leaving is our handoff.
             DroidballJourney.enterField()
-        } else if (DroidballJourney.state.value.phase == DroidballJourneyPhase.DEPARTING) {
+        } else if (journey.phase == DroidballJourneyPhase.DEPARTING && !journey.audioOnlyDeparture) {
             // Leaving by Home/lock/back must never launch GO later in the background.
             departureJob?.cancel()
             pokedexViewModel.stopObservation()
@@ -1992,11 +1992,8 @@ fun PokedexApp(
                 var selectHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                 var selectLongHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                 var startHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
-                var lcdLine1 by remember { mutableStateOf<String?>(null) }
-                var lcdLine2 by remember { mutableStateOf<String?>(null) }
-
-                var lcdDragHandler by remember { mutableStateOf<((Offset) -> Unit)?>(null) }
-                var lcdTapHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
+                var calibrationLcd by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+                var backHandler by remember { mutableStateOf<(() -> Boolean)?>(null) }
 
                 ODXFiShell(
                     showBattleOverlay = false,
@@ -2018,16 +2015,14 @@ fun PokedexApp(
                     onSelectLong = { selectLongHandler?.invoke() },
                     onStart = { startHandler?.invoke() },
                     startLabel = "DEVICES",
-                    onLcdDrag = { lcdDragHandler?.invoke(it) },
-                    onLcdTap = { lcdTapHandler?.invoke() },
                     onLaunchProbe = launchAccessibilityProbe,
                     onLaunchObservatory = { navController.navigate("timeline_viewer") },
                     onLaunchMatchCalibration = { navController.navigate("match_calibration") },
                     deploymentState = deploymentState,
                     frameCount = frameCount,
-                    onB = { navController.debugPopBackStack() },
-                    lcdLine1 = lcdLine1,
-                    lcdLine2 = lcdLine2
+                    onB = { if (backHandler?.invoke() != true) navController.debugPopBackStack() },
+                    lcdEdgeToEdgeContent = true,
+                    lcdContent = calibrationLcd,
                 ) {
                     MatchCalibrationScreen(
                         calibrationManager = calibrationManager,
@@ -2044,12 +2039,8 @@ fun PokedexApp(
                         onSelect = { selectHandler = it },
                         onSelectLong = { selectLongHandler = it },
                         onStart = { startHandler = it },
-                        onLcdDrag = { lcdDragHandler = it },
-                        onLcdTap = { lcdTapHandler = it },
-                        onLcdUpdate = { l1, l2 ->
-                            lcdLine1 = l1
-                            lcdLine2 = l2
-                        }
+                        onLcdContentUpdate = { calibrationLcd = it },
+                        onBackHandler = { backHandler = it },
                     )
                 }
             }

@@ -85,6 +85,10 @@ class ReplayTrainerProjectionTest {
         val hit = entry(ReplayCorrectionKind.FAST_MOVE, ReplayCorrectionSide.PLAYER, "Camerupt", 2_000_000_000, "Incinerate")
         val projection = ReplayTrainerProjection("match", start, listOf(hit))
         val impact = start + hit.matchOffsetNanos
+        val report = projection.markers().single()
+        assertTrue(report.id.startsWith("trainer:"))
+        assertTrue(report.label.startsWith("Trainer report · "))
+        assertNull(report.finishingAttribution)
         val recorded = ReplayFastMoveAction("PLAYER", "Incinerate", null, impact - 500_000_000, 1f, impactAtNanos = impact)
         val result = projection.apply(scene().copy(fastMoveActions = listOf(recorded)), impact)
         assertEquals(listOf(recorded), result.fastMoveActions)

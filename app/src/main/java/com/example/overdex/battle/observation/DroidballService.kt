@@ -1,5 +1,6 @@
 package com.example.overdex.battle.observation
 
+import com.example.overdex.battle.history.fieldRecordText
 import com.example.overdex.data.QteGlyphCrop
 import com.example.overdex.data.qteGlyphRegion
 import com.example.overdex.data.withQteGlyphRegion
@@ -289,6 +290,14 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     context.stopService(Intent(context, DroidballService::class.java))
                 DroidballForegroundStartupGate.StopAction.NONE -> Unit
             }
+        }
+
+        internal fun openOverdex() {
+            val service = activeService ?: return
+            runCatching {
+                service.startActivity(Intent(service, com.example.overdex.MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }.onFailure { Log.e("DROIDBALL_HANDOFF", "Could not return to Overdex", it) }
         }
 
         /** Moves the visible field control without changing its observation state. */
@@ -1034,29 +1043,33 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         com.example.overdex.ui.components.PartyNicknameConfirmation(nicknameQuestion,
                             (FieldBattleMenuGeometry.widthPx(bounds.width()) / resources.displayMetrics.density).dp,
                             fieldViewModel::answerPartyNickname)
-                    } else BattleOverlay(
-                    bodyCanvasWidthPx = bodyCanvasWidthPx,
-                    panelWidthPx = battleHudBox.value.width,
-                    fieldMenuWidthPx = FieldBattleMenuGeometry.widthPx(bounds.width()),
-                    fieldMenuHeightPx = FieldBattleMenuGeometry.heightPx(bounds.height()),
-                    initialLayout = savedBattleHudLayout,
-                    maxBattlePanelHeightPx = battleHudBox.value.height,
-                    badgeJointPx = battleHudBox.value.badgeJointPx,
-                    overlapsNativeBadge = battleHudBox.value.badgeJointPx == 0 && battleHudBox.value.top < badgeCalibration.opponentTeamInfoRegion.let {
-                        ((it.y + it.height) * bounds.height()).roundToInt()
-                    },
-                    onDrag = { deltaX, deltaY ->
-                        if (overlayAnchoredToBattleHud) moveBattleHudBy(deltaX, deltaY)
-                        else moveOverlayBy(deltaX, deltaY)
-                    },
-                    onDragFinished = {
-                        if (overlayAnchoredToBattleHud) saveBattleHudPosition()
-                        else snapOverlayToNearestEdge()
-                    },
-                    onHalfPositionsChanged = ::saveBattleHudHalfPositions,
-                    onLayoutStateChanged = ::updateOverlayLayoutState,
-                    onJourneyOffsetChanged = ::moveJourneyWindow,
-                    )
+                    } else {
+                        val recentResults by fieldViewModel.recentFieldResults.collectAsState()
+                        BattleOverlay(
+                            recentRecordText = recentResults.fieldRecordText(),
+                            bodyCanvasWidthPx = bodyCanvasWidthPx,
+                            panelWidthPx = battleHudBox.value.width,
+                            fieldMenuWidthPx = FieldBattleMenuGeometry.widthPx(bounds.width()),
+                            fieldMenuHeightPx = FieldBattleMenuGeometry.heightPx(bounds.height()),
+                            initialLayout = savedBattleHudLayout,
+                            maxBattlePanelHeightPx = battleHudBox.value.height,
+                            badgeJointPx = battleHudBox.value.badgeJointPx,
+                            overlapsNativeBadge = battleHudBox.value.badgeJointPx == 0 && battleHudBox.value.top < badgeCalibration.opponentTeamInfoRegion.let {
+                                ((it.y + it.height) * bounds.height()).roundToInt()
+                            },
+                            onDrag = { deltaX, deltaY ->
+                                if (overlayAnchoredToBattleHud) moveBattleHudBy(deltaX, deltaY)
+                                else moveOverlayBy(deltaX, deltaY)
+                            },
+                            onDragFinished = {
+                                if (overlayAnchoredToBattleHud) saveBattleHudPosition()
+                                else snapOverlayToNearestEdge()
+                            },
+                            onHalfPositionsChanged = ::saveBattleHudHalfPositions,
+                            onLayoutStateChanged = ::updateOverlayLayoutState,
+                            onJourneyOffsetChanged = ::moveJourneyWindow,
+                        )
+                    }
                 }
             }
         }
@@ -1156,7 +1169,17 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 // Completion belongs to the service's journey, not to a
                 // visible Compose frame (which Android may pause off screen).
                 overlayJourneyCompletionJob?.cancel()
-                if (journey.phase == DroidballJourneyPhase.ARRIVING || journey.phase == DroidballJourneyPhase.RETURNING) {
+                if (journey.audioOnlyDeparture && !visible) {
+                    overlayJourneyCompletionJob = launch {
+                        val sounds = com.example.overdex.media.DroidballJourneySounds
+                        sounds.prepare(this@DroidballService)
+                        fun elapsedMillis() = (System.nanoTime() - journey.startedAtNanos).coerceAtLeast(0) / 1_000_000L
+                        delay((DroidballChoreography.DEPARTURE_ROLL_AT_MILLIS - elapsedMillis()).coerceAtLeast(0))
+                        sounds.frame(journey, elapsedMillis())
+                        delay((DroidballChoreography.DEPARTURE_MILLIS - elapsedMillis()).coerceAtLeast(0))
+                        DroidballJourney.fieldDepartureFinished(journey.generation)
+                    }
+                } else if (journey.phase == DroidballJourneyPhase.ARRIVING || journey.phase == DroidballJourneyPhase.RETURNING) {
                     overlayJourneyCompletionJob = launch {
                         val elapsed = ((System.nanoTime() - journey.startedAtNanos).coerceAtLeast(0) / 1_000_000L)
                         delay((DroidballChoreography.durationMillis(journey.phase) - elapsed).coerceAtLeast(0))
@@ -1804,6 +1827,7 @@ sealed class DroidballSignal {
     data object RestartObservationRequested : DroidballSignal()
     data object IgnoreCurrentScreenRequested : DroidballSignal()
     data object StopSessionRequested : DroidballSignal()
+    data object StopAndReturnRequested : DroidballSignal()
     data object ConfirmInferredPlayerTeamRequested : DroidballSignal()
     data object RejectInferredPlayerTeamRequested : DroidballSignal()
     data object BeginNextMatch : DroidballSignal()

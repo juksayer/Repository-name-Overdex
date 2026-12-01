@@ -24,6 +24,7 @@ internal fun ReplayCorrectionDialog(
     onEditSaved: (() -> Unit)?,
     onDismiss: () -> Unit,
     onSave: (ReplayTrainerCorrection) -> Unit,
+    movesOnly: Boolean = false,
 ) {
     var side by remember { mutableStateOf(ReplayCorrectionSide.PLAYER) }
     var kind by remember { mutableStateOf(ReplayCorrectionKind.FAST_MOVE) }
@@ -39,20 +40,20 @@ internal fun ReplayCorrectionDialog(
         (!kind.isMove || (move.isNotBlank() && move.length <= 100))
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add a missing event") },
+        title = { Text(if (movesOnly) "Report a move" else "Add a missing event") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("Your entry marks the current Replay time and is saved separately from the recording.")
+                Text("Saved as a trainer report at the selected Replay time, separate from what Overdex observed.")
                 onEditSaved?.let { edit ->
                     TextButton(onClick = edit) { Text("Edit a saved species") }
                 }
                 Row {
                     listOf(ReplayCorrectionKind.FAST_MOVE to "Fast", ReplayCorrectionKind.CHARGED_MOVE to "Charged",
-                        ReplayCorrectionKind.FAINT to "Faint").forEach { (option, label) ->
+                        ReplayCorrectionKind.FAINT to "Faint").filter { !movesOnly || it.first.isMove }.forEach { (option, label) ->
                         TextButton(onClick = { kind = option }) { Text((if (kind == option) "✓ " else "") + label) }
                     }
                 }
-                listOf(ReplayCorrectionSide.OPPONENT, ReplayCorrectionSide.PLAYER).forEach { option ->
+                if (!movesOnly) listOf(ReplayCorrectionSide.OPPONENT, ReplayCorrectionSide.PLAYER).forEach { option ->
                     TextButton(onClick = { concedingSide = option; kind = ReplayCorrectionKind.CONCESSION }) {
                         Text((if (isConcession && concedingSide == option) "✓ " else "") + option.concessionLabel)
                     }
@@ -86,7 +87,7 @@ internal fun ReplayCorrectionDialog(
                 finishingMoveId = finishingMoveId.takeIf { id -> kind == ReplayCorrectionKind.FAINT && priorEntries.any {
                     it.id == id && it.kind.isMove && it.side != side && it.matchOffsetNanos <= offsetNanos
                 } }))
-        }) { Text("Save") } },
+        }) { Text(if (movesOnly) "Save trainer report" else "Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

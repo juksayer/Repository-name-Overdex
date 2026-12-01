@@ -1,9 +1,11 @@
 package com.example.overdex.battle.replay
 
+internal data class ReplayRhythmReception(val atNanos: Long, val articleIds: Set<String>)
+
 /** Extra animation beats for completed Replay. No projected cycle is evidence for a subsequent one. */
 internal object ReplayFastMoveRhythm {
     const val INFERRED = "INFERRED_FAST_MOVE_RHYTHM"
-    const val HP_RECEPTION = "INFERRED_RHYTHM_AT_HP_RECEPTION"
+    const val HP_RECEPTION = "RHYTHM_ALIGNED_TO_WITNESSED_HP_RECEPTION"
     private const val TURN = 500_000_000L
     // Imported archives may contain corrupt clocks. An implausible gap cannot allocate unbounded animations.
     private const val MAX_PREDICTIONS = 8_192
@@ -17,7 +19,7 @@ internal object ReplayFastMoveRhythm {
         canPredict: (side: String, start: Long, impact: Long) -> Boolean,
         contradicted: (anchor: ReplayFastMoveCycle, landing: Long, windowStart: Long, windowEnd: Long) -> Boolean,
         fixedImpact: (ReplayFastMoveCycle) -> Boolean = { false },
-        oneReception: (ReplayFastMoveCycle, Long, Long, Long, Long) -> Long? = { _, _, _, _, _ -> null },
+        oneReception: (ReplayFastMoveCycle, Long, Long, Long, Long) -> ReplayRhythmReception? = { _, _, _, _, _ -> null },
     ): List<ReplayFastMoveCycle> {
         if (endNanos <= startNanos || endNanos == Long.MAX_VALUE) return supported
         val resets = (resetAtNanos.filter { it in startNanos until endNanos } + startNanos + endNanos).distinct().sorted()
@@ -77,11 +79,15 @@ internal object ReplayFastMoveRhythm {
                         val landing = minOf(expected, occupiedFrom)
                         if (!canPredict(side, start, landing)) break@interval
                         val previous = lastProjection
-                        val edge = previous?.let { oneReception(anchor, it.impactAtNanos, landing, from, until) }
-                        if (previous != null && edge != null && edge in previous.impactAtNanos..landing) {
-                            // Two expected uses cannot fit the observed damage. Keep one
-                            // decoration at the first measured new edge, then await a fresh use.
-                            val resolved = previous.witness.copy(evidenceKinds = setOf(INFERRED, HP_RECEPTION))
+                        val reception = previous?.let { oneReception(anchor, it.impactAtNanos, landing, from, until) }
+                        val edge = reception?.atNanos
+                        if (previous != null && reception != null && edge != null &&
+                            edge in previous.impactAtNanos..landing && reception.articleIds.isNotEmpty()) {
+                            // The loss is now supported. The move's name still comes
+                            // from the rhythm anchor, not an independent read at this hit.
+                            val resolved = previous.witness.copy(observedAtNanos = edge,
+                                evidenceKinds = setOf(HP_RECEPTION), articleIds = reception.articleIds,
+                                sourceTimesNanos = setOf(edge), supportedReferenceGain = null)
                             result[result.lastIndex] = ReplayFastMoveCycle(resolved, edge - duration, edge, timingAdjusted = true)
                             break@interval
                         }

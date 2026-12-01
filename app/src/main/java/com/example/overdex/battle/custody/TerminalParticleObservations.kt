@@ -17,6 +17,13 @@ data class TerminalFlashFeature(
     val density: Double,
 )
 
+/** A sampled disk, independent of the compact flash/particle tracker. */
+@Serializable
+data class TerminalWhiteCore(val x: Double, val y: Double, val fraction: Double)
+
+@Serializable
+data class TerminalWhiteCoreReading(val strongest: TerminalWhiteCore? = null)
+
 @Serializable
 data class TerminalParticleSample(
     val sourceAtNanos: Long, val wallTimeMillis: Long, val previousSourceAtNanos: Long?,
@@ -27,6 +34,7 @@ data class TerminalParticleSample(
     val points: List<TerminalParticleFeature>,
     val flashes: List<TerminalFlashFeature> = emptyList(),
     val appearance: TerminalAppearanceMeasurement? = null,
+    val whiteCore: TerminalWhiteCoreReading? = null,
 )
 
 /**

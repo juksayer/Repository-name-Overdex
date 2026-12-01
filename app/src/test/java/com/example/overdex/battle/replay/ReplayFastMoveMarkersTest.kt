@@ -33,9 +33,13 @@ class ReplayFastMoveMarkersTest {
             val original=MatchArchiveSerializer.serialize(archive)
             val model=pairedMirrorModel(archive)
             val markers=model.eventMarkers.filter { it.kind==ReplayEventMarkerKind.FAST_MOVE }
-            val (predicted, supported) = markers.partition { it.inferenceExplanation != null }
+            val predicted = markers.filter { it.label.startsWith("Inferred · ") }
+            val hpBacked = markers.filter { it.label.startsWith("Hit observed · ") }
+            val supported = markers - predicted.toSet() - hpBacked.toSet()
             assertEquals(device, count, supported.size)
             assertTrue(device, predicted.all { it.sourceArticleIds.isEmpty() && it.finishingAttribution == null })
+            assertTrue(device, hpBacked.all { it.sourceArticleIds.isNotEmpty() && it.finishingAttribution == null })
+            if (device == "pixel") assertEquals(1, hpBacked.size)
             assertEquals(device, markers.size, markers.distinctBy { it.side to it.atNanos }.size)
             assertEquals(markers, pairedMirrorModel(archive.copy(articles=archive.articles.reversed()))
                 .eventMarkers.filter { it.kind==ReplayEventMarkerKind.FAST_MOVE })

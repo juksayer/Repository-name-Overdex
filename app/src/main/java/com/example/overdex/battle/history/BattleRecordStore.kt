@@ -61,10 +61,23 @@ class BattleRecordStore(private val context: Context) {
         }
     }
 
-    suspend fun refresh(onProgress: (Int, Int) -> Unit = { _, _ -> }): BattleRecordLibrary = withContext(Dispatchers.IO) {
-        val cached = directory.listFiles().orEmpty().filter { it.extension == "json" }.mapNotNull {
+    // Read the small history index off the capture thread; never open match ZIPs for the HUD.
+    internal suspend fun readRecentResults(): List<RecentMatchResult> = withContext(Dispatchers.IO) {
+        val results = readCachedRecords().mapNotNull { indexed ->
+            val row = indexed.record
+            val result = com.example.overdex.model.BattleResult.entries.firstOrNull { it.name == row.result }
+            result?.let { RecentMatchResult(row.matchId, row.recordedAt, it) }
+        }.toList()
+        recentMatchResults(emptyList(), results)
+    }
+
+    private fun readCachedRecords(): Sequence<IndexedBattleRecord> =
+        directory.listFiles().orEmpty().asSequence().filter { it.extension == "json" }.mapNotNull {
             runCatching { json.decodeFromString<IndexedBattleRecord>(AtomicFile(it).readFully().toString(Charsets.UTF_8)) }.getOrNull()
         }
+
+    suspend fun refresh(onProgress: (Int, Int) -> Unit = { _, _ -> }): BattleRecordLibrary = withContext(Dispatchers.IO) {
+        val cached = readCachedRecords().toList()
         val byUri = cached.associateBy { it.archiveUri }
         val records = cached.associateBy { it.record.matchId }.toMutableMap()
         val failures = mutableListOf<String>()

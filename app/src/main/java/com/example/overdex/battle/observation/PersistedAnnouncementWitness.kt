@@ -48,9 +48,12 @@ class PersistedAnnouncementWitness internal constructor(
         this(ArtifactAnnouncementCropReader(store, preview), directCapture = true)
 
     private var scope: CoroutineScope? = null
+    private var owner: Match? = null
 
     override fun start(match: Match) {
         if (scope != null) return
+        owner = match
+        if (directCapture) match.movePublicationBarrier.readerStarted()
         val sourceId = SourceId(observerId.id)
         val rawSourceId = SourceId("${observerId.id}_OCR")
         val heightProfile = OcrHeightProfile(OcrField.ANNOUNCEMENT)
@@ -59,6 +62,8 @@ class PersistedAnnouncementWitness internal constructor(
             // unbounded native requests. Probe results are scheduling hints;
             // only OCR of the selected preserved crop can produce testimony.
             val pending = PendingTransientTextCrops()
+            val protected = match.protectedAnnouncements.takeIf { directCapture }
+            fun hasPending(at: Long) = protected?.hasPending(at) == true || pending.hasPending(at)
             val gradeGate = if (cropContract == BattleCropContracts.qteProgressText) QteGradeReadGate() else null
             val recentSleep = ArrayDeque<Pair<RealityArticle, TransientTextProbe.Reading?>>()
             val gradeSignatures = LinkedHashMap<Long, Long>()
@@ -67,7 +72,10 @@ class PersistedAnnouncementWitness internal constructor(
                 pending.clear()
                 wake.close()
             }
-            witnessScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val reserveIngress = if (protected != null) witnessScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                match.protectedAnnouncementWakeups.collect { wake.trySend(Unit) }
+            } else null
+            val ordinaryIngress = witnessScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 val crops = if (directCapture) match.capturedAnnouncements else match.articles
                 crops.collect { article ->
                     val at = article.monotonicTimeNanos ?: return@collect
@@ -119,129 +127,161 @@ class PersistedAnnouncementWitness internal constructor(
                     wake.trySend(Unit)
                 }
             }
+            if (directCapture) witnessScope.launch {
+                ordinaryIngress.join()
+                reserveIngress?.join()
+                wake.close()
+            }
             witnessScope.launch {
-                val speciesNames = match.pokemonKnowledge.getAllSpeciesNames()
-                for (signal in wake) {
-                    while (pending.hasPending(now())) {
-                        val queuedAt = now()
-                        var admittedAt = queuedAt
-                        var sample: RealityArticle? = null
-                        var nativeReadNanos = 0L
-                        var passes = 0
-                        var replacedAtSelection = 0L
-                        var selection: PendingTransientTextCrops.Selection? = null
-                        val readings = try {
-                            if (gradeGate != null) match.processingDiagnostics?.recordReaderWork("grade.queueRequest")
-                            reader.withReadingTurn(OcrPriority.TRANSIENT) { turn ->
-                                currentCoroutineContext().ensureActive()
-                                admittedAt = now()
-                                // Native recognition still chooses its crop
-                                // only after admission. The cheap visual probe
-                                // has retained brief messages that a newer blank
-                                // frame must not erase while this turn waits.
-                                val selected = pending.select(admittedAt)
-                                    ?: return@withReadingTurn emptyList()
-                                selection = selected
-                                val article = selected.article
-                                sample = article
-                                replacedAtSelection = selected.replacedTotal
-                                try { turn.recognize(article, heightProfile) } finally {
-                                    nativeReadNanos = turn.nativeReadNanos
-                                    passes = turn.readCount
+                var finished = false
+                try {
+                    val speciesNames = match.pokemonKnowledge.getAllSpeciesNames()
+                    for (signal in wake) {
+                        while (hasPending(now())) {
+                            val queuedAt = now()
+                            var admittedAt = queuedAt
+                            var sample: RealityArticle? = null
+                            var nativeReadNanos = 0L
+                            var passes = 0
+                            var replacedAtSelection = 0L
+                            var selection: PendingTransientTextCrops.Selection? = null
+                            var protectedTurn = false
+                            val readings = try {
+                                if (gradeGate != null) match.processingDiagnostics?.recordReaderWork("grade.queueRequest")
+                                reader.withReadingTurn(OcrPriority.TRANSIENT) { turn ->
+                                    currentCoroutineContext().ensureActive()
+                                    admittedAt = now()
+                                    // Native recognition still chooses its crop
+                                    // only after admission. The cheap visual probe
+                                    // has retained brief messages that a newer blank
+                                    // frame must not erase while this turn waits.
+                                    val protectedFrame = protected?.select(admittedAt)
+                                    val article = if (protectedFrame != null) {
+                                        protectedTurn = true
+                                        pending.discardSourceTime(requireNotNull(protectedFrame.monotonicTimeNanos))
+                                        protectedFrame
+                                    } else {
+                                        val selected = pending.select(admittedAt)
+                                            ?: return@withReadingTurn emptyList()
+                                        selection = selected
+                                        replacedAtSelection = selected.replacedTotal
+                                        selected.article
+                                    }
+                                    sample = article
+                                    try { turn.recognize(article, heightProfile) } finally {
+                                        nativeReadNanos = turn.nativeReadNanos
+                                        passes = turn.readCount
+                                    }
                                 }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                Log.w("ANNOUNCEMENT", "Recognition failed for ${sample?.id?.value}", error)
+                                emptyList()
                             }
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Exception) {
-                            Log.w("ANNOUNCEMENT", "Recognition failed for ${sample?.id?.value}", error)
-                            emptyList()
-                        }
-                        // Native callbacks may complete after Stop; none of
-                        // their late text or diagnostics may enter custody.
-                        currentCoroutineContext().ensureActive()
-                        val article = sample ?: continue
-                        val crop = article.payload as CropCaptured
-                        val capturedAt = article.monotonicTimeNanos ?: continue
-                        val completedAt = now()
-                        var acceptedText = readings.firstOrNull { it.acceptedText.isNotBlank() }?.acceptedText.orEmpty()
-                        if (cropContract == BattleCropContracts.announcement) {
-                            acceptedText = extractCompleteUsedAnnouncement(acceptedText, match.pokemonKnowledge.chargedMoveNames())
-                        }
-                        val vocabularyResolution = if (observerId.id == "QTE_PROGRESS_TEXT_WITNESS" &&
-                            cropContract == BattleCropContracts.qteProgressText)
-                            resolveQteProgressText(acceptedText) else null
-                        // The preserved crop already exists. This small scheduling handoff
-                        // must not wait behind raw/accepted/typed publication. It carries
-                        // no battle event; the complete evidence chain still follows below.
-                        if (readings.isNotEmpty()) match.acceptedChargeCapturePreparation.offer(
-                            observerId.id, cropContract, article,
-                            vocabularyResolution?.acceptedText ?: acceptedText, completedAt)
-                        match.custody.submitTestimony(
-                            SourceId("${observerId.id}_LATENCY"),
-                            RawTestimony("cropId=${article.id.value} priority=${OcrPriority.TRANSIENT} " +
-                                "queueMs=${(admittedAt - queuedAt) / 1_000_000} " +
-                                "captureToAdmissionMs=${(admittedAt - capturedAt) / 1_000_000} " +
-                                "nativeReadMs=${nativeReadNanos / 1_000_000} " +
-                                "processingMs=${(completedAt - admittedAt) / 1_000_000} " +
-                                "totalMs=${(completedAt - capturedAt) / 1_000_000} " +
-                                "passes=$passes replacedPendingTotal=$replacedAtSelection " +
-                                "selection=${selection?.kind} buffered=${selection?.pendingCount ?: 0} " +
-                                "coalescedTotal=${selection?.coalescedTotal ?: 0} " +
-                                "overflowTotal=${selection?.overflowTotal ?: 0} expiredTotal=${selection?.expiredTotal ?: 0} " +
-                                "pending=${if (pending.hasPending(completedAt)) 1 else 0} " +
-                                "nonblank=${readings.any { it.rawText.isNotBlank() }}"),
-                            article.perceivedAt, null, emptyList(), capturedAt,
-                        )
-                        // Failed/missing artifacts have no reading to report.
-                        if (readings.isEmpty()) {
-                            selection?.let(pending::failed)
-                            continue
-                        }
-                        selection?.let {
-                            if (readings.none { reading -> reading.rawText.isNotBlank() }) pending.failed(it)
-                            else pending.succeeded(it)
-                        }
-                        val context = OcrSourceContext(crop.cropProvenance.sourceWidth, crop.overlayBounds, OcrOverlayPolicy.SMALL_WORDS)
-                        val references = mutableListOf(article.id.value)
-                        for (reading in readings) {
+                            // Native callbacks may complete after Stop; none of
+                            // their late text or diagnostics may enter custody.
                             currentCoroutineContext().ensureActive()
-                            val receipt = match.custody.submitTestimony(rawSourceId,
-                                RawTestimony(reading.rawText, reading), article.perceivedAt, null,
-                                listOf(article.id.value), capturedAt)
-                            references += if (directCapture) match.announcementEvidenceId(receipt).value
-                                else match.awaitRawArticlePublished(receipt.sequenceNumber).id.value
-                            val announcedSpecies = ENTRY.matchEntire(reading.acceptedText.trim())?.groupValues?.get(1)
-                            heightProfile.learn(reading, context, announcedSpecies != null &&
-                                speciesNames.any { it.equals(announcedSpecies, ignoreCase = true) })
+                            val article = sample ?: continue
+                            val crop = article.payload as CropCaptured
+                            val capturedAt = article.monotonicTimeNanos ?: continue
+                            val completedAt = now()
+                            var acceptedText = readings.firstOrNull { it.acceptedText.isNotBlank() }?.acceptedText.orEmpty()
+                            if (cropContract == BattleCropContracts.announcement) {
+                                acceptedText = extractCompleteUsedAnnouncement(acceptedText, match.pokemonKnowledge.chargedMoveNames())
+                            }
+                            val vocabularyResolution = if (observerId.id == "QTE_PROGRESS_TEXT_WITNESS" &&
+                                cropContract == BattleCropContracts.qteProgressText)
+                                resolveQteProgressText(acceptedText) else null
+                            // The preserved crop already exists. This small scheduling handoff
+                            // must not wait behind raw/accepted/typed publication. It carries
+                            // no battle event; the complete evidence chain still follows below.
+                            if (readings.isNotEmpty()) match.acceptedChargeCapturePreparation.offer(
+                                observerId.id, cropContract, article,
+                                vocabularyResolution?.acceptedText ?: acceptedText, completedAt)
+                            match.custody.submitTestimony(
+                                SourceId("${observerId.id}_LATENCY"),
+                                RawTestimony("cropId=${article.id.value} priority=${OcrPriority.TRANSIENT} " +
+                                    "queueMs=${(admittedAt - queuedAt) / 1_000_000} " +
+                                    "captureToAdmissionMs=${(admittedAt - capturedAt) / 1_000_000} " +
+                                    "nativeReadMs=${nativeReadNanos / 1_000_000} " +
+                                    "processingMs=${(completedAt - admittedAt) / 1_000_000} " +
+                                    "totalMs=${(completedAt - capturedAt) / 1_000_000} " +
+                                    "passes=$passes replacedPendingTotal=$replacedAtSelection " +
+                                    "selection=${if (protectedTurn) "PROTECTED_CHARGED_BANNER" else selection?.kind} buffered=${selection?.pendingCount ?: 0} " +
+                                    "coalescedTotal=${selection?.coalescedTotal ?: 0} " +
+                                    "overflowTotal=${selection?.overflowTotal ?: 0} expiredTotal=${selection?.expiredTotal ?: 0} " +
+                                    "pending=${if (hasPending(completedAt)) 1 else 0} " +
+                                    "nonblank=${readings.any { it.rawText.isNotBlank() }}"),
+                                article.perceivedAt, null, emptyList(), capturedAt,
+                            )
+                            // Failed/missing artifacts have no reading to report.
+                            if (protectedTurn && readings.none { it.rawText.isNotBlank() }) protected?.retryAllowed(article)
+                            if (readings.isEmpty()) {
+                                selection?.let(pending::failed)
+                                continue
+                            }
+                            selection?.let {
+                                if (readings.none { reading -> reading.rawText.isNotBlank() }) pending.failed(it)
+                                else pending.succeeded(it)
+                            }
+                            val context = OcrSourceContext(crop.cropProvenance.sourceWidth, crop.overlayBounds, OcrOverlayPolicy.SMALL_WORDS)
+                            val references = mutableListOf(article.id.value)
+                            for (reading in readings) {
+                                currentCoroutineContext().ensureActive()
+                                val receipt = match.custody.submitTestimony(rawSourceId,
+                                    RawTestimony(reading.rawText, reading), article.perceivedAt, null,
+                                    listOf(article.id.value), capturedAt)
+                                references += if (directCapture) match.announcementEvidenceId(receipt).value
+                                    else match.awaitRawArticlePublished(receipt.sequenceNumber).id.value
+                                val announcedSpecies = ENTRY.matchEntire(reading.acceptedText.trim())?.groupValues?.get(1)
+                                heightProfile.learn(reading, context, announcedSpecies != null &&
+                                    speciesNames.any { it.equals(announcedSpecies, ignoreCase = true) })
+                            }
+                            currentCoroutineContext().ensureActive()
+                            // Vocabulary repair belongs to this dedicated reader,
+                            // before custody publishes accepted grade text. Native
+                            // OCR remains untouched above; preserve a cited reason
+                            // for the one observed alias rather than teaching the
+                            // Timeline or replay to guess at malformed grades.
+                            vocabularyResolution?.let { resolution ->
+                                val receipt = match.custody.submitTestimony(
+                                    SourceId("${observerId.id}_VOCABULARY_RESOLUTION"),
+                                    RawTestimony("basis=${resolution.basis} original=${resolution.originalText} " +
+                                        "accepted=${resolution.acceptedText}"),
+                                    article.perceivedAt, null, references.toList(), capturedAt)
+                                val resolvedArticle = match.awaitRawArticlePublished(receipt.sequenceNumber)
+                                references += resolvedArticle.id.value
+                                acceptedText = resolution.acceptedText
+                            }
+                            currentCoroutineContext().ensureActive()
+                            // Existing consumers receive surviving words; the raw
+                            // Articles above retain every word returned by ML Kit.
+                            match.custody.submitTestimony(sourceId, RawTestimony(acceptedText), article.perceivedAt,
+                                null, references, capturedAt)
                         }
-                        currentCoroutineContext().ensureActive()
-                        // Vocabulary repair belongs to this dedicated reader,
-                        // before custody publishes accepted grade text. Native
-                        // OCR remains untouched above; preserve a cited reason
-                        // for the one observed alias rather than teaching the
-                        // Timeline or replay to guess at malformed grades.
-                        vocabularyResolution?.let { resolution ->
-                            val receipt = match.custody.submitTestimony(
-                                SourceId("${observerId.id}_VOCABULARY_RESOLUTION"),
-                                RawTestimony("basis=${resolution.basis} original=${resolution.originalText} " +
-                                    "accepted=${resolution.acceptedText}"),
-                                article.perceivedAt, null, references.toList(), capturedAt)
-                            val resolvedArticle = match.awaitRawArticlePublished(receipt.sequenceNumber)
-                            references += resolvedArticle.id.value
-                            acceptedText = resolution.acceptedText
-                        }
-                        currentCoroutineContext().ensureActive()
-                        // Existing consumers receive surviving words; the raw
-                        // Articles above retain every word returned by ML Kit.
-                        match.custody.submitTestimony(sourceId, RawTestimony(acceptedText), article.perceivedAt,
-                            null, references, capturedAt)
+                    }
+                    finished = true
+                } finally {
+                    if (directCapture) {
+                        match.movePublicationBarrier.readerFinished(finished)
+                        witnessScope.cancel()
                     }
                 }
             }
         }
     }
 
-    override fun stop() { scope?.cancel("Witness stopped"); scope = null }
+    override fun stop() {
+        val match = owner
+        if (directCapture && match?.hasRecordedResult() == true) {
+            // Stop/new match detaches this reader, but its closed intake still
+            // drains for the owning Match without touching the next one.
+            match.movePublicationBarrier.seal()
+        } else scope?.cancel("Witness stopped")
+        scope = null
+        owner = null
+    }
 
     private companion object {
         val ENTRY = Regex("^Go,\\s+(.+?)[!.]?$", RegexOption.IGNORE_CASE)

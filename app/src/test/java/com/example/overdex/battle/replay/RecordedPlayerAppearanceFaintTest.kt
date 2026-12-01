@@ -40,6 +40,47 @@ class RecordedPlayerAppearanceFaintTest {
     private fun live(r: TerminalFinishRecord, id: String)=RealityArticle(ArticleId(r.id),0,0,SourceId(r.source),
         r.payload,confidence=r.confidence,matchId=MatchId(id),monotonicTimeNanos=r.at)
 
+    @Test fun `sustained player white core needs an independently corroborated charge and loss in live and Replay`() {
+        val archive = original()
+        val ref = enriched().articles.mapNotNull { it.terminalFinishRecord() }
+        val end = TerminalChargedFaintResolver.resolve(ref).single().atNanos
+        val phase = archive.articles.first { it.payload is ArchivedMatchStarted }.monotonicTimeNanos!! + 135_000_000_000L
+        val samples = (0..4).map { i ->
+            val at = end - (4 - i) * 60_000_000L
+            TerminalParticleSample(at, 0, at - 60_000_000L, "SAMPLED", 544, 1136,
+                listOf(0, 397, 337, 1114), 1, i.toLong(), 0, emptyList(),
+                whiteCore = TerminalWhiteCoreReading(if (i < 3) TerminalWhiteCore(110.0, 908.0, 1.0) else null))
+        }
+        val witness = ArchivedRealityArticle("test-white-core", archive.matchId, 0, 0, "TERMINAL_PARTICLE_WITNESS",
+            ArchivedTerminalParticleObservations("PLAYER", phase, end + 1, samples, true, samples.size),
+            emptyList(), null, null, null, end)
+        val withCore = archive.articles + witness
+        val replay = ReplayTerminalChargedFaintProjection(archive.copy(articles = withCore), withCore).resolutionsByArticleId.values.single()
+        assertEquals("Camerupt", replay.owner.speciesName)
+        assertEquals(end, replay.atNanos)
+
+        val shield = listOf(2, 1).mapIndexed { i, count -> ArchivedRealityArticle(
+            "test-shield-$i", archive.matchId, 0, 0, "PLAYER_SHIELDS_WITNESS",
+            ArchivedPlayerShieldCountMeasured(count, 2), emptyList(), null, null, null,
+            if (i == 0) phase else end)
+        }
+        val shieldVariant = withCore.filterNot { it.payload is ArchivedPlayerShieldCountMeasured } + shield
+        assertTrue(ReplayTerminalChargedFaintProjection(archive.copy(articles = shieldVariant), shieldVariant)
+            .resolutionsByArticleId.isEmpty())
+        val shieldHistory = LiveTeamLossHistory(ActivePokemonSide.PLAYER)
+        shieldVariant.forEach { a ->
+            val at = a.monotonicTimeNanos ?: return@forEach
+            val count = a.payload as? ArchivedPlayerShieldCountMeasured
+            val r = if (count == null) a.terminalFinishRecord() else TerminalFinishRecord(a.articleId, at,
+                a.sourceId, a.confidence, PlayerShieldCountMeasured(count.visibleCount))
+            if (r != null) shieldHistory.accept(live(r, archive.matchId))
+        }
+        assertTrue(shieldHistory.terminalFaints.isEmpty())
+        val history = LiveTeamLossHistory(ActivePokemonSide.PLAYER)
+        withCore.mapNotNull { it.terminalFinishRecord() }.forEach { history.accept(live(it, archive.matchId)) }
+        assertEquals(replay, history.terminalFaints.single())
+    }
+
     @Test fun `Camerupt final charged KO resolves in live and Replay without an empty HP observation`() {
         val original=original(); val originalBytes=MatchArchiveSerializer.serialize(original)
         assertTrue(ReplayTerminalChargedFaintProjection(original,original.articles).resolutionsByArticleId.isEmpty())

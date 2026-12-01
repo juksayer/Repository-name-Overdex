@@ -207,7 +207,7 @@ class ArchiveDirectoryManager(private val context: Context) {
                     it,
                     context.filesDir,
                     mode,
-                    { MatchEndAttackCredit.review(context, it) },
+                    { if (MatchEndAttackCredit.ready(it, requireMarker = true)) MatchEndAttackCredit.review(context, it) else it },
                     onArtifactVerified
                 )
             }

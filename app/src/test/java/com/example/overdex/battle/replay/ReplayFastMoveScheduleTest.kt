@@ -16,7 +16,7 @@ class ReplayFastMoveScheduleTest {
         assertEquals(listOf(ns(2.24), ns(2.24) + ns(2.0)), cycles.map { it.impactAtNanos })
         assertEquals(ns(1.0), cycles.first().startedAtNanos)
         assertEquals(listOf(setOf("first"), setOf("second")), cycles.map { it.witness.articleIds })
-        assertTrue(ReplayEventMarkers.fastMoves(cycles).all { "timing inferred" in it.label })
+        assertTrue(ReplayEventMarkers.fastMoves(cycles).all { "timing estimated" in it.label })
     }
 
     @Test fun `nearby beat can align a later witness while skipped beats stay empty`() {

@@ -2,6 +2,8 @@ package com.example.overdex.battle.replay
 
 import com.example.overdex.battle.archive.*
 
+internal const val REPLAY_ENERGY_CAP = 100
+
 /** Balance at the supported action clock. [recordedEnergy] is the lower endpoint when the estimate is a range. */
 data class ReplayEnergyState(
     val recordedEnergy: Int,
@@ -30,7 +32,8 @@ internal class ReplayEnergyTrack(
     private val hasCanonicalUses = articles.any { it.payload is ArchivedFastMoveUseObserved }
     private val byId = articles.associateBy { it.articleId }
     private val supportedCycles = cycles.filter {
-        it.witness.articleIds.isNotEmpty() && ReplayFastMoveRhythm.INFERRED !in it.witness.evidenceKinds
+        it.witness.articleIds.isNotEmpty() && ReplayFastMoveRhythm.INFERRED !in it.witness.evidenceKinds &&
+            ReplayFastMoveRhythm.HP_RECEPTION !in it.witness.evidenceKinds
     }
     private val cycleByEvidence = supportedCycles.flatMap { cycle -> cycle.witness.articleIds.map { it to cycle } }.toMap()
     private val entries = buildList {
@@ -103,20 +106,22 @@ internal class ReplayEnergyTrack(
             if (entry.at > cursor) break
             if (entry.side != side || key(entry.species) != speciesKey) continue
             if (entry.faint) return ReplayEnergyState(0, generated, spent)
-            generated += entry.gain
+            val retained = entry.gain.coerceAtMost(REPLAY_ENERGY_CAP - minimum)
+            generated += retained
             spent += entry.spend
-            minimum = (minimum + entry.gain).coerceAtMost(100)
-            maximum = if (entry.unavailable) 100 else (maximum + entry.gain).coerceAtMost(100)
+            minimum += retained
+            maximum = if (entry.unavailable) REPLAY_ENERGY_CAP
+                else (maximum + entry.gain).coerceAtMost(REPLAY_ENERGY_CAP)
             if (entry.spend > maximum) {
                 // A witnessed charge proves the recorded gains were incomplete.
                 // Before spending, the true balance could have been anywhere from cost to cap.
                 minimum = 0
-                maximum = 100
+                maximum = REPLAY_ENERGY_CAP
             }
             minimum = (minimum - entry.spend).coerceAtLeast(0)
             maximum = (maximum - entry.spend).coerceAtLeast(0)
         }
-        return if (minimum == 0 && maximum == 100) null else ReplayEnergyState(minimum, generated, spent, maximum)
+        return if (minimum == 0 && maximum == REPLAY_ENERGY_CAP) null else ReplayEnergyState(minimum, generated, spent, maximum)
     }
     private fun key(name: String) = name.uppercase().filter(Char::isLetterOrDigit)
 }

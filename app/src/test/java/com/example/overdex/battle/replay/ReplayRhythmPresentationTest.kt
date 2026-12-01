@@ -45,6 +45,19 @@ class ReplayRhythmPresentationTest {
         assertEquals(original, MatchArchiveSerializer.serialize(archive))
     }
 
+    @Test fun independentlyWitnessedUseReplacesTheSameRhythmBeatEvenWhenPublishedLate() {
+        val confirmed = hit("late-confirmation", 10).copy(recordedAt = 25_000)
+        val model = MatchReplayModel(battle(listOf(confirmed)))
+        val beat = model.eventMarkers.single {
+            it.kind == ReplayEventMarkerKind.FAST_MOVE && it.atNanos == 10 * turn
+        }
+        assertEquals("Fast move · Incinerate", beat.label)
+        assertTrue("late-confirmation" in beat.sourceArticleIds)
+        assertEquals(10 * turn, beat.sourceAtNanos)
+        val projected = model.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAST_MOVE && it.atNanos == 15 * turn }
+        assertEquals("Inferred · Incinerate", projected.label)
+    }
+
     @Test fun recordedConnectionLossStopsForecastingUntilAnotherIndependentUse() {
         val lost = event("lost", ArchivedRawText("Connection lost!"), 11).copy(sourceId = "ANNOUNCEMENT_WITNESS")
         val returned = hit("after-connection", 19)

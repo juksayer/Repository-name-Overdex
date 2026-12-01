@@ -40,6 +40,7 @@ internal object TransientTextProbe {
         width: Int,
         height: Int,
         excludedRegions: List<PixelBounds> = emptyList(),
+        brightGlyphsOnly: Boolean = false,
     ): Reading {
         if (width < 8 || height < 5 || width.toLong() * height > argb.size) return EMPTY
         val step = maxOf(1, ceil(width.toDouble() / MAX_WIDTH).toInt(), ceil(height.toDouble() / MAX_HEIGHT).toInt())
@@ -63,9 +64,9 @@ internal object TransientTextProbe {
                 val g = color ushr 8 and 255
                 val b = color and 255
                 luminance[index] = (r * 77 + g * 150 + b * 29) ushr 8
-                val neutral = minOf(r, g, b) >= 140 && maxOf(r, g, b) - minOf(r, g, b) <= 42
+                val neutral = minOf(r, g, b) >= (if (brightGlyphsOnly) 224 else 140) && maxOf(r, g, b) - minOf(r, g, b) <= 42
                 val yellow = r >= 165 && g >= 145 && b + 32 < minOf(r, g) && abs(r - g) <= 65
-                glyph[index] = neutral || yellow
+                glyph[index] = neutral || (!brightGlyphsOnly && yellow)
             }
         }
 

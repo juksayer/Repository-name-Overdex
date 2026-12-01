@@ -1,9 +1,29 @@
 package com.example.overdex.battle.inference
 
+import com.example.overdex.battle.custody.TerminalParticleSample
+import com.example.overdex.battle.custody.TerminalWhiteCore
+import com.example.overdex.battle.custody.TerminalWhiteCoreReading
 import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalCollapseSequenceTest {
+    @Test fun `sustained white core needs readable local clearance and not an isolated flash`() {
+        fun frame(i: Int, core: TerminalWhiteCore?, readable: Boolean = true): TerminalEffectFrame {
+            val step = 60_000_000L
+            return TerminalEffectFrame("frame-$i", TerminalParticleSample(i * step, 0,
+                (i - 1) * step, "SAMPLED", 544, 1136, listOf(0, 397, 337, 1114),
+                1, i.toLong(), 0, emptyList(), whiteCore = if (readable) TerminalWhiteCoreReading(core) else null))
+        }
+        val bright = TerminalWhiteCore(110.0, 908.0, 1.0)
+        val far = TerminalWhiteCore(210.0, 948.0, .99)
+        val frames = listOf(frame(1, bright), frame(2, bright), frame(3, bright),
+            frame(4, far), frame(5, null), frame(6, null))
+        assertEquals(360_000_000L, TerminalWhiteCoreSequences.find(frames.reversed()).single().clearedAt)
+        assertTrue(TerminalWhiteCoreSequences.find(frames.dropLast(1)).isEmpty())
+        assertTrue(TerminalWhiteCoreSequences.find(frames.take(1) + frames.takeLast(2)).isEmpty())
+        assertTrue(TerminalWhiteCoreSequences.find(frames.dropLast(1) + frame(6, null, false)).isEmpty())
+    }
+
     @Test fun `factory crop full recordings preserve finishes and expose QTE lookalikes at twenty Hz`() {
         // Wider territory includes five visually reviewed QTE lookalikes, plus the two
         // final charged collapses. These are effect sequences, never standalone faints.

@@ -88,10 +88,15 @@ class RecordedFastMoveRhythmTest {
             }
             // 18 live columns at +27.287 become 8 live plus 10 orange, then
             // settle to 8. This accounts for one Incinerate across the capture gap.
-            val inGap = projected.filter { it in 28.5..32.0 }
-            assertEquals("Exactly one landing should account for the ten-column loss: $inGap",
-                1, inGap.size)
-            assertEquals("Use the first capture of the new edge and trail", 30.774, inGap.single(), .001)
+            val inGap = model.eventMarkers.filter { marker ->
+                marker.kind == ReplayEventMarkerKind.FAST_MOVE && marker.side == first &&
+                    (marker.atNanos - go) / 1e9 in 28.5..32.0
+            }
+            assertEquals("Exactly one landing should account for the ten-column loss: $inGap", 1, inGap.size)
+            val observedHit = inGap.single()
+            assertTrue(observedHit.label.startsWith("Hit observed"))
+            assertTrue(observedHit.sourceArticleIds.isNotEmpty())
+            assertEquals("Use the first capture of the new edge and trail", 30.774, (observedHit.atNanos - go) / 1e9, .001)
             assertEquals("Keep the fire hit visibly landing on Gourgeist ahead of the second QTE",
                 1, projected.count { it in 98.65..99.1 })
         }

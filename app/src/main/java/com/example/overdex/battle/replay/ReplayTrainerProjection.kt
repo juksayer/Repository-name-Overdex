@@ -65,7 +65,7 @@ internal class ReplayTrainerProjection(
             val onField = combatant?.let { " · ${it.displayName} on field" }.orEmpty()
             "${entry.side.concessionLabel}$onField · Trainer entry by ${entry.authorName}"
         } else {
-            "Trainer entry · ${entry.speciesName} · ${entry.moveName ?: "faint"} · ${entry.authorName}" +
+            "Trainer report · ${entry.speciesName} · ${entry.moveName ?: "faint"} · ${entry.authorName}" +
                 (credited?.let { " · KO by ${it.moveName}" } ?: "")
         }
         ReplayEventMarker("trainer:${entry.id}", kind, time, entry.side.name, label,

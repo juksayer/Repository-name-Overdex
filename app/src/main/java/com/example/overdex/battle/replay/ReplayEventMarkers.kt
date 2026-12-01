@@ -117,6 +117,16 @@ internal object ReplayEventMarkers {
     fun fastMoves(cycles: List<ReplayFastMoveCycle>, actorAt: (String, Long) -> String? = { _, _ -> null }):
         List<ReplayEventMarker> = cycles.map { cycle ->
         val use = cycle.witness
+        if (ReplayFastMoveRhythm.HP_RECEPTION in use.evidenceKinds) {
+            val actor = actorAt(use.side, cycle.startedAtNanos) ?: "the attacker"
+            return@map ReplayEventMarker(
+                id = "rhythm-hp:${use.side}:${cycle.impactAtNanos}",
+                kind = ReplayEventMarkerKind.FAST_MOVE, atNanos = cycle.impactAtNanos, side = use.side,
+                label = "Hit observed · ${use.moveName ?: "move unknown"}${if (use.moveName != null) " inferred" else ""}",
+                sourceAtNanos = use.observedAtNanos, sourceArticleIds = use.articleIds.sorted(),
+                inferenceExplanation = "The HP bar shows one hit here. The move name follows $actor’s earlier rhythm, not a separate identification of this use.",
+            )
+        }
         if (ReplayFastMoveRhythm.INFERRED in use.evidenceKinds) {
             val turns = requireNotNull(use.durationNanos) / 500_000_000L
             val actor = actorAt(use.side, cycle.startedAtNanos) ?: "this Pokémon"
@@ -124,9 +134,7 @@ internal object ReplayEventMarkers {
                 id = "rhythm:${use.side}:${cycle.impactAtNanos}",
                 kind = ReplayEventMarkerKind.FAST_MOVE, atNanos = cycle.impactAtNanos, side = use.side,
                 label = "Inferred · ${use.moveName}", sourceAtNanos = use.observedAtNanos,
-                inferenceExplanation = if (ReplayFastMoveRhythm.HP_RECEPTION in use.evidenceKinds)
-                    "Expected from $actor’s last confirmed ${use.moveName}. The bar first shows one loss and its orange trail here."
-                else "Expected from $actor’s last confirmed ${use.moveName}, every " +
+                inferenceExplanation = "Expected from $actor’s last confirmed ${use.moveName}, every " +
                     if (turns == 1L) "turn." else "$turns turns.",
             )
         }
@@ -138,7 +146,7 @@ internal object ReplayEventMarkers {
             label = "Fast move · ${use.moveName ?: "name unknown"}" +
                 when {
                     "REPLAY_CONFIRMED_FAINT_AUDIO_MOTION" in use.evidenceKinds -> " · landing estimated from cry"
-                    cycle.timingAdjusted -> " · timing inferred"
+                    cycle.timingAdjusted -> " · timing estimated"
                     else -> ""
                 },
             sourceAtNanos = use.observedAtNanos,

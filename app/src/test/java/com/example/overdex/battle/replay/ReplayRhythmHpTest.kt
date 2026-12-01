@@ -102,7 +102,7 @@ class ReplayRhythmHpTest {
         fun adapter(data: List<ArchivedRealityArticle>) = ReplayRhythmHp(data, ReplayHpEvidence(data), listOf(hit))
         fun check(data: List<ArchivedRealityArticle>, supported: ReplayFastMoveCycle = hit, from: Long = 0) =
             ReplayRhythmHp(data, ReplayHpEvidence(data), listOf(supported))
-                .oneReception(supported, ms(5000), ms(7500), ms(from), ms(10000))
+                .oneReception(supported, ms(5000), ms(7500), ms(from), ms(10000))?.atNanos
         assertEquals(ms(6700), check(frames))
         assertEquals(ms(6700), check(frames.reversed()))
         val reader = adapter(frames)
@@ -111,7 +111,17 @@ class ReplayRhythmHpTest {
         assertEquals(listOf(ms(2500), ms(6700)), presented.map { it.impactAtNanos })
         val decor = presented.last()
         assertTrue(ReplayFastMoveRhythm.HP_RECEPTION in decor.witness.evidenceKinds)
-        assertTrue(decor.witness.articleIds.isEmpty() && decor.witness.damageTicks.isEmpty())
+        assertFalse(ReplayFastMoveRhythm.INFERRED in decor.witness.evidenceKinds)
+        assertEquals(ms(6700), decor.witness.observedAtNanos)
+        assertEquals(setOf(ms(6700)), decor.witness.sourceTimesNanos)
+        assertTrue(decor.witness.articleIds.containsAll(frames.filter {
+            it.monotonicTimeNanos == ms(6700)
+        }.map { it.articleId }))
+        assertTrue(decor.witness.damageTicks.isEmpty())
+        val marker = ReplayEventMarkers.fastMoves(listOf(decor)).single()
+        assertEquals(ms(6700), marker.sourceAtNanos)
+        assertTrue(marker.label.startsWith("Hit observed"))
+        assertTrue(marker.label.endsWith("inferred"))
         assertEquals(ms(4200), decor.startedAtNanos)
         assertSame(hit, presented.first())
 

@@ -12,6 +12,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TerminalFlashPixelTest {
+    @Test fun `bright disk is optional and accepts neutral near white rather than exact white`() {
+        val reader = TerminalParticleFrameMeasurer()
+        val bounds = BattleCropBounds(0, 400, 300, 1120)
+        val bg = 0xff806040.toInt()
+        fun frame(at: Long, color: Int, scan: Boolean) =
+            reader.measure(544, 1136, bounds, at, scanWhiteCore = scan) { x, y ->
+                if ((x - 110) * (x - 110) + (y - 908) * (y - 908) <= 24 * 24) color else bg
+            }
+        frame(1, bg, true)
+        val nearWhite = 0xfffdfcff.toInt()
+        assertEquals(1.0, frame(50_000_001, nearWhite, true).whiteCore!!.strongest!!.fraction, 0.0)
+        assertNull(frame(100_000_001, nearWhite, false).whiteCore)
+        assertNull(frame(150_000_001, 0xffffebff.toInt(), true).whiteCore!!.strongest)
+    }
+
     @Test fun `factory receiving crop and twenty-Hz sampling retain both recorded finish sequences`() {
         val root="/battle/recorded-evidence/2026-11-12-terminal-sequences/"
         val json=Json { ignoreUnknownKeys=true }

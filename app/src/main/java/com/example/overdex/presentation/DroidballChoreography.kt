@@ -30,6 +30,7 @@ data class DroidballPose(
 /** Presentation motion. Capture starts immediately; the GO handoff follows the visible departure. */
 object DroidballChoreography {
     const val DEPARTURE_MILLIS = 1600L
+    const val DEPARTURE_ROLL_AT_MILLIS = DEPARTURE_MILLIS * 57L / 100L
     // Play the original entrance at 90% speed, including its skid, scan and docking.
     const val ARRIVAL_MILLIS = 2333L
     const val EXIT_MILLIS = 550L

@@ -1,6 +1,13 @@
 package com.example.overdex.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import com.example.overdex.ui.screens.observatory.EventRail
+import com.example.overdex.ui.screens.observatory.EventRailEntry
+import com.example.overdex.ui.screens.observatory.EventRailMarker
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -96,7 +103,9 @@ fun MatchCalibrationScreen(
     onStart: (() -> Unit) -> Unit = {},
     onLcdDrag: ((Offset) -> Unit) -> Unit = {},
     onLcdTap: (() -> Unit) -> Unit = {},
-    onLcdUpdate: (String?, String?) -> Unit = { _, _ -> }
+    onLcdUpdate: (String?, String?) -> Unit = { _, _ -> },
+    onLcdContentUpdate: ((@Composable () -> Unit)?) -> Unit = {},
+    onBackHandler: (() -> Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val deviceScreenSize = remember(context) {
@@ -148,7 +157,7 @@ fun MatchCalibrationScreen(
     var selectedRegion by remember { mutableStateOf(CalibrationRegion.COUNTDOWN) }
     var mode by remember { mutableStateOf(CalibrationMode.POSITION) }
     var containerSize by remember { mutableStateOf(Size.Zero) }
-    var showLcdTouchHint by rememberSaveable { mutableStateOf(true) }
+    var cropPickerIndex by remember { mutableStateOf<Int?>(null) }
     var battleProfileSaved by remember { mutableStateOf(calibrationManager.hasSavedProfile()) }
     var teamSelectProfileSaved by remember { mutableStateOf(teamSelectCalibrationStore.hasSavedProfile()) }
     var battleSaveFailed by remember { mutableStateOf(false) }
@@ -167,11 +176,20 @@ fun MatchCalibrationScreen(
         references, screenshotFilter, detectedScreenWidth, detectedScreenHeight
     ).map { it.id }.toSet()
     val samples = library.orEmpty().filter { it.reference.id in visibleIds }
-    var currentImageIndex by remember { mutableIntStateOf(0) }
-    val selectedSample = samples.getOrNull(currentImageIndex)
+    var selectedReferenceId by remember { mutableStateOf<String?>(null) }
+    val selectedSample = library.orEmpty().firstOrNull { it.reference.id == selectedReferenceId }
+        ?: samples.firstOrNull()
+    val suggestions = remember(samples, selectedRegion, detectedDeviceModel, detectedScreenWidth, detectedScreenHeight) {
+        calibrationSuggestions(samples, selectedRegion, detectedDeviceModel, detectedScreenWidth, detectedScreenHeight)
+    }
+    val allPickerSamples = remember(library, suggestions) {
+        val suggestedIds = suggestions.map { it.reference.id }.toSet()
+        suggestions + library.orEmpty().filterNot { it.reference.id in suggestedIds }
+    }
     // A chosen folder owns quick cycling; bundled/device references remain
     // available through the visual chooser and act as the fallback library.
-    val cyclingSamples = samples.filter { it.sourceName == "YOUR SCREENSHOT" }.ifEmpty { samples }
+    val cyclingSamples = samples.filter { it.sourceName == "YOUR SCREENSHOT" }
+        .ifEmpty { suggestions.ifEmpty { samples } }
     val screenshotSourceName = selectedSample?.sourceName ?: "NO REFERENCE"
     val screenshotReferenceName = selectedSample?.reference?.name ?: "No reference selected"
     val sourceFrameSize = selectedSample?.reference?.let { IntSize(it.width, it.height) } ?: IntSize.Zero
@@ -212,13 +230,9 @@ fun MatchCalibrationScreen(
                 )
                 screenshotDirectory.saveFolder(uri)
                 libraryRevision++
-                currentImageIndex = 0
+                selectedReferenceId = null
             }
         }
-    }
-
-    LaunchedEffect(samples.map { it.reference.id }) {
-        currentImageIndex = currentImageIndex.coerceIn(0, (samples.size - 1).coerceAtLeast(0))
     }
 
     val matchRegions = remember {
@@ -504,7 +518,7 @@ fun MatchCalibrationScreen(
     val step = 0.005f // Fine adjustment: 0.5% of the published frame.
     val acceleratedStep = step * 4f
     val calibrationControlsBlocked = showProfileDialog || showProfileMenu || showSaveProfileDialog ||
-        showLibraryDialog || showImagePicker
+        showLibraryDialog || showImagePicker || cropPickerIndex != null
 
     fun move(dx: Float, dy: Float) {
         if (calibrationControlsBlocked) return
@@ -627,18 +641,45 @@ fun MatchCalibrationScreen(
         }
     }
 
-    // Input Handling
+    fun adjust(dx: Float, dy: Float) {
+        if (mode == CalibrationMode.POSITION) move(dx, dy) else resize(dx, dy)
+    }
+    fun drag(delta: Offset) {
+        if (imageViewport.width > 0f && imageViewport.height > 0f) {
+            adjust(delta.x / imageViewport.width, delta.y / imageViewport.height)
+        }
+    }
+    val latestDrag by rememberUpdatedState(::drag)
+    BackHandler(enabled = cropPickerIndex != null) { cropPickerIndex = null }
+
     SideEffect {
-        onUp { if (mode == CalibrationMode.POSITION) move(0f, -step) else resize(0f, -step) }
+        onBackHandler {
+            if (cropPickerIndex == null) false else {
+                cropPickerIndex = null
+                true
+            }
+        }
+        onUp {
+            val index = cropPickerIndex
+            if (index != null) cropPickerIndex = (index - 1).coerceAtLeast(0) else adjust(0f, -step)
+        }
         onUpLong { if (mode == CalibrationMode.POSITION) move(0f, -acceleratedStep) else resize(0f, -acceleratedStep) }
-        onDown { if (mode == CalibrationMode.POSITION) move(0f, step) else resize(0f, step) }
+        onDown {
+            val index = cropPickerIndex
+            if (index != null) cropPickerIndex = (index + 1).coerceAtMost(matchRegions.lastIndex)
+            else adjust(0f, step)
+        }
         onDownLong { if (mode == CalibrationMode.POSITION) move(0f, acceleratedStep) else resize(0f, acceleratedStep) }
         onLeft { if (mode == CalibrationMode.POSITION) move(-step, 0f) else resize(-step, 0f) }
         onLeftLong { if (mode == CalibrationMode.POSITION) move(-acceleratedStep, 0f) else resize(-acceleratedStep, 0f) }
         onRight { if (mode == CalibrationMode.POSITION) move(step, 0f) else resize(step, 0f) }
         onRightLong { if (mode == CalibrationMode.POSITION) move(acceleratedStep, 0f) else resize(acceleratedStep, 0f) }
         onA {
-            if (!calibrationControlsBlocked) {
+            val index = cropPickerIndex
+            if (index != null) {
+                selectedRegion = matchRegions[index]
+                cropPickerIndex = null
+            } else if (!calibrationControlsBlocked) {
                 val currentIndex = matchRegions.indexOf(selectedRegion)
                 selectedRegion = matchRegions[(currentIndex + 1) % matchRegions.size]
             }
@@ -652,21 +693,17 @@ fun MatchCalibrationScreen(
                 if (cyclingSamples.isNotEmpty()) {
                     val current = cyclingSamples.indexOfFirst { it.reference.id == selectedSample?.reference?.id }
                     val next = cyclingSamples[(current + 1) % cyclingSamples.size].reference.id
-                    samples.indexOfFirst { it.reference.id == next }.takeIf { it >= 0 }?.let { currentImageIndex = it }
+                    selectedReferenceId = next
                 } else showLibraryDialog = true
             }
         }
         onStart {
+            if (cropPickerIndex != null) cropPickerIndex = null
             savedProfiles = profileStore.list()
             showOtherDeviceProfiles = false
             showProfileDialog = true
         }
-        onLcdDrag { delta ->
-            showLcdTouchHint = false
-            val dx = if (imageViewport.width > 0f) delta.x / imageViewport.width else 0f
-            val dy = if (imageViewport.height > 0f) delta.y / imageViewport.height else 0f
-            if (mode == CalibrationMode.POSITION) move(dx, dy) else resize(dx, dy)
-        }
+        onLcdDrag { drag(it) }
         onLcdTap {
             if (!calibrationControlsBlocked) {
                 val currentIndex = matchRegions.indexOf(selectedRegion)
@@ -677,7 +714,7 @@ fun MatchCalibrationScreen(
 
     // LCD Update
     LaunchedEffect(
-        selectedRegion, mode, showLcdTouchHint, screenshotSourceName, screenshotReferenceName, sourceFrameSize,
+        selectedRegion, mode, screenshotSourceName, screenshotReferenceName, sourceFrameSize,
         battleProfileSaved, teamSelectProfileSaved, battleSaveFailed, teamSelectSaveFailed, activeProfile,
         referenceMatchesDevice, calibrationReadOnlyReason,
         activeRegion.x, activeRegion.y, activeRegion.width, activeRegion.height
@@ -705,6 +742,56 @@ fun MatchCalibrationScreen(
             "${getReadableName(selectedRegion)} $indexText  X:$x Y:$y  $saveStatus",
             "HOLD SELECT: NEXT IMAGE · HOLD A: LIBRARY  $screenshotSourceName · $screenshotReferenceName  W:$width H:$height / ${sourceWidth}×${sourceHeight}  ${mode.name}  [START] DEVICE CALIBRATIONS${activeProfile?.let { "  ${it.name}" } ?: ""}${calibrationReadOnlyReason?.let { "  $it" } ?: ""}"
         )
+    }
+
+    val lcd: @Composable () -> Unit = {
+        val pickerIndex = cropPickerIndex
+        if (pickerIndex != null) {
+            EventRail(matchRegions.mapIndexed { index, region ->
+                EventRailEntry(index, "${index + 1}. ${getReadableName(region)}", EventRailMarker.Article) {
+                    selectedRegion = region
+                    cropPickerIndex = null
+                }
+            }, pickerIndex)
+        } else {
+            Column(Modifier.fillMaxSize().padding(horizontal = 4.dp)) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("Crops", color = TerminalGreen, fontSize = 13.sp, lineHeight = 16.sp,
+                        modifier = Modifier.weight(1f).clickable(enabled = !calibrationControlsBlocked) {
+                            cropPickerIndex = matchRegions.indexOf(selectedRegion).coerceAtLeast(0)
+                        }.padding(vertical = 6.dp).testTag("calibration-choose-crop"))
+                    Text("Screenshots", color = TerminalGreen, fontSize = 13.sp, lineHeight = 16.sp,
+                        modifier = Modifier.clickable(enabled = !calibrationControlsBlocked) {
+                            showImagePicker = true
+                        }.padding(vertical = 6.dp).testTag("calibration-choose-screenshots"))
+                }
+                val area = Modifier.weight(1f).fillMaxWidth().pointerInput(Unit) {
+                    detectDragGestures { change, amount -> change.consume(); latestDrag(amount) }
+                }
+                Column(area.testTag("calibration-drag-pad")) {
+                    val isTeamSelect = selectedRegion.name.startsWith("TEAM_SELECT_")
+                    val saved = if (isTeamSelect) teamSelectProfileSaved else battleProfileSaved
+                    val saveFailed = if (isTeamSelect) teamSelectSaveFailed else battleSaveFailed
+                    val status = when {
+                        calibrationReadOnlyReason != null -> "Read only"
+                        saveFailed -> "Save failed"
+                        saved -> "Saved"
+                        else -> "Default"
+                    }
+                    Text("${matchRegions.indexOf(selectedRegion) + 1}/${matchRegions.size}  ${getReadableName(selectedRegion)}",
+                        color = TerminalGreen, fontSize = 13.sp, lineHeight = 17.sp)
+                    Text("${mode.name} · X ${(activeRegion.x * sourceFrameSize.width).toInt()}  Y ${(activeRegion.y * sourceFrameSize.height).toInt()}",
+                        color = TerminalGreen, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text("W ${(activeRegion.width * sourceFrameSize.width).toInt()}  H ${(activeRegion.height * sourceFrameSize.height).toInt()} · $status",
+                        color = TerminalGreen, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+            }
+        }
+    }
+    val latestLcd by rememberUpdatedState(lcd)
+    DisposableEffect(Unit) {
+        onLcdContentUpdate { latestLcd() }
+        onDispose { onLcdContentUpdate(null) }
     }
 
     if (showProfileDialog) {
@@ -911,7 +998,7 @@ fun MatchCalibrationScreen(
                     }
                     Text("SCREEN / DEVICE", color = TerminalGreen, fontSize = 12.sp)
                     choices.forEach { (filter, label) ->
-                        TextButton(onClick = { screenshotFilter = filter; currentImageIndex = 0 }) {
+                        TextButton(onClick = { screenshotFilter = filter; selectedReferenceId = null }) {
                             Text("${if (screenshotFilter == filter) "✓ " else ""}$label", color = TerminalGreen)
                         }
                     }
@@ -941,14 +1028,14 @@ fun MatchCalibrationScreen(
 
     if (showImagePicker) {
         CalibrationScreenshotPicker(
-            samples = samples,
+            samples = if (screenshotFilter == CalibrationScreenshotFilter.ThisScreen) suggestions.ifEmpty { samples } else samples,
+            allSamples = allPickerSamples,
+            showSuggestedLabel = screenshotFilter == CalibrationScreenshotFilter.ThisScreen && suggestions.isNotEmpty(),
             selectedId = selectedSample?.reference?.id,
             screenWidth = detectedScreenWidth,
             screenHeight = detectedScreenHeight,
             onChoose = { id ->
-                samples.indexOfFirst { it.reference.id == id }.takeIf { it >= 0 }?.let {
-                    currentImageIndex = it
-                }
+                selectedReferenceId = id
                 showImagePicker = false
             },
             onDismiss = { showImagePicker = false },
@@ -1056,6 +1143,7 @@ internal data class CalibrationSample(
     val model: Any,
     val reference: CalibrationScreenshotReference,
     val sourceName: String,
+    val tags: Set<String> = emptySet(),
 ) {
     val imageModel: Any get() = if (model is String) "file:///android_asset/battle_samples/$model" else model
 }
@@ -1085,7 +1173,7 @@ internal fun loadCalibrationSamples(
         .map { name ->
             val label = bundledLabels.getValue(name)
             CalibrationSample(name, CalibrationScreenshotReference("asset:$name", label.name, 0, 0,
-                label.deviceLabel), "BUNDLED REFERENCE")
+                label.deviceLabel), "BUNDLED REFERENCE", label.tags)
         }
     // Keep device-specific reference packs reachable even when a custom folder is selected.
     val samples = listOfNotNull(captured) + userLibrary + bundledLibrary

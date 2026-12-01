@@ -1,5 +1,7 @@
 package com.example.overdex.ui
 
+import com.example.overdex.battle.history.RecentMatchResult
+import com.example.overdex.battle.history.recentMatchResults
 import com.example.overdex.battle.preview.directoryCropRegion
 import com.example.overdex.battle.preview.withDirectoryCropRegion
 import com.example.overdex.battle.team.review
@@ -419,6 +421,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
     val pendingMatchSummary = summaryHandoff.pending
     val lastMatchSummaryBatch = summaryHandoff.delivered
 
+    private val _recentFieldResults = MutableStateFlow<List<RecentMatchResult>>(emptyList())
+    internal val recentFieldResults = _recentFieldResults.asStateFlow()
+
     init {
         archiveScope.launch {
             summaryInboxMutex.withLock {
@@ -426,6 +431,10 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     .onFailure { Log.w("MATCH_SUMMARY", "Unable to restore pending summaries", it) }
             }
             summaryInboxReady.complete(Unit)
+        }
+        viewModelScope.launch {
+            val cached = com.example.overdex.battle.history.BattleRecordStore(application).readRecentResults()
+            _recentFieldResults.value = recentMatchResults(_recentFieldResults.value, cached)
         }
         // Recover a preparation interrupted by process death without scanning every old match.
         archiveScope.launch {
@@ -626,6 +635,19 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         _deploymentState.value = InstrumentDeploymentState.READY
     }
 
+    /** Consent was explicit in the shade; this must not ask the shell to launch another dialog. */
+    fun deployInstrumentFromShade(resultCode: Int, data: android.content.Intent): Boolean {
+        if (_deploymentState.value != InstrumentDeploymentState.IDLE || DroidballService.isRunning()) return false
+        overDexApplication.acknowledgeInterruptedObservation()
+        return try {
+            deployInstrument(resultCode, data)
+            true
+        } catch (error: RuntimeException) {
+            stopObservation()
+            throw error
+        }
+    }
+
     fun deployInstrument(resultCode: Int, data: android.content.Intent) {
         if (registrationRequested) {
             droidballSignalJob?.cancel()
@@ -714,8 +736,15 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     }
                     DroidballOverlayPresentation.showAcceptedTeamSelect()
                 }
-                if (article.payload is MatchEnded) retainAndArchiveMatch(match, "result witnessed",
-                    awaitAcceptedEvidence = true, releaseAfterArchive = false)
+                val outcome = article.payload as? MatchEnded
+                if (outcome != null) {
+                    _recentFieldResults.value = recentMatchResults(
+                        _recentFieldResults.value,
+                        listOf(RecentMatchResult(match.matchId, article.perceivedAt, outcome.result)),
+                    )
+                    retainAndArchiveMatch(match, "result witnessed",
+                        awaitAcceptedEvidence = true, releaseAfterArchive = false)
+                }
                 // Result OCR can beat a retained finishing banner/QTE crop or
                 // result music through recognition. Refresh this same ledger
                 // after useful testimony settles; blank crops and diagnostics
@@ -1692,7 +1721,13 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     is DroidballSignal.RestartObservationRequested -> {
                         restartObservationAttempt()
                     }
-                    is DroidballSignal.StopSessionRequested -> {
+                    DroidballSignal.StopSessionRequested, DroidballSignal.StopAndReturnRequested -> {
+                        if (signal == DroidballSignal.StopAndReturnRequested) {
+                            if (!session.awaitingNextMatch || _activeMatch.value !== match) return@collect
+                            // Request the Activity while the user-tapped overlay still exists.
+                            // Teardown below runs on this same main-thread turn.
+                            DroidballService.openOverdex()
+                        }
                         match.custody.submitTestimony(
                             SourceId("DROIDBALL_USER_CONTROL"), ObservationSessionStoppedByUser,
                             System.currentTimeMillis(), 1f, emptyList(), System.nanoTime()
