@@ -22,8 +22,25 @@ sealed interface TeamLossObservation {
     ) : TeamLossObservation
 
     /** A valid independent positive-HP measurement, not an inferred attack or replay HP. */
-    data class Alive(override val articleId: String, override val atNanos: Long, val ordinaryLiveBar: Boolean = false) : TeamLossObservation
+    data class Alive(override val articleId: String, override val atNanos: Long,
+        val ordinaryLiveBar: Boolean = false, val qualifiedNativeBar: Boolean = false) : TeamLossObservation
+
+    data class LocalizedCry(override val articleId: String, override val atNanos: Long,
+        val speciesId: Int) : TeamLossObservation
+
+    data class ChargedEmpty(override val articleId: String, override val atNanos: Long) : TeamLossObservation
 }
+
+/** Shared minimum geometry/provenance gate for the charged-zero/entrant-bar handoff. */
+internal fun qualifiedHandoffBar(left: Int, top: Int, right: Int, bottom: Int, width: Int?, height: Int?,
+    confidence: Float?): Boolean = width != null && height != null &&
+    left >= 0 && top >= 0 && right <= width && bottom < height &&
+    right - left >= 32 && bottom - top >= 6 &&
+    confidence?.let { it in .80f..1f } == true
+
+internal fun qualifiedHandoffCry(source: String, speciesId: Int, hash: String, duration: Long, correlation: Float) =
+    source == "LOCALIZED_BATTLE_CRY_WITNESS" && speciesId > 0 && hash.isNotBlank() && duration > 0 &&
+        correlation in com.example.overdex.battle.audio.CryWaveformAcceptance.MIN_CORRELATION..1f
 
 data class TeamLossCandidate(
     val appearanceArticleId: String,
@@ -72,7 +89,7 @@ object TeamLossResolver {
         }
     }
 
-    private data class AliveProof(val at: Long, val articleId: String, val identityIds: List<String>, val ordinaryLiveBar: Boolean)
+    private data class AliveProof(val at: Long, val articleId: String, val identityIds: List<String>, val ordinaryLiveBar: Boolean, val qualifiedNativeBar: Boolean)
     private data class Loss(
         val before: TeamLossObservation.Count,
         val after: TeamLossObservation.Count,
@@ -124,7 +141,7 @@ object TeamLossResolver {
             val appearance = appearances.getOrNull(appearanceIndex) ?: return@forEach
             val key = appearance.key ?: return@forEach
             val identityIds = appearance.identities.filter { it.atNanos <= proof.atNanos }.map { it.articleId }
-            alive.getOrPut(key) { mutableListOf() } += AliveProof(proof.atNanos, proof.articleId, identityIds, proof.ordinaryLiveBar)
+            alive.getOrPut(key) { mutableListOf() } += AliveProof(proof.atNanos, proof.articleId, identityIds, proof.ordinaryLiveBar, proof.qualifiedNativeBar)
         }
 
         val countGroups = clean.filterIsInstance<TeamLossObservation.Count>()
@@ -132,6 +149,8 @@ object TeamLossResolver {
         val conflictingCountTimes = countGroups.filterValues { group -> group.map { it.count }.distinct().size > 1 }.keys +
             invalid.filterIsInstance<TeamLossObservation.Count>().map { it.atNanos }
         val counts = countGroups.filterKeys { it !in conflictingCountTimes }.values.map { it.first() }
+        val cries = clean.filterIsInstance<TeamLossObservation.LocalizedCry>()
+        val chargeEmpties = clean.filterIsInstance<TeamLossObservation.ChargedEmpty>()
         val losses = mutableListOf<Loss>()
         var baseline: TeamLossObservation.Count? = null
         for (count in counts) {
@@ -153,23 +172,56 @@ object TeamLossResolver {
             // badge cannot prove the outgoing appearance survived the loss.
             val survivor = if (before.count == 2 && count.count == 1) appearances
                 .firstOrNull { it.at > count.atNanos }?.takeIf { next ->
-                    next.at - count.atNanos <= 3_000_000_000L && next.key != null &&
-                        next.identities.any { it.atNanos == next.at && it.exactNativeBadge } &&
+                    next.key != null && next.identities.any { it.atNanos == next.at && it.exactNativeBadge } &&
                         appearances.none { appearance -> appearance.at > next.at } &&
                         appearances.none { appearance -> appearance.identities.any { it.atNanos in count.atNanos until next.at } }
                 } else null
             val survivorHp = survivor?.let { next ->
                 alive[next.key].orEmpty().firstOrNull { it.ordinaryLiveBar && it.at in next.at until next.until }
             }
-            if (survivor != null && survivorHp != null) {
-                evidence += survivor.identities.first { it.exactNativeBadge && it.atNanos == survivor.at }.articleId
+            val firstBadge = survivor?.identities?.first { it.atNanos == survivor.at && it.exactNativeBadge }
+            val fastBadgeBoundary = survivor?.at?.takeIf { it - count.atNanos <= 3 * SECOND && survivorHp != null }
+            var survivalBoundary = fastBadgeBoundary
+            if (fastBadgeBoundary != null && firstBadge != null && survivorHp != null) {
+                evidence += firstBadge.articleId
                 evidence += survivorHp.articleId
+            } else if (survivor != null && firstBadge?.speciesId != null) {
+                // A charged zero and the outgoing cry bracket the loss. The
+                // different cry, exact new badge and native living bar then
+                // bound the stale-name interval. Never discard real positive
+                // HP before that entrance or after a fresh outgoing badge.
+                val outgoing = appearances.lastOrNull { it.at < count.atNanos && it.until > count.atNanos }
+                val outgoingBadge = outgoing?.identities?.lastOrNull {
+                    it.atNanos < count.atNanos && it.exactNativeBadge && it.speciesId != null
+                }
+                val empty = chargeEmpties.lastOrNull {
+                    it.atNanos > before.atNanos && count.atNanos - it.atNanos in 0..3 * SECOND &&
+                        outgoingBadge?.let { badge -> badge.atNanos < it.atNanos } == true
+                }
+                val outgoingCry = empty?.let { zero -> cries.lastOrNull {
+                    it.speciesId == outgoingBadge?.speciesId &&
+                        kotlin.math.abs(it.atNanos - zero.atNanos) <= SECOND && it.atNanos < count.atNanos
+                } }
+                val entrance = cries.filter {
+                    it.atNanos - count.atNanos in 1..3 * SECOND && it.atNanos < survivor.at
+                }.takeIf { rows -> rows.map { it.speciesId }.distinct() == listOf(firstBadge.speciesId) }
+                    ?.firstOrNull()?.takeIf { survivor.at - it.atNanos <= 5 * SECOND }
+                val living = alive[survivor.key].orEmpty().firstOrNull {
+                    it.qualifiedNativeBar && it.at - survivor.at in 0..2 * SECOND
+                }
+                if (outgoingBadge != null && outgoingBadge.speciesId != firstBadge.speciesId &&
+                    empty != null && outgoingCry != null && entrance != null && living != null) {
+                    survivalBoundary = entrance.atNanos
+                    evidence += listOf(outgoingBadge.articleId, empty.articleId, outgoingCry.articleId,
+                        entrance.articleId, firstBadge.articleId, living.articleId)
+                }
             }
             val candidates = interval.filter { it.key != null }.groupBy { it.key!! }
                 .mapNotNull { (key, visits) ->
                     // Identity alone may linger after a KO. Positive HP after the loss is independent survival proof.
                     val proof = alive[key]?.firstOrNull {
-                        it.at > count.atNanos && (survivor == null || survivorHp == null || it.at >= survivor.at)
+                        it.at > count.atNanos && (survivalBoundary == null ||
+                            (fastBadgeBoundary == null && it.at < survivalBoundary) || it.at >= survivor!!.at)
                     }
                     if (proof != null) {
                         evidence += proof.articleId
@@ -222,6 +274,8 @@ object TeamLossResolver {
             loss.evidence.sorted(), loss.resolvedCandidates,
         ) }
     }
+
+    private const val SECOND = 1_000_000_000L
 
     private fun appearances(identities: List<TeamLossObservation.Identity>): List<Appearance> {
         val result = mutableListOf<Appearance>()

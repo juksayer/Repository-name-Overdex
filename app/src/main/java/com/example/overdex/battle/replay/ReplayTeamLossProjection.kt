@@ -7,6 +7,8 @@ import com.example.overdex.battle.inference.ConfirmedOpeningLead
 import com.example.overdex.battle.inference.TeamLossObservation
 import com.example.overdex.battle.inference.TeamLossResolution
 import com.example.overdex.battle.inference.TeamLossResolver
+import com.example.overdex.battle.inference.qualifiedHandoffBar
+import com.example.overdex.battle.inference.qualifiedHandoffCry
 
 /** Reconcile old count-derived conclusions without changing a single archived Article. */
 internal class ReplayTeamLossProjection(archive: MatchArchive) {
@@ -24,9 +26,25 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
                     TeamLossObservation.Identity(article.articleId, at, p.speciesName, p.speciesId,
                     article.sourceId == "OPPONENT_SPECIES_OVERLAY_PIPELINE" && p.ocrMatchBasis?.startsWith("EXACT") == true &&
                         article.confidence?.let { it in .80f..1f } == true) else null
-                is ArchivedActiveHpBarMeasured -> if (p.side == side && hpEvidence.supportsSurvivalAtCapture(article))
-                    TeamLossObservation.Alive(article.articleId, at,
-                        article.sourceId == "OPPONENT_ACTIVE_HP_BAR_WITNESS" && p.fillColor in setOf("GREEN", "YELLOW", "RED") && article.confidence?.let { it in .80f..1f } == true) else null
+                is ArchivedActiveHpBarMeasured -> if (p.side == side) {
+                    val ordinary = side == "OPPONENT" && article.sourceId == "OPPONENT_ACTIVE_HP_BAR_WITNESS"
+                    val qualified = qualifiedHandoffBar(p.barLeft, p.barTop, p.barRight, p.barBottom,
+                        p.sourceWidth, p.sourceHeight, article.confidence)
+                    when {
+                        hpEvidence.supportsSurvivalAtCapture(article) ->
+                            TeamLossObservation.Alive(article.articleId, at,
+                                ordinary && p.fillColor in setOf("GREEN", "YELLOW", "RED") &&
+                                    article.confidence?.let { it in .80f..1f } == true,
+                                ordinary && qualified && p.fillColor != "EMPTY")
+                        side == "OPPONENT" && article.sourceId == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS" &&
+                            p.filledFraction == 0f && p.fillColor == "EMPTY" && qualified ->
+                            TeamLossObservation.ChargedEmpty(article.articleId, at)
+                        else -> null
+                    }
+                } else null
+                is ArchivedBattleCryLocalized -> if (side == "OPPONENT" && qualifiedHandoffCry(
+                        article.sourceId, p.speciesId, p.referenceSha256, p.durationNanos, p.correlation))
+                    TeamLossObservation.LocalizedCry(article.articleId, at, p.speciesId) else null
                 is ArchivedCompleteHpBarObserved -> if (p.side == side && hpEvidence.corroboratedLiveProfile(article))
                     TeamLossObservation.Alive(article.articleId, at) else null
                 is ArchivedPlayerPokeBallCountMeasured -> if (side == "PLAYER" && p.maximumCount == 3)

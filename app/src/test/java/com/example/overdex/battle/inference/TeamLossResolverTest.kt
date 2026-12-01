@@ -170,6 +170,30 @@ class TeamLossResolverTest {
         assertEquals(TeamLossResolver.resolve(observations), TeamLossResolver.resolve(observations + observations))
     }
 
+    @Test
+    fun `late badge bridged by distinct cries does not give new HP to the old actor`() {
+        val sec = 1_000_000_000L
+        val old = TeamLossObservation.Identity("sealeo", 10 * sec, "Sealeo", 364, exactNativeBadge = true)
+        val empty = TeamLossObservation.ChargedEmpty("empty", 20 * sec)
+        val outCry = TeamLossObservation.LocalizedCry("out-cry", 20 * sec, 364)
+        val inCry = TeamLossObservation.LocalizedCry("in-cry", 22 * sec, 134)
+        val duringGap = alive("side-only-hp", 23 * sec)
+        val new = TeamLossObservation.Identity("vaporeon", 26 * sec, "Vaporeon", 134, exactNativeBadge = true)
+        val newHp = TeamLossObservation.Alive("new-hp", 27 * sec, qualifiedNativeBar = true)
+        val rows = listOf(old, count("two", 12 * sec, 2), empty, outCry, count("one", 21 * sec, 1),
+            inCry, duringGap, new, newHp)
+        fun loss(observations: List<TeamLossObservation>) = TeamLossResolver.resolve(observations).single()
+
+        val result = loss(rows)
+        assertEquals("Sealeo", result.resolved?.speciesName)
+        assertEquals(result, loss(rows.reversed()))
+        assertTrue(result.evidenceReferences.containsAll(listOf("empty", "out-cry", "in-cry", "vaporeon", "new-hp")))
+        for (required in listOf(empty, outCry, inCry, newHp)) assertNull(loss(rows - required).resolved)
+        assertNull(loss(rows + inCry.copy(articleId = "competing-cry", speciesId = 184)).resolved)
+        assertNull(loss(rows + old.copy(articleId = "old-badge-after-count", atNanos = 24 * sec)).resolved)
+        assertNull(loss(rows + alive("real-survival", 21 * sec + sec / 2)).resolved)
+    }
+
     private fun resolve(vararg observations: TeamLossObservation) = TeamLossResolver.resolve(observations.toList())
     private fun id(id: String, at: Long, name: String, dex: Int? = null) =
         TeamLossObservation.Identity(id, at, name, dex)

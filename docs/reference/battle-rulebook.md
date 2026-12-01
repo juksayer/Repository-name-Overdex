@@ -1590,3 +1590,34 @@ If an incomplete opponent send-in resembles the name in a subsequent native badg
 If two separate announcement frames at the last opponent's departure cry show the same clipped move and performer, check the selected card, a recent native player badge, and a different, fully named charge by the same performer during that appearance. Only the current occurrence can receive credit. The original faint, confirmed shield, competing attack, and post-impact survival checks still apply.
 
 In the November 26 11:19 arrival-order check, “Go, Vaeron!” resolves to Vaporeon. The first Shadow Ball leaves a surviving sliver. Withholding the independent second image of the finishing banner leaves both named faints intact and the finishing move uncredited. See `RecordedCorroboratedSendInTest` and `CorroboratedOpponentEntryTest`.
+
+### Fast Move effects during a replacement
+
+**FM-HANDOFF-STUTTER-01 — user-stated recognition rule; silent recording and testimony regression.**
+When rapid recipient effects repeat after an independently established departure and
+before the next appearance, retain them as visual testimony, not as separate
+landed hits or energy gains. Cadence can rule out excess counts; it cannot
+prove a hit. A separately supported reception on the replacement remains
+eligible, even close to the effects. An unseen target or one missing HP sample
+does not by itself establish a vacancy. Preserve source times and do not apply
+a blanket post-switch blackout.
+
+The December 1 Onn Blanche recording shows the Falinks effects across the
+Sealeo → Vaporeon gap. The silent recording does not establish acoustic
+behavior or tap causation. `OnnFalinksHandoffRegressionTest` exercises live fusion
+and Replay from timecoded testimony with independent HP controls; it does not
+validate crop acquisition or the combined sight-and-sound behavior on that clip.
+
+### Last opponent handoff with a delayed native badge
+
+**LOSS-HANDOFF-01 — implemented; Dec. 1 Moondrop archive `245a875b`.**
+For an opponent count decrease from two to one, a qualified charged-impact
+empty bar and a localized outgoing cry can corroborate a departure. If a
+different, noncompeting cry follows the count loss, the next exact native
+badge matches that cry, and a credible ordinary HP bar confirms the entrant,
+side-only HP from that cry to the badge cannot prove the outgoing species
+survived. Preserve those HP readings and cite the distinct count, cries,
+empty bar, badges and living-bar sources. The count still bounds the faint;
+this rule does not retime it to the cry, republish a species reading, or name
+the finishing move. An early surviving reading, fresh intervening badge, or
+competing entrance cue does not qualify for this exception.

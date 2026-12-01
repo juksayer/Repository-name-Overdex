@@ -68,10 +68,26 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
                     article.sourceId.id == "OPPONENT_SPECIES_OVERLAY_PIPELINE" && p.ocrMatchBasis?.startsWith("EXACT") == true &&
                         article.confidence?.let { it in .80f..1f } == true)
             } else null
-            is ActiveHpBarMeasured -> if (p.side == side && p.filledFraction > 0f && p.filledFraction <= 1f) {
-                TeamLossObservation.Alive(id, at,
-                        article.sourceId.id == "OPPONENT_ACTIVE_HP_BAR_WITNESS" && p.fillColor in setOf("GREEN", "YELLOW", "RED") && article.confidence?.let { it in .80f..1f } == true)
+            is ActiveHpBarMeasured -> if (p.side == side) {
+                val ordinary = side == ActivePokemonSide.OPPONENT &&
+                    article.sourceId.id == "OPPONENT_ACTIVE_HP_BAR_WITNESS"
+                val qualified = qualifiedHandoffBar(p.barLeft, p.barTop, p.barRight, p.barBottom,
+                    p.sourceWidth, p.sourceHeight, article.confidence)
+                when {
+                    p.filledFraction > 0f && p.filledFraction <= 1f ->
+                        TeamLossObservation.Alive(id, at,
+                            ordinary && p.fillColor in setOf("GREEN", "YELLOW", "RED") &&
+                                article.confidence?.let { it in .80f..1f } == true,
+                            ordinary && qualified && p.fillColor != "EMPTY")
+                    side == ActivePokemonSide.OPPONENT && article.sourceId.id == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS" &&
+                        p.filledFraction == 0f && p.fillColor == "EMPTY" && qualified ->
+                        TeamLossObservation.ChargedEmpty(id, at)
+                    else -> null
+                }
             } else null
+            is BattleCryLocalized -> if (side == ActivePokemonSide.OPPONENT && qualifiedHandoffCry(
+                    article.sourceId.id, p.speciesId, p.referenceSha256, p.durationNanos, p.correlation))
+                TeamLossObservation.LocalizedCry(id, at, p.speciesId) else null
             is PlayerPokeBallCountMeasured -> if (side == ActivePokemonSide.PLAYER && p.maximumCount == 3) {
                 TeamLossObservation.Count(id, at, p.visibleCount)
             } else null
