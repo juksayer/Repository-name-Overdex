@@ -6,6 +6,7 @@ import com.example.overdex.battle.archive.ArchivedSpeciesCheckMeasured
 import com.example.overdex.battle.archive.ArchivedCompleteHpBarObserved
 import com.example.overdex.battle.observation.BattleCropContracts
 import com.example.overdex.battle.archive.ArchivedObservationRestartedByUser
+import com.example.overdex.battle.archive.ArchivedObservationSessionStoppedByUser
 import com.example.overdex.battle.archive.ArchivedScreenIgnoredByUser
 
 import com.example.overdex.battle.BattleSpeciesDisplay
@@ -95,11 +96,12 @@ class MatchReplayModel(
     private val recoveredEndingAnnouncements: List<ReplayEndingAnnouncement> = emptyList(),
     private val endingDarkCropIds: List<String> = emptyList(),
     private val alignedIdentities: List<ReplayIdentityObservation> = emptyList(),
+    private val shieldPanelReadings: List<ReplayShieldPanelReading> = emptyList(),
 ) {
     internal fun pairedWith(evidence: PairedReplayEvidence) = MatchReplayModel(
         archive, speciesIdsByName, archivedCropIdentities, fastMoveTypesByName, fastMovesBySpeciesName,
         chargedMoveTypesByName, chargedMovesBySpeciesName, audioRecovery, impactEvidence, lastOpponentFastEvidence,
-        retainedSliverEvidence, recoveredEndingAnnouncements, endingDarkCropIds, evidence.alignedIdentities,
+        retainedSliverEvidence, recoveredEndingAnnouncements, endingDarkCropIds, evidence.alignedIdentities, shieldPanelReadings,
     )
 
     /** Original testimony, including superseded conclusions, remains available for inspection. */
@@ -372,6 +374,43 @@ class MatchReplayModel(
             } else use
         }
     }
+    private data class SeenPlayerShield(val use: ReplayChargedMoveUse, val frame: ArchivedRealityArticle, val before: ArchivedRealityArticle) {
+        val spentAt get() = frame.monotonicTimeNanos!!
+        val remaining get() = (before.payload as ArchivedPlayerShieldCountMeasured).visibleCount - 1
+    }
+
+    private val seenPlayerShields by lazy {
+        val rows = timedArticles.filter { it.matchId == archive.matchId }
+        val moves = rows.filter(ReplayShieldPanel::incoming)
+        val shields = rows.filter { it.sourceId == "PLAYER_SHIELDS_WITNESS" &&
+            (it.payload as? ArchivedPlayerShieldCountMeasured)?.visibleCount?.let { count -> count in 0..2 } == true }
+        shieldPanelReadings.distinct().mapNotNull { reading ->
+            val frame = rows.singleOrNull { it.articleId == reading.cropArticleId &&
+                (it.payload as? ArchivedCropCaptured)?.sha256 == reading.sha256 } ?: return@mapNotNull null
+            val source = moves.singleOrNull { ReplayShieldPanel.eligible(frame, it.monotonicTimeNanos!!) }
+                ?: return@mapNotNull null
+            val at = frame.monotonicTimeNanos!!
+            val moveAt = source.monotonicTimeNanos!!
+            val use = recordedChargedMoveUses.singleOrNull {
+                it.side == "OPPONENT" && it.isCompleted && source.articleId in it.articleIds
+            } ?: return@mapNotNull null
+            if (listOf("PLAYER", "OPPONENT").any {
+                    combatantFor(it, at) == null || appearanceAt(it, at) != appearanceAt(it, moveAt)
+                } || rows.any {
+                    it.monotonicTimeNanos!! in at..moveAt && (isReplayPlayerChargeCue(it) ||
+                        isReplayConnectionInterruption(it) || it.payload is ArchivedMatchEnded ||
+                        it.payload is ArchivedObservationRestartedByUser ||
+                        it.payload is ArchivedObservationSessionStoppedByUser)
+                }) return@mapNotNull null
+            val before = shields.lastOrNull { it.monotonicTimeNanos!! < at } ?: return@mapNotNull null
+            if ((before.payload as ArchivedPlayerShieldCountMeasured).visibleCount == 0) return@mapNotNull null
+            SeenPlayerShield(use, frame, before)
+        }.groupBy { it.use.sourceAtNanos }.values.map { it.minBy { shield -> shield.spentAt } }
+            .sortedBy { it.spentAt }
+            // A repeat of the same stale count cannot spend a second shield.
+            .distinctBy { it.before.articleId }
+    }
+
     // One confirmed block belongs to one completed opposing throw. The same
     // decision drives its visual endpoint and excludes that charge from KO credit.
     private val blockedReplayCharges by lazy {
@@ -399,6 +438,7 @@ class MatchReplayModel(
             charges.singleOrNull { at - it.sourceAtNanos in -250_000_000L..2_000_000_000L }
                 ?.takeIf { it.side.isBattleSide() && samePair(it, at) }?.let { confirm(it, at, impact = true) }
         }
+        for (shield in seenPlayerShields) confirm(shield.use, shield.spentAt, impact = false)
         for (marker in ReplayEventMarkers.shields(rows)) {
             val before = rowsById[marker.sourceArticleIds.first()] ?: continue
             val after = rowsById[marker.sourceArticleIds.last()] ?: continue
@@ -414,8 +454,8 @@ class MatchReplayModel(
                 it.sourceAtNanos > before.monotonicTimeNanos!! &&
                 (it.sourceAtNanos <= marker.atNanos + 250_000_000L ||
                     (it.shieldPromptAtNanos?.let { prompt -> marker.atNanos in prompt..it.sourceAtNanos } == true))
-            }?.takeIf { oppositeSide(it.side) == marker.side && samePair(it, marker.atNanos) &&
-                marker.atNanos - it.sourceAtNanos <= 3_000_000_000L }?.let { confirm(it, marker.atNanos, impact = false) }
+            }?.takeIf { use -> oppositeSide(use.side) == marker.side && samePair(use, marker.atNanos) &&
+                marker.atNanos - use.sourceAtNanos <= if (marker.side == "PLAYER") 4_000_000_000L else 3_000_000_000L }?.let { confirm(it, marker.atNanos, impact = false) }
         }
         blocked
     }
@@ -1156,7 +1196,15 @@ class MatchReplayModel(
             addAll(ReplayEventMarkers.activeChanges(mapOf("PLAYER" to playerIdentityTrack.appearances(),
                 "OPPONENT" to opponentIdentityTrack.appearances()), knockoutTrack.knockouts, replayArticlesById))
             addAll(statChanges.eventMarkers)
-            addAll(ReplayEventMarkers.shields(actionArticles))
+            val resourceShields = ReplayEventMarkers.shields(actionArticles)
+            addAll(resourceShields)
+            seenPlayerShields.filterNot { seen -> resourceShields.any {
+                it.side == "PLAYER" && it.atNanos in seen.spentAt..(seen.use.sourceAtNanos + 4_000_000_000L)
+            } }.forEach { seen ->
+                add(ReplayEventMarker("shield-panel:${seen.frame.articleId}", ReplayEventMarkerKind.SHIELD,
+                    seen.spentAt, "PLAYER", "Shield used · visible shield",
+                    sourceArticleIds = listOf(seen.before.articleId, seen.frame.articleId) + seen.use.articleIds.sorted()))
+            }
         }.filter { matchEndNanos == null || it.atNanos <= matchEndNanos || it.kind == ReplayEventMarkerKind.FAINT }
             .distinctBy { it.id }
             .sortedWith(compareBy<ReplayEventMarker> { it.atNanos }.thenBy { it.kind.ordinal }
@@ -1322,7 +1370,10 @@ class MatchReplayModel(
             candidateSimilarity = candidate?.candidates?.maxByOrNull { it.similarity }?.similarity,
             inferredPlayerConcession = playerConcession?.let { monotonicTimeNanos >= it.atNanos } == true,
             outcome = (articles.lastOrNull { it.payload is ArchivedMatchEnded }?.payload as? ArchivedMatchEnded)?.result,
-            playerResources = playerResourceTrack.stateAt(monotonicTimeNanos),
+            playerResources = playerResourceTrack.stateAt(monotonicTimeNanos).let { recorded ->
+                val fit = seenPlayerShields.filter { it.spentAt <= monotonicTimeNanos }.minOfOrNull { it.remaining }
+                if (fit == null) recorded else recorded.copy(shields = minOf(recorded.shields ?: fit, fit))
+            },
             opponentResources = opponentResourceTrack.stateAt(monotonicTimeNanos),
             playerEnergy = player?.let { energyTrack.stateAt("PLAYER", it.speciesName, monotonicTimeNanos) },
             opponentEnergy = opponent?.let { energyTrack.stateAt("OPPONENT", it.speciesName, monotonicTimeNanos) },
