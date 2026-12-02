@@ -416,10 +416,11 @@ class MatchReplayModel(
     private val blockedReplayCharges by lazy {
         val charges = recordedChargedMoveUses.filter { it.isCompleted }
         val blocked = mutableMapOf<ReplayChargedMoveUse, ReplayShieldConfirmation>()
-        fun confirm(use: ReplayChargedMoveUse, at: Long, impact: Boolean) {
+        fun confirm(use: ReplayChargedMoveUse, at: Long, impact: Boolean, sourceIds: List<String> = emptyList()) {
             val earlier = blocked[use]
             blocked[use] = ReplayShieldConfirmation(minOf(at, earlier?.at ?: at),
-                listOfNotNull(earlier?.impact, at.takeIf { impact }).minOrNull())
+                listOfNotNull(earlier?.impact, at.takeIf { impact }).minOrNull(),
+                (earlier?.sourceArticleIds.orEmpty() + sourceIds).distinct())
         }
         fun samePair(use: ReplayChargedMoveUse, at: Long) =
             listOf("PLAYER", "OPPONENT").all { appearanceAt(it, use.sourceAtNanos) == appearanceAt(it, at) }
@@ -430,15 +431,33 @@ class MatchReplayModel(
         val rows = actionArticles.filter { it.matchId == archive.matchId }
         val rowsById = rows.associateBy { it.articleId }
         for (row in rows) {
-            if (row.sourceId !in setOf("MATCH_OUTCOME_TEXT_WITNESS", "ANNOUNCEMENT_WITNESS")) continue
             if ((row.payload as? ArchivedRawText)?.value?.lineSequence()?.any { it.trim().equals("Blocked!", true) } != true) continue
             val at = row.monotonicTimeNanos!!
-            // OCR treatments can read the same flash twice. An unsided flash
-            // identifies a recipient only if a single charge explains it.
-            charges.singleOrNull { at - it.sourceAtNanos in -250_000_000L..2_000_000_000L }
-                ?.takeIf { it.side.isBattleSide() && samePair(it, at) }?.let { confirm(it, at, impact = true) }
+            val defendingSide = com.example.overdex.battle.observation.FastMoveEffectivenessSources
+                .damagedSide(row.sourceId)?.name
+            if (defendingSide != null) {
+                // A sided native callout can linger after the charge camera
+                // returns. Give it a bounded window, not a later charge to block.
+                val use = charges.singleOrNull { it.side == oppositeSide(defendingSide) && it.moveName != null &&
+                    at - it.sourceAtNanos in 0..4_500_000_000L } ?: continue
+                if (!samePair(use, at) || listOf(use.side, defendingSide).any { combatantFor(it, use.sourceAtNanos) == null } ||
+                    charges.any { it != use && it.sourceAtNanos in (use.sourceAtNanos + 1)..at } ||
+                    rows.any { other -> other.monotonicTimeNanos!! in (use.sourceAtNanos + 1)..at &&
+                        (isReplayPlayerChargeCue(other) || isReplayAttackIncomingCue(other) || isReplayConnectionInterruption(other) ||
+                            other.payload is ArchivedObservationRestartedByUser ||
+                            other.payload is ArchivedObservationSessionStoppedByUser ||
+                            other.payload is ArchivedScreenIgnoredByUser) }) continue
+                // The text may still be visible after ordinary play resumes.
+                // Keep the charge's existing visual timing rather than moving its impact to the text frame.
+                confirm(use, at, impact = false, sourceIds = listOf(row.articleId))
+            } else if (row.sourceId in setOf("MATCH_OUTCOME_TEXT_WITNESS", "ANNOUNCEMENT_WITNESS")) {
+                // An unsided flash identifies a recipient only if a single charge explains it.
+                charges.singleOrNull { at - it.sourceAtNanos in -250_000_000L..2_000_000_000L }
+                    ?.takeIf { it.side.isBattleSide() && samePair(it, at) }?.let { confirm(it, at, impact = true, sourceIds = listOf(row.articleId)) }
+            }
         }
-        for (shield in seenPlayerShields) confirm(shield.use, shield.spentAt, impact = false)
+        for (shield in seenPlayerShields) confirm(shield.use, shield.spentAt, impact = false,
+            sourceIds = listOf(shield.frame.articleId, shield.before.articleId))
         for (marker in ReplayEventMarkers.shields(rows)) {
             val before = rowsById[marker.sourceArticleIds.first()] ?: continue
             val after = rowsById[marker.sourceArticleIds.last()] ?: continue
@@ -455,7 +474,7 @@ class MatchReplayModel(
                 (it.sourceAtNanos <= marker.atNanos + 250_000_000L ||
                     (it.shieldPromptAtNanos?.let { prompt -> marker.atNanos in prompt..it.sourceAtNanos } == true))
             }?.takeIf { use -> oppositeSide(use.side) == marker.side && samePair(use, marker.atNanos) &&
-                marker.atNanos - use.sourceAtNanos <= if (marker.side == "PLAYER") 4_000_000_000L else 3_000_000_000L }?.let { confirm(it, marker.atNanos, impact = false) }
+                marker.atNanos - use.sourceAtNanos <= if (marker.side == "PLAYER") 4_000_000_000L else 3_000_000_000L }?.let { confirm(it, marker.atNanos, impact = false, sourceIds = marker.sourceArticleIds) }
         }
         blocked
     }
@@ -594,11 +613,20 @@ class MatchReplayModel(
             ReplayLastOpponentFastFinish.mixedAtConfirmedDeparture(actionArticles, faint, owner,
                 appearanceAt(attacker, at), name, duration, ::appearanceAt)
         }
-        val (eligible, expired) = (establishedCandidates + mixedAtDeparture).partition { link ->
+        val known = establishedCandidates + mixedAtDeparture
+        val finalLookback = presentedKnockouts.mapNotNull { ko ->
+            if (known.any { it.recipientSide == ko.side && it.recipientAppearanceAtNanos == ko.appearanceAtNanos }) null
+            else evidence.finalLookback(ko)
+        }
+        val (eligible, expired) = (known + finalLookback).partition { link ->
             link.basis == MatchEndAttackCredit.BASIS || link !is ReplayFinishingFastAssociation || withinFinishingMoveWindow(link)
         }
         val selection = ReplayFinishingAttributions.evaluate(eligible) {
-            if (it.basis == MatchEndAttackCredit.BASIS) null else evidence.rejectionReason(it, knockoutTrack.knockouts)
+            val ko = presentedKnockouts.singleOrNull { faint ->
+                faint.side == it.recipientSide && faint.appearanceAtNanos == it.recipientAppearanceAtNanos
+            }
+            evidence.finalInterveningReason(it, ko, ::recordedMoveDuration) ?:
+                if (it.basis == MatchEndAttackCredit.BASIS) null else evidence.rejectionReason(it, knockoutTrack.knockouts)
         }
         // Recovered cries and sliver departures use the same team budget as
         // ordinary knockouts. Several references to one appearance spend one slot.
@@ -620,6 +648,18 @@ class MatchReplayModel(
         if (marker.kind != ReplayEventMarkerKind.FAINT) return null
         return faintDecisions[marker.id]
     }
+
+    private val sourceIndex by lazy {
+        ReplayEventSourceIndex(archive.articles.filter { it.matchId == archive.matchId },
+            replayArticles.filter { it.matchId == archive.matchId }) { row ->
+            val text = (row.payload as? ArchivedRawText)?.value?.trim()?.replace(Regex("\\s+"), " ").orEmpty()
+            if (text.isNotBlank()) text.take(140) else payloadLabel(row.payload)
+        }
+    }
+
+    /** Recorded and reconstructed sources for the selected LCD event, not a new event. */
+    internal fun eventSources(marker: ReplayEventMarker): List<ReplayEventSource> =
+        sourceIndex.read(marker, faintDecision(marker)?.entries.orEmpty())
 
     private val faintDecisions by lazy {
         val reader = ReplayFaintDecisionReader(replayArticles, replayArticlesById, finishingChargeCandidates,
@@ -719,6 +759,20 @@ class MatchReplayModel(
             .sortedBy { it.impactAtNanos }
     }
 
+    /** A native loss can interrupt playback before Replay knows who left.
+     * The first sample is a baseline; repeated, rising or ambiguous reads
+     * do not prove a transition. This clock does not confer faint credit. */
+    private val fastMoveCountCuts by lazy {
+        listOf("PLAYER", "OPPONENT").flatMap { side ->
+            ReplayFastMoveRhythm.countCuts(actionArticles.asSequence().mapNotNull { article ->
+                val count = nativeBallCount(side, article)
+                val at = article.monotonicTimeNanos
+                if (at == null || count == null || at < (matchStartNanos ?: battlePresentationStartNanos)) null
+                else at to count
+            })
+        }
+    }
+
     /** Decoration is added only after HP, energy and finishing attribution have consumed the evidence. */
     private val presentedFastCycles by lazy {
         val end = combatEndNanos ?: recordingEndNanos
@@ -729,6 +783,7 @@ class MatchReplayModel(
         val cuts = buildList {
             addAll(playerIdentityTrack.hpAppearancesAt(end).map { it.start })
             addAll(opponentIdentityTrack.hpAppearancesAt(end).map { it.start })
+            addAll(fastMoveCountCuts)
             addAll(presentedKnockouts.map { it.presentationAtNanos })
             addAll(finishingAttributions.map { it.landingAtNanos })
             addAll(actionArticles.filter(::isReplayConnectionInterruption).map { it.monotonicTimeNanos!! })
@@ -959,6 +1014,7 @@ class MatchReplayModel(
         java.util.TreeSet<Long>().apply {
             addAll(playerIdentityTrack.hpAppearancesAt(end).map { it.start })
             addAll(opponentIdentityTrack.hpAppearancesAt(end).map { it.start })
+            addAll(fastMoveCountCuts)
             addAll(presentedKnockouts.map { it.presentationAtNanos })
             addAll(finishingAttributions.map { it.landingAtNanos })
             addAll(fastMoveChargeWindows.map { it.first })
@@ -1063,18 +1119,19 @@ class MatchReplayModel(
                     sourceArticleIds = if (recordedStart != null) (recordedStart.predecessorIds + recordedStart.articleId) + observedGo.map { it.articleId }
                         else countdown?.evidenceArticleIds.orEmpty()))
             }
-            recordedChargedMoveUses.map(::chargePresentation).filter { use ->
-                use.isCompleted && use.animationAtNanos <= (combatEndNanos ?: Long.MAX_VALUE) &&
-                    canPerformReplayAction(use.side, use.preparationAtNanos, use.animationAtNanos)
-            }.forEach { use ->
+            recordedChargedMoveUses.forEach { recorded ->
+                val use = chargePresentation(recorded)
+                if (!use.isCompleted || use.animationAtNanos > (combatEndNanos ?: Long.MAX_VALUE) ||
+                    !canPerformReplayAction(use.side, use.preparationAtNanos, use.animationAtNanos)) return@forEach
                 val association = finishingCharge(use)
+                val blockIds = blockedReplayCharges[recorded]?.sourceArticleIds.orEmpty()
                 add(ReplayEventMarker("charge:${use.side}:${use.sourceAtNanos}:${use.articleIds.sorted().joinToString()}",
                     ReplayEventMarkerKind.CHARGED_MOVE, use.animationAtNanos,
                     use.side.takeIf { it.isBattleSide() }, "Charged move · ${use.moveName ?: "name unknown"}" +
                         (if ("RECONSTRUCTED_FROM_ORIGINAL_AUDIO_FRAGMENTS" in use.evidenceKinds) " · audio reconstruction" else "") +
                         if (association != null) " · KO" else "",
                     sourceAtNanos = use.sourceAtNanos,
-                    sourceArticleIds = association?.evidenceArticleIds ?: use.articleIds.sorted(),
+                    sourceArticleIds = association?.evidenceArticleIds ?: (use.articleIds.sorted() + blockIds).distinct(),
                     finishingAttribution = association))
             }
             addAll(ReplayEventMarkers.fastMoves(presentedFastCycles) { side, at -> combatantFor(side, at)?.displayName }.map { marker ->
@@ -1094,7 +1151,15 @@ class MatchReplayModel(
             presentedKnockouts.forEach { knockout ->
                 val association = finishingAttributions.singleOrNull { it.recipientSide == knockout.side &&
                     it.recipientAppearanceAtNanos == knockout.appearanceAtNanos }
-                val fallback = if (association == null && !creditPublicationPending && knockout.basis != ReplayBurstFaint.BASIS) {
+                val contested = finishingSelection.rejections.any { rejection ->
+                    rejection.reason == ReplayFinalKoWindow.CONFLICT &&
+                        rejection.candidate.recipientSide == knockout.side &&
+                        rejection.candidate.recipientAppearanceAtNanos == knockout.appearanceAtNanos
+                }
+                val guess = if (association == null && !contested && !creditPublicationPending && playerConcession == null)
+                    finishingEvidence.countChargeGuess(knockout) else null
+                val fallback = if (association == null && !contested && !creditPublicationPending &&
+                    knockout.basis !in setOf(ReplayBurstFaint.BASIS, ReplayBurstFaint.LAST_BURST)) {
                     knockout.sourceArticleIds.mapNotNull(recordedFaintOwners::get).distinct().singleOrNull()
                         ?: lastWitnessedAttack(knockout) ?: recoveredDepartureOwner(knockout)
                 } else null
@@ -1102,13 +1167,14 @@ class MatchReplayModel(
                     ReplayEventMarkerKind.FAINT, knockout.recordedAtNanos, knockout.side, "Faint · ${BattleSpeciesDisplay.name(knockout.speciesName)}" +
                         (association?.let { " · ${it.creditLabel()}" } ?: fallback?.let { " · ${it.label}" + if (it.ownerOnly) "" else " · last witnessed" } ?: "") +
                         (if (knockout.basis in setOf(ReplaySliverExchange.DEPARTURE, ReplayChargeDeparture.BASIS,
-                            ReplayFinishingEvidence.REPEAT_CHARGE, ReplayBurstFaint.BASIS, ReplayRetainedDeparture.BASIS)) " · inferred" else "") +
-                        (if (knockout.basis == ReplayBurstFaint.BASIS && association == null) " · finishing move unknown" else ""),
+                            ReplayFinishingEvidence.REPEAT_CHARGE, ReplayBurstFaint.BASIS, ReplayBurstFaint.LAST_BURST, ReplayRetainedDeparture.BASIS)) " · inferred" else "") +
+                        (if (knockout.basis in setOf(ReplayBurstFaint.BASIS, ReplayBurstFaint.LAST_BURST) && association == null) " · finishing move unknown" else ""),
                     sourceAtNanos = association?.faintSourceAtNanos ?: knockout.recordedAtNanos,
                     sourceArticleIds = association?.evidenceArticleIds
                         ?: (knockout.sourceArticleIds + fallback?.sourceArticleIds.orEmpty()).distinct(),
                     finishingAttribution = association,
-                    lastWitnessedAttack = fallback)))
+                    lastWitnessedAttack = fallback,
+                    bestGuess = guess)))
             }
             finishingFastMoveAssociations.filter { (it.basis in ReplayLastOpponentFastFinish.bases || it.basis == ReplayMissingTickFinish.BASIS) &&
                 presentedKnockouts.none { ko -> ko.side == it.recipientSide && ko.appearanceAtNanos == it.recipientAppearanceAtNanos }
@@ -3686,7 +3752,11 @@ private data class ReplayFastMoveUse(
     val damageTicks: List<ReplayFastMoveDamage> = emptyList(),
 )
 
-private data class ReplayShieldConfirmation(val at: Long, val impact: Long?)
+private data class ReplayShieldConfirmation(
+    val at: Long,
+    val impact: Long?,
+    val sourceArticleIds: List<String>,
+)
 
 private data class ReplayChargedMoveUse(
     val side: String,

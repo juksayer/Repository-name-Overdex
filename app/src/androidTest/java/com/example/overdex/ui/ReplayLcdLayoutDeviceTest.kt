@@ -387,11 +387,61 @@ class ReplayLcdLayoutDeviceTest {
         }
     }
 
+    @Test fun recordedBestGuessExposesEvidenceAndSavesCorrectionOnTheSelectedFaint() {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val input = File(base.filesDir, "best-guess-ui-fixture.json.gz")
+        org.junit.Assume.assumeTrue("Stage the shield-withheld Clefable fixture first", input.isFile)
+        val archive = java.util.zip.GZIPInputStream(input.inputStream()).use {
+            MatchArchiveSerializer.deserialize(it.bufferedReader().readText())
+        }
+        val model = MatchReplayModel(archive)
+        val faint = model.eventMarkers.single { it.bestGuess?.moveName == "Rock Tomb" }
+        val temporary = java.nio.file.Files.createTempDirectory(base.cacheDir.toPath(), "guess-ui").toFile()
+        val privateContext = object : ContextWrapper(base) { override fun getFilesDir(): File = temporary }
+        try {
+            mountReplay(360, 1f, archive, privateContext, faint.atNanos)
+            openView("Events")
+            ensureVisible(lcdText("Best guess: Rock Tomb")).assertIsDisplayed()
+            ensureVisible(lcdText("Shield readings missing for this exchange", substring = true)).assertIsDisplayed()
+            click("Trainer Correction")
+            compose.onNode(hasText("Move") and hasSetTextAction()).performScrollTo().performTextReplacement("Earth Power")
+            compose.onNode(hasText("Your trainer name") and hasSetTextAction()).performScrollTo().performTextReplacement("Test Trainer")
+            compose.onNodeWithText("Save trainer report").performClick()
+            val store = ReplayTrainerCorrectionStore(temporary)
+            compose.waitUntil(5_000) { store.list(archive.matchId).isNotEmpty() }
+            assertEquals(faint.id, store.list(archive.matchId).single().reviewedFaintMarkerId)
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("Trainer-corrected: Earth Power")).fetchSemanticsNodes().isNotEmpty()
+            }
+            ensureVisible(lcdText("Trainer-corrected: Earth Power")).assertIsDisplayed()
+            ensureVisible(lcdText("Overdex best guess: Rock Tomb · no KO credit")).assertIsDisplayed()
+        } finally {
+            temporary.deleteRecursively()
+        }
+    }
+
+    @Test fun matchStartCanShowAndHideItsTimelineSource() {
+        val archive = testArchive()
+        val go = MatchReplayModel(archive).eventMarkers.single {
+            it.kind == com.example.overdex.battle.replay.ReplayEventMarkerKind.MATCH_START
+        }
+        mountReplay(360, 1f, archive, initialCursorNanos = go.atNanos)
+        openView("Events")
+        lcdText("Event sources").assertDoesNotExist()
+        click("Show sources")
+        ensureVisible(lcdText("Event sources")).assertIsDisplayed()
+        val articleId = archive.articles.single { it.payload is ArchivedMatchStarted }.articleId
+        ensureVisible(lcdText(articleId)).assertIsDisplayed()
+        click("Hide sources")
+        lcdText(articleId).assertDoesNotExist()
+    }
+
     private fun mountReplay(
         width: Int,
         scale: Float,
         archive: MatchArchive = testArchive(),
         privateContext: Context? = null,
+        initialCursorNanos: Long? = null,
     ): Fixture {
         val fixture = Fixture(InstrumentationRegistry.getInstrumentation().targetContext)
         compose.setContent {
@@ -414,6 +464,7 @@ class ReplayLcdLayoutDeviceTest {
                         onA = { a() }, onB = { b() },
                     ) {
                         MatchReplayScreen(archive,
+                            initialCursorNanos = initialCursorNanos,
                             onBack = { fixture.exits++ }, onLcdContentUpdate = { lcd = it },
                             onUp = { up = it }, onDown = { down = it }, onLeft = { left = it }, onRight = { right = it },
                             onA = { a = it }, onB = { b = it },

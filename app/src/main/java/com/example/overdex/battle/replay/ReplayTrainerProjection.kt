@@ -10,9 +10,21 @@ internal class ReplayTrainerProjection(
     corrections: List<ReplayTrainerCorrection>,
     private val moves: Map<String, List<Move>> = emptyMap(),
 ) {
-    private val entries = corrections.filter { entry ->
+    private val validEntries = corrections.filter { entry ->
         runCatching { entry.validate(); entry.matchId == matchId }.getOrDefault(false)
     }.distinctBy { it.id }
+    private val entries = validEntries.filter { it.reviewedFaintMarkerId == null }
+    private val causeNotes = validEntries.filter { it.reviewedFaintMarkerId != null && it.originMatchId == null }
+        .groupBy { it.reviewedFaintMarkerId }
+
+    fun applyFaintCause(marker: ReplayEventMarker): ReplayEventMarker {
+        if (marker.kind != ReplayEventMarkerKind.FAINT) return marker
+        val note = causeNotes[marker.id].orEmpty()
+            .filter { it.side.name != marker.side && at(it) == marker.atNanos }
+            .maxWithOrNull(compareBy<ReplayTrainerCorrection> { it.createdAtMillis }.thenBy { it.id })
+        return if (note == null) marker else marker.copy(trainerCause = note)
+    }
+
     private fun at(entry: ReplayTrainerCorrection): Long? =
         runCatching { Math.addExact(matchStartNanos, entry.matchOffsetNanos) }.getOrNull()
     private fun sameName(a: String, b: String): Boolean {

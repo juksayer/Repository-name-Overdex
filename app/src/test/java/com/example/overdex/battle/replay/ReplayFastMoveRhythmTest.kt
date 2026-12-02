@@ -42,11 +42,11 @@ class ReplayFastMoveRhythmTest {
         val next = hit(20)
         val jitter = 80_000_000L
         val earlier = next.copy(startedAtNanos = next.startedAtNanos - jitter, impactAtNanos = next.impactAtNanos - jitter,
-            witness = next.witness.copy(observedAtNanos = next.impactAtNanos - jitter, damageTicks = emptyList()))
+            witness = next.witness.copy(observedAtNanos = next.impactAtNanos - jitter,
+                sourceTimesNanos = setOf(next.impactAtNanos - jitter), damageTicks = emptyList(), archivedUseWithDamage = false))
         val cycles = predict(listOf(hit(5), earlier), 26)
-        assertEquals(listOf(10 * turn, 15 * turn - jitter, 25 * turn - jitter), cycles.map { it.impactAtNanos })
-        assertEquals(earlier.startedAtNanos, cycles[1].impactAtNanos)
-        assertEquals(earlier.impactAtNanos, cycles.last().startedAtNanos)
+        assertEquals(listOf(10 * turn, 15 * turn, 25 * turn), cycles.map { it.impactAtNanos })
+        assertEquals(20 * turn, cycles.last().startedAtNanos)
     }
 
     @Test fun corruptEndClockCannotAllocateAnUnboundedNumberOfAnimations() {
@@ -60,6 +60,11 @@ class ReplayFastMoveRhythmTest {
         assertEquals(listOf(10L, 23L, 43L), cycles.map { it.impactAtNanos / turn })
         assertEquals(18 * turn, cycles[1].startedAtNanos)
         assertTrue(cycles.none { it.startedAtNanos in charge || it.impactAtNanos in charge })
+    }
+
+    @Test fun countCutsIgnoreBaselinesDuplicatesConflictsInvalidReadsAndRebounds() {
+        val readings = sequenceOf(11L to 1, 9L to 2, 8L to 3, 7L to -1, 5L to 2, 5L to 1, 3L to 2, 2L to 2)
+        assertEquals(listOf(11L), ReplayFastMoveRhythm.countCuts(readings))
     }
 
     @Test fun hardCutInsideChargeOrCoincidentWithOutgoingImpactClearsAnchor() {
@@ -117,11 +122,15 @@ class ReplayFastMoveRhythmTest {
         assertEquals((5..35 step 5).map { it * turn }, result.map { it.impactAtNanos })
         assertEquals(received, later.impactAtNanos)
         val measured = later.copy(witness = later.witness.copy(damageTicks =
-            listOf(ReplayFastMoveDamage(received, .5f, .4f))))
+            listOf(ReplayFastMoveDamage(received, .5f, .4f)), archivedUseWithDamage = true))
+        val presentedDamage = schedule(use = measured).single { it.witness.articleIds == measured.witness.articleIds }
+        assertEquals(30 * turn, presentedDamage.impactAtNanos)
+        assertEquals(measured.witness, presentedDamage.witness)
+        assertEquals(first.witness.articleIds, presentedDamage.cadenceSourceArticleIds)
         val offBeat = later.copy(impactAtNanos = received + turn, startedAtNanos = later.startedAtNanos + turn,
             witness = later.witness.copy(observedAtNanos = received + turn))
         for (blocked in listOf(schedule(reset = listOf(14 * turn)), schedule(charges = listOf(12 * turn..16 * turn)),
-            schedule(paused = true), schedule(use = measured), schedule(fixed = true))) {
+            schedule(paused = true), schedule(use = measured, reset = listOf(30 * turn + 1)), schedule(fixed = true))) {
             assertEquals(received, blocked.single { it.witness.articleIds == later.witness.articleIds }.impactAtNanos)
         }
         assertEquals(offBeat, schedule(use = offBeat).single { it.witness.articleIds == later.witness.articleIds })

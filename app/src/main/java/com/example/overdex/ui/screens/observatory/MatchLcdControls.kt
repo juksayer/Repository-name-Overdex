@@ -332,7 +332,9 @@ private fun ReplayLcdEvent(
         if (shared && current.kind != ReplayEventMarkerKind.MATCH_START) {
             if (!faint || byline == null) ReplayLcdText(if (faint) "Cause unconfirmed" else "Initiating side unconfirmed")
         }
-        byline?.let { ReplayLcdText(it, textAlign = align) }
+        val reviewLabel = current.trainerCause?.moveName?.let { "Trainer-corrected: $it" }
+            ?: current.bestGuess?.let { "Best guess: ${it.moveName}" }
+        (reviewLabel ?: byline)?.let { ReplayLcdText(it, textAlign = align) }
         if (current.kind == ReplayEventMarkerKind.CONCESSION) {
             ReplayLcdText(current.label.substringAfter(" · "), textAlign = align)
         }

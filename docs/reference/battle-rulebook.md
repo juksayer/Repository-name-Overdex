@@ -808,7 +808,9 @@ and the duration in turns. A saved moveset alone supplies no timing anchor.
 
 A supported hit occupies its own beat. An off-beat use resets the rhythm.
 A capture gap can contain inferred beats while both appearances remain eligible.
-A switch, faint, recorded connection interruption or match end cuts the rhythm.
+A switch, faint, unambiguous decrease in a native Poké Ball count, recorded
+connection interruption or match end cuts the rhythm. A first count only
+establishes a baseline. A count cut alone assigns no faint or KO credit.
 A charge or shield sequence pauses ordinary cycles. A late QTE grade can bound
 its opening when the previously visible charge buttons have disappeared.
 Keep every supported attack in that interval. When the same pair returns,
@@ -834,7 +836,11 @@ the same move and a single aggregate loss, Replay can display that loss in
 equal steps at the landings. This estimate requires the same uninterrupted
 pair and gives way to individually measured damage ticks. A rhythm-only
 attack supplies no HP loss, energy or faint credit. The archive retains
-its original clocks.
+its original clocks. A supported damage tick can animate on the nearby
+established beat within the same exchange and capture-jitter allowance. Its
+original HP and impact-witness Articles still cite their own capture times.
+Off-beat and terminal hits keep their existing presentation anchors; an empty
+beat never invents damage.
 
 **MOVE-04b — Energy balance in completed Replay.** Use the matching archived
 energy gain for each admitted Fast Move. When that derivation is missing, a
@@ -1175,6 +1181,7 @@ cover delayed and in-flight delivery. See [verification and acceptance limits](.
 | QTE-05 · recorded hypothesis | During a player bubble sequence, well-separated battlefield landmarks enlarge together relative to the same charge’s pre-grade view. | A step in scale is a candidate for an inferred grade. One collected Gallade Leaf Blade clip stepped up at Nice, Great and Excellent. An uncollected Leaf Blade control stayed near its starting scale. | A held-out test hid the lettering and distinguished all three grades on Dragon Pulse, but measured Great on one visibly Excellent Brutal Swing frame and abstained on the sampled Excellent Poison Fang frames. Four uncollected sequences produced zero false grades across 161 scored frames. Treat zoom as corroboration. Zoom alone currently supplies no recorded grade or damage. |
 | SHIELD-01 | A valid side-specific shield baseline exists and a later source-ordered count decreases. | Record the expenditure; a 2-to-0 gap represents two usages with unknown individual instants. | An initial count of 1 does not timestamp a use. Repeated counts or a noisy increase followed by the old value do not spend again. |
 | SHIELD-02 · retained Replay visual | A bounded, verified source crop shows the native centered Protect Shield facet directly before one attributable incoming charge, with the same active appearances and a prior positive native shield count. | Animate one player shield for that exchange. Cap the carried-forward Replay count below the prior count and cite both the crop and incoming move; a later count confirming the same spend is not a second spend. | Pink pixels, a shield-choice prompt, expected lethal damage or an unchanged HP bar alone do not prove a shield. Keep native counts and timestamps immutable. This is a Replay-only path. |
+| SHIELD-03 · sided Replay text | An exact `BLOCKED!` reading from a dedicated HP-text witness follows one named completed opposing charge within 4.5 seconds. The active pair remains the same, and there is no intervening charge, phase start, or connection/reset boundary. | Animate protection at the existing Replay impact of that charge. Keep the later text as cited evidence and withhold KO credit from that charge. | An unsided word still uses the original tighter association. Lingering text is not the impact clock, does not decrement shields again, and does not by itself prove the timing of any other shield. |
 | STAT-01 | An accepted stat-change sound has exactly one compatible, attributed named charge in the six-second source-time window. | Attribute the observed change and target side with both sources. Retract that side/name assignment if later evidence introduces another compatible move. | A move's possible or guaranteed reference effect alone is not an observed change. Timing proximity must not choose between competing candidates. Preserve the original cue and any revision. |
 
 These implemented paths are scoped separately: CHARGE-01/QTE-01 describe Replay
@@ -1705,3 +1712,78 @@ badge. Co-timed or closely bracketed copies of the same bar do not become
 separate survival evidence. Preserve competing/unexplained readings.
 For player-side and final-result-only cases this is still a design rule,
 not an expansion of the runtime path.
+
+### Last-combatant departure and finishing-hit search
+
+**KO-CHAIN-02 — initial implementation for independently verified final departures.**
+Independently establish the last active combatant and reconcile its earlier
+entrance (associated cry and burst where caught), side, identity and current
+appearance. A later distinct cry or burst verified as that appearance's
+departure supplies the faint anchor. Do not mistake a matching entrance,
+shield/attack flash, repeated fragments of one cry, or a mirror-side cue for
+departure. A reliable living action or HP on that same appearance after the
+cue is contradictory evidence. A 1-to-0 count, numeric zero HP, shield count
+reading, and match result are not required to name a verified last-combatant
+faint. A result may corroborate it; a concession or result alone is not a
+departure.
+
+Once an eligible departure is established, review at match end after move
+publication settles. Start with a provisional three-second lookback from the
+source-time onset of the departure. Look for independently established opposing
+Fast or Charged Move uses whose impact, given the move duration and battle phase,
+plausibly landed in that interval on this same appearance. An announcement or
+preparation timestamp is not an impact. Credit the last plausible unique hit as
+inferred only if no other supported hit could account for the departure. A
+witnessed block rules out that charge even if no shield count was read.
+If the move name is unobserved, keep it unknown; if the cause is contested,
+preserve the faint and leave the cause open. Preserve original evidence clocks
+and do not fabricate an exact landing frame. Evaluate the three-second window
+against recorded positive and negative examples before tightening it; include
+the saved Seviper ending, an earlier nonlethal hit, a shielded attack and a
+concession.
+
+**Competing-attack check, both directions.** Between the proposed hit and the
+verified departure, check source-timed Fast Move audio for a credible separate
+hit before crediting a Charged Move. Before crediting a Fast Move, check for a
+separate completed Charged Move in that interval. Use the audio onset and
+estimated reception window rather than publication time. Qualify a competing
+attack against the attacker, recipient, appearance and battle phase; don't
+count duplicates, unsided/ambiguous audio, a different recipient, an
+announcement without a performed move, or a confirmed block as an intervening
+hit. A sufficiently supported competitor vetoes the earlier credit, but does
+not automatically win credit itself. If neither can be separated from the
+other, retain the faint with its cause unresolved. Verify both directions
+independently. Replay limits this initial path to qualified final cries and
+bursts; do not replace result-only or older historical fallbacks wholesale.
+The recorded Seviper ending exercises a late badge and matched living-to-trail
+transition before its repeat cry, without a zero frame. The visually verified
+Swampert control exercises a confirmed last ball and burst with cries and
+result withheld. Moonblast tests the captured player departure and confirms
+a witnessed block can veto credit without erasing that departure.
+
+### Provisional move associations for Trainer Correction
+
+**KO-REVIEW-01 — Replay presentation only; first slice for a count-resolved opponent faint.**
+Once a faint is established and the match evidence has settled, show
+**Best guess: [move]** only when a named move has stronger positive support
+than the alternatives for that same recipient appearance. A known block,
+wrong side, survival contradiction, or concession cannot be promoted to a
+guess. If the evidence cannot distinguish plausible options, list them in
+the LCD but do not pick one. If no named move has support, leave it unknown.
+Keep an existing evidence-backed association labeled as inferred when the
+impact itself was not observed.
+
+In the LCD, show source times, actual readings, competing evidence, and
+what was not read; do not treat a missing shield reading as an unshielded
+hit or an uncertain HP interior as measured zero. A guess does not
+award KO credit, change stats or energy, or assign a hit timestamp.
+Trainer Correction can supersede the displayed move as trainer-reported,
+but preserves the original Overdex suggestion and its evidence. Neither
+the suggestion nor the correction rewrites witnessed Articles.
+
+The first slice reuses the positively supported charge/departure sequence in
+KO-CHAIN-01 and proposes a move only when missing shield testimony prevents
+credit. It does not rank terminal or Fast Move candidates. A measured block,
+a shield count change, or a supported competing attack withholds the guess.
+A Trainer Correction applies to the selected faint in the original Replay
+and does not create a second move, KO marker, or replay attack.

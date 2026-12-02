@@ -286,7 +286,7 @@ fun MatchReplayScreen(
             }) }
     }
     val eventMarkers = remember(model, playbackStart, playbackEnd, trainerProjection) {
-        ReplayEventMarkers.lcdMarkers((model.eventMarkers + trainerProjection?.markers(model::combatantFor).orEmpty())
+        ReplayEventMarkers.lcdMarkers((model.eventMarkers.map { trainerProjection?.applyFaintCause(it) ?: it } + trainerProjection?.markers(model::combatantFor).orEmpty())
             .filter { it.atNanos in playbackStart..playbackEnd }.sortedBy { it.atNanos })
     }
     var selectedMarkerId by remember(replayArchive.matchId, playbackWindow) { mutableStateOf<String?>(null) }
@@ -452,18 +452,23 @@ fun MatchReplayScreen(
     var eventScrollRevision by remember(replayArchive.matchId, playbackWindow) { mutableIntStateOf(0) }
     val completion by rememberUpdatedState(onPlaybackComplete)
     var reportMoveOnly by remember(replayArchive.matchId) { mutableStateOf(false) }
-    fun openCorrection(moveOnly: Boolean) {
+    var correctionFaint by remember(replayArchive.matchId) { mutableStateOf<ReplayEventMarker?>(null) }
+    fun openCorrection(moveOnly: Boolean, faint: ReplayEventMarker? = null) {
         playing = false
         reportMoveOnly = moveOnly
+        correctionFaint = faint
         val start = model.matchStartNanos
-        if (start == null || cursor < start) correctionStatus = "SEEK TO A RECORDED MATCH TIME FIRST"
+        if (start == null || (faint?.atNanos ?: cursor) < start) correctionStatus = "SEEK TO A RECORDED MATCH TIME FIRST"
         else addingCorrection = true
     }
     fun addEvent() = openCorrection(moveOnly = false)
     val editableCorrections = remember(corrections) { corrections.filter { it.kind != ReplayCorrectionKind.CONCESSION } }
     if (addingCorrection) ReplayCorrectionDialog(
         matchId = replayArchive.matchId,
-        offsetNanos = cursor - requireNotNull(model.matchStartNanos),
+        offsetNanos = (correctionFaint?.atNanos ?: cursor) - requireNotNull(model.matchStartNanos),
+        reviewedFaintMarkerId = correctionFaint?.id,
+        expectedAttackerSide = if (correctionFaint?.side == "PLAYER") ReplayCorrectionSide.OPPONENT else ReplayCorrectionSide.PLAYER,
+        suggestedAttacker = correctionFaint?.bestGuess?.attackerSpeciesName.orEmpty(),
         priorEntries = corrections,
         onEditSaved = if (reportMoveOnly || editableCorrections.isEmpty()) null else ({
             addingCorrection = false
@@ -672,25 +677,31 @@ fun MatchReplayScreen(
         play,
         ReplayLcdAction("step-forward", "+1 sec", "Step forward one second", run = { scrubBy(SCRUB_STEP_NANOS) }),
     )
-    val selectedDecision = if (lcdView == ReplayLcdView.Events && !viewChooserOpen) {
+    val selectedEvent = if (lcdView == ReplayLcdView.Events && !viewChooserOpen) {
         val index = ReplayEventMarkerNavigation.currentIndex(eventMarkers, cursor, selectedMarkerId)
-        eventMarkers.getOrNull(index)?.let(model::faintDecision)
+        eventMarkers.getOrNull(index)
     } else null
-    var showDecisionSources by remember(model, selectedDecision?.markerId) { mutableStateOf(false) }
+    val selectedDecision = selectedEvent?.let(model::faintDecision)
+    val guessFaint = selectedEvent?.takeIf { it.bestGuess != null }
+    var showEventSources by remember(model, selectedEvent?.id) { mutableStateOf(false) }
+    val eventSourceRows = remember(model, selectedEvent, showEventSources) {
+        if (showEventSources) selectedEvent?.let(model::eventSources).orEmpty() else emptyList()
+    }
     val flaggedEnding = remember(replayArchive, reviewComplete) {
         reviewComplete && com.example.overdex.battle.archive.MatchEndAttackCredit.needsEndingMoveReview(replayArchive)
     }
     val flaggedFaint = reviewComplete && selectedDecision?.let {
-        it.credit?.moveName == null && (it.lastWitnessedAttack == null || it.lastWitnessedAttack.ownerOnly)
+        it.credit?.moveName == null && (it.bestGuess != null || it.lastWitnessedAttack == null || it.lastWitnessedAttack.ownerOnly)
     } == true
     val moveReview = flaggedEnding || flaggedFaint
     val reportMove = if (moveReview && sharedReplay == null && model.matchStartNanos?.let { cursor >= it } == true)
-        ReplayLcdAction("report-move", "Report a move", "Save what you saw at this Replay time as a trainer report",
-            run = { openCorrection(moveOnly = true) })
+        ReplayLcdAction("report-move", if (guessFaint != null) "Trainer Correction" else "Report a move",
+            "Save what you saw as a separate trainer report",
+            run = { openCorrection(moveOnly = true, faint = guessFaint) })
     else null
-    val decisionSources = selectedDecision?.let {
-        ReplayLcdAction("decision-sources", if (showDecisionSources) "Hide sources" else "Show sources",
-            run = { showDecisionSources = !showDecisionSources })
+    val sourceAction = selectedEvent?.let {
+        ReplayLcdAction("event-sources", if (showEventSources) "Hide sources" else "Show sources",
+            run = { showEventSources = !showEventSources })
     }
     val eventActions = listOf(
         ReplayLcdAction("previous", "Previous", "Previous replay event",
@@ -770,7 +781,7 @@ fun MatchReplayScreen(
         section != null -> listOf(menuBack) + menuActions
         else -> (if (compactTabs) listOf(chooser) else tabs) + when (lcdView) {
             ReplayLcdView.Playback -> playbackActions
-            ReplayLcdView.Events -> eventActions + listOfNotNull(reportMove, decisionSources)
+            ReplayLcdView.Events -> eventActions + listOfNotNull(reportMove, sourceAction)
             ReplayLcdView.Menu -> menuActions
         }
     }
@@ -900,7 +911,8 @@ fun MatchReplayScreen(
                             Action(action, modifier, alignedStart = stackControls)
                         }
                         if (moveReview) {
-                            ReplayLcdText(if (flaggedFaint) "Needs review · Overdex could not identify the finishing move"
+                            ReplayLcdText(if (guessFaint != null) "Finishing move not verified"
+                                else if (flaggedFaint) "Needs review · Overdex could not identify the finishing move"
                                 else "Needs review · Ending move missing from the recording")
                             reportMove?.let { Action(it) }
                             correctionStatus?.let { ReplayLcdText(it) }
@@ -908,14 +920,24 @@ fun MatchReplayScreen(
                         selectedDecision?.let { record ->
                             ReplayLcdText("Faint decision", heading = true)
                             record.credit?.moveName?.let { ReplayLcdText("Overdex attribution · $it") }
+                            record.bestGuess?.let { ReplayLcdText("Overdex best guess: ${it.moveName} · no KO credit") }
                             val origin = model.matchStartNanos ?: model.startNanos
                             for (entry in record.entries) {
                                 val ms = kotlin.math.round((entry.atNanos - origin) / 1_000_000.0).toLong()
                                 ReplayLcdText(String.format(Locale.ROOT, "%d:%02d.%03d · %s",
                                     ms / 60_000, ms / 1_000 % 60, ms % 1_000, entry.description))
-                                if (showDecisionSources) entry.sourceArticleIds.forEach { ReplayLcdText(it) }
                             }
-                            decisionSources?.let { Action(it) }
+                        }
+                        sourceAction?.let { Action(it) }
+                        if (showEventSources) {
+                            ReplayLcdText("Event sources", heading = true)
+                            if (eventSourceRows.isEmpty()) ReplayLcdText("No direct timeline entry for this Replay event.")
+                            val origin = model.matchStartNanos ?: model.startNanos
+                            for (source in eventSourceRows) {
+                                val time = source.atNanos?.let { formatReplayTime(it - origin) }
+                                ReplayLcdText(listOfNotNull(time, source.kind.label, source.description).joinToString(" · "))
+                                ReplayLcdText(source.id)
+                            }
                         }
                     }
                     ReplayLcdView.Menu -> {

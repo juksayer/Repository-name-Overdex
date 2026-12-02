@@ -10,6 +10,18 @@ internal object ReplayFastMoveRhythm {
     // Imported archives may contain corrupt clocks. An implausible gap cannot allocate unbounded animations.
     private const val MAX_PREDICTIONS = 8_192
 
+    /** Time-ordered native count losses on one side. A sample is not a loss without a baseline. */
+    fun countCuts(readings: Sequence<Pair<Long, Int>>): List<Long> {
+        var lastCount: Int? = null
+        return readings.filter { it.second in 0..3 }.groupBy({ it.first }, { it.second })
+            .toSortedMap().mapNotNull { (at, counts) ->
+                val count = counts.distinct().singleOrNull() ?: return@mapNotNull null
+                val previous = lastCount
+                if (previous == null || count < previous) lastCount = count
+                at.takeIf { previous != null && count < previous }
+            }
+    }
+
     fun present(
         supported: List<ReplayFastMoveCycle>,
         startNanos: Long,
@@ -34,9 +46,8 @@ internal object ReplayFastMoveRhythm {
         var inferredCount = 0
         for ((side, uses) in supported.groupBy { it.witness.side }) {
             val ordered = uses.sortedWith(compareBy({ it.impactAtNanos }, { it.startedAtNanos })).toMutableList()
-            // Short-gap timing is already resolved by ReplayFastMoveSchedule. For a
-            // longer gap, align only an unmeasured use within an uninterrupted rhythm.
-            var rephased = false
+            // Keep the evidence schedule intact. Fit the presentation (including
+            // supported damage) to the established phase when source jitter permits.
             for (i in 1 until ordered.size) {
                 val previous = ordered[i - 1]
                 val use = ordered[i]
@@ -45,8 +56,7 @@ internal object ReplayFastMoveRhythm {
                         previous.impactAtNanos < use.impactAtNanos
                 }
                 val aligned = if (window == null) use else alignUse(
-                    previous, use, ordered.getOrNull(i + 1), window, rephased, canPredict, contradicted, fixedImpact)
-                rephased = aligned !== use
+                    previous, use, ordered.getOrNull(i + 1), window, canPredict, contradicted, fixedImpact)
                 ordered[i] = aligned
             }
             result += ordered
@@ -88,7 +98,8 @@ internal object ReplayFastMoveRhythm {
                             val resolved = previous.witness.copy(observedAtNanos = edge,
                                 evidenceKinds = setOf(HP_RECEPTION), articleIds = reception.articleIds,
                                 sourceTimesNanos = setOf(edge), supportedReferenceGain = null)
-                            result[result.lastIndex] = ReplayFastMoveCycle(resolved, edge - duration, edge, timingAdjusted = true)
+                            result[result.lastIndex] = ReplayFastMoveCycle(resolved, edge - duration, edge, timingAdjusted = true,
+                                cadenceSourceArticleIds = anchor.witness.articleIds)
                             break@interval
                         }
                         if (contradicted(anchor, landing, from, until)) break@interval
@@ -98,7 +109,8 @@ internal object ReplayFastMoveRhythm {
                             damageTicks = emptyList(), archivedUseWithDamage = false, endsAtTerminalBoundary = false,
                         )
                         if (++inferredCount > MAX_PREDICTIONS) return supported
-                        lastProjection = ReplayFastMoveCycle(presentation, start, landing, timingAdjusted = landing != expected)
+                        lastProjection = ReplayFastMoveCycle(presentation, start, landing, timingAdjusted = landing != expected,
+                            cadenceSourceArticleIds = witness.articleIds)
                         result += lastProjection
                         if (landing == occupiedFrom) break@interval
                         start = landing
@@ -114,7 +126,6 @@ internal object ReplayFastMoveRhythm {
         use: ReplayFastMoveCycle,
         following: ReplayFastMoveCycle?,
         window: Pair<Long, Long>,
-        continuingCorrection: Boolean,
         eligible: (String, Long, Long) -> Boolean,
         contradicted: (ReplayFastMoveCycle, Long, Long, Long) -> Boolean,
         fixedImpact: (ReplayFastMoveCycle) -> Boolean,
@@ -124,29 +135,41 @@ internal object ReplayFastMoveRhythm {
         if (duration !in TURN..10 * TURN || duration % TURN != 0L ||
             duration != previous.witness.durationNanos || witness.moveName.isNullOrBlank() ||
             witness.moveName != previous.witness.moveName || witness.articleIds.isEmpty() ||
-            previous.witness.articleIds.isEmpty() || witness.damageTicks.isNotEmpty() ||
-            witness.archivedUseWithDamage || witness.endsAtTerminalBoundary || fixedImpact(use)) return use
-        if (!continuingCorrection && (use.timingAdjusted || witness.observedAtNanos != use.impactAtNanos)) return use
+            previous.witness.articleIds.isEmpty() || fixedImpact(use) ||
+            (witness.endsAtTerminalBoundary && witness.observedAtNanos >= witness.windowEndNanos) ||
+            witness.damageTicks.any { it.after <= 0f }) return use
+        // A source-timed launch is not an impact witness. Do not retime an
+        // already fitted landing by rounding its launch onto an impact grid.
+        if (use.timingAdjusted && witness.damageTicks.isEmpty() &&
+            witness.observedAtNanos == use.startedAtNanos) return use
         // Round the positive interval to the nearest whole cycle. Only a full,
         // uninterrupted span of eligible intervening beats can maintain phase.
         val gap = witness.observedAtNanos - previous.impactAtNanos
         if (gap <= 0 || gap > duration * MAX_PREDICTIONS) return use
         val beats = (gap + duration / 2) / duration
-        if (beats < (if (continuingCorrection) 1 else 4)) return use
+        if (beats < 1) return use
         val correction = beats * duration - gap
         if (kotlin.math.abs(correction) > minOf(400_000_000L, duration / 4)) return use
         val impact = witness.observedAtNanos + correction
         if (impact == use.impactAtNanos) return use
         val start = impact - duration
         val (from, until) = window
-        if (impact !in from until until || start < witness.windowStartNanos || impact > witness.windowEndNanos ||
+        if (impact !in from until until || witness.observedAtNanos !in from until until ||
+            witness.damageTicks.any { it.observedAtNanos !in from until until } ||
+            start < maxOf(from, witness.windowStartNanos) || impact >= witness.windowEndNanos ||
             (following != null && impact > following.startedAtNanos)) return use
         var beatStart = previous.impactAtNanos
-        repeat(beats.toInt()) {
+        repeat(beats.toInt()) { index ->
             val landing = beatStart + duration
-            if (!eligible(witness.side, beatStart, landing) || contradicted(previous, landing, from, until)) return use
+            // A real hit owns the final beat; HP plateaus only veto missing beats.
+            // A border-only witness can still be contradicted by settled HP.
+            val measuredEndpoint = index.toLong() == beats - 1 &&
+                witness.damageTicks.any { it.observedAtNanos == witness.observedAtNanos && it.after < it.before }
+            if (!eligible(witness.side, beatStart, landing) ||
+                (!measuredEndpoint && contradicted(previous, landing, from, until))) return use
             beatStart = landing
         }
-        return use.copy(startedAtNanos = start, impactAtNanos = impact, timingAdjusted = true)
+        return use.copy(startedAtNanos = start, impactAtNanos = impact, timingAdjusted = true,
+            cadenceSourceArticleIds = previous.witness.articleIds - witness.articleIds)
     }
 }

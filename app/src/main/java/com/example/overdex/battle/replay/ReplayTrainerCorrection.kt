@@ -33,6 +33,10 @@ data class ReplayTrainerCorrection(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val previousSpeciesNames: List<String> = emptyList(),
+    /** A cause note attached to an existing machine faint, not a separate performed move. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val reviewedFaintMarkerId: String? = null,
 ) {
     fun withSpecies(name: String): ReplayTrainerCorrection {
         require(kind != ReplayCorrectionKind.CONCESSION)
@@ -60,6 +64,10 @@ data class ReplayTrainerCorrection(
         require(moveName == null || (moveName.isNotBlank() && moveName.length <= 100))
         require(kind.isMove == (moveName != null))
         require(createdAtMillis >= 0)
+        require(reviewedFaintMarkerId == null || (kind.isMove &&
+            reviewedFaintMarkerId.length <= 80 &&
+            reviewedFaintMarkerId.startsWith(if (side == ReplayCorrectionSide.PLAYER) "faint:OPPONENT:" else "faint:PLAYER:") &&
+            reviewedFaintMarkerId.substringAfterLast(':').toLongOrNull() != null))
         require(originMatchId == null || (originMatchId.isNotBlank() && originMatchId.length <= 200))
         require(finishingMoveId == null || (kind == ReplayCorrectionKind.FAINT &&
             runCatching { UUID.fromString(finishingMoveId).toString() == finishingMoveId }.getOrDefault(false) &&
@@ -136,7 +144,12 @@ class ReplayTrainerCorrectionStore(private val root: File) {
         val mapped = source.entries.map { entry -> if (source.sourceMatchId == targetMatchId && !reverseSides) entry else entry.copy(matchId = targetMatchId,
             side = if (!reverseSides) entry.side else if (entry.side == ReplayCorrectionSide.PLAYER)
                 ReplayCorrectionSide.OPPONENT else ReplayCorrectionSide.PLAYER,
-            originMatchId = entry.originMatchId ?: source.sourceMatchId) }
+            originMatchId = entry.originMatchId ?: source.sourceMatchId,
+            reviewedFaintMarkerId = entry.reviewedFaintMarkerId?.let { marker ->
+                if (!reverseSides) marker else if (entry.side == ReplayCorrectionSide.PLAYER)
+                    marker.replaceFirst("faint:OPPONENT:", "faint:PLAYER:")
+                else marker.replaceFirst("faint:PLAYER:", "faint:OPPONENT:")
+            }) }
         val existing = list(targetMatchId).associateBy { it.id }
         mapped.forEach { entry -> require(existing[entry.id]?.let { it == entry || it.follows(entry) || entry.follows(it) } != false) {
             "An entry with the same ID already has different content."

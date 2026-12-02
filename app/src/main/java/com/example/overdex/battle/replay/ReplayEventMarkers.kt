@@ -23,6 +23,9 @@ data class ReplayEventMarker(
     /** Recorded performer for an effect whose subject is the affected Pokémon. */
     val causeSide: String? = null,
     val lastWitnessedAttack: ReplayLastWitnessedAttack? = null,
+    val bestGuess: ReplayFinishingGuess? = null,
+    val trainerCause: ReplayTrainerCorrection? = null,
+    val supportingArticleIds: List<String> = emptyList(),
 ) {
     internal val initiatingSide: String? get() = when (kind) {
         ReplayEventMarkerKind.MATCH_START -> null
@@ -42,7 +45,9 @@ data class ReplayEventMarker(
         "OPPONENT" -> "OPP"
         else -> if (kind == ReplayEventMarkerKind.MATCH_START) "" else "SIDE ?"
     }
-    val description: String get() = listOf(sideLabel, label).filter(String::isNotBlank).joinToString(" · ")
+    val description: String get() = listOfNotNull(sideLabel, label,
+        trainerCause?.moveName?.let { "Trainer-corrected: $it" } ?: bestGuess?.let { "Best guess: ${it.moveName}" })
+        .filter(String::isNotBlank).joinToString(" · ")
 }
 
 enum class ReplayEventMarkerKind(val shortLabel: String) {
@@ -124,6 +129,7 @@ internal object ReplayEventMarkers {
                 kind = ReplayEventMarkerKind.FAST_MOVE, atNanos = cycle.impactAtNanos, side = use.side,
                 label = "Hit observed · ${use.moveName ?: "move unknown"}${if (use.moveName != null) " inferred" else ""}",
                 sourceAtNanos = use.observedAtNanos, sourceArticleIds = use.articleIds.sorted(),
+                supportingArticleIds = cycle.cadenceSourceArticleIds.sorted(),
                 inferenceExplanation = "The HP bar shows one hit here. The move name follows $actor’s earlier rhythm, not a separate identification of this use.",
             )
         }
@@ -134,6 +140,7 @@ internal object ReplayEventMarkers {
                 id = "rhythm:${use.side}:${cycle.impactAtNanos}",
                 kind = ReplayEventMarkerKind.FAST_MOVE, atNanos = cycle.impactAtNanos, side = use.side,
                 label = "Inferred · ${use.moveName}", sourceAtNanos = use.observedAtNanos,
+                supportingArticleIds = cycle.cadenceSourceArticleIds.sorted(),
                 inferenceExplanation = "Expected from $actor’s last confirmed ${use.moveName}, every " +
                     if (turns == 1L) "turn." else "$turns turns.",
             )
@@ -151,6 +158,7 @@ internal object ReplayEventMarkers {
                 },
             sourceAtNanos = use.observedAtNanos,
             sourceArticleIds = use.articleIds.sorted(),
+            supportingArticleIds = cycle.cadenceSourceArticleIds.sorted(),
         )
     }
 

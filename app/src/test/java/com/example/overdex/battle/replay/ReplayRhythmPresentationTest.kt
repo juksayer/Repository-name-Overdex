@@ -69,6 +69,52 @@ class ReplayRhythmPresentationTest {
         assertEquals(listOf(10L, 15L, 20L, 25L), inferredAt(battle(listOf(warning), end = 29)))
     }
 
+    @Test fun measuredHpDropsLandOnRegularBeatsWithOriginalTimelineSources() {
+        val jitter = 160_000_000L
+        val late = 20 * turn + jitter
+        val use = hit("later", 20)
+        val nextUse = use.copy(monotonicTimeNanos = late, recordedAt = 54_000, predecessorIds = listOf("damage"),
+            payload = (use.payload as ArchivedFastMoveUseObserved).copy(evidenceKinds = listOf("HP_DAMAGE_TICK")))
+        val tick = event("damage", ArchivedActiveHpBarDamageTickMeasured("OPPONENT", .75f, .5f, .25f), 20)
+            .copy(monotonicTimeNanos = late)
+        val archive = battle(listOf(nextUse, tick), end = 28)
+        val original = MatchArchiveSerializer.serialize(archive)
+        val model = MatchReplayModel(archive)
+        val fast = model.eventMarkers.filter { it.kind == ReplayEventMarkerKind.FAST_MOVE }
+        assertEquals((5..25 step 5).map { it * turn }, fast.map { it.atNanos })
+        val beat = fast.single { "damage" in it.sourceArticleIds }
+        assertEquals(late, beat.sourceAtNanos)
+        assertTrue("timing estimated" in beat.label)
+        assertTrue("witnessed" in beat.supportingArticleIds)
+        val before = model.sceneAt(beat.atNanos - 1)
+        assertEquals(.75f, before.opponentHp!!.filledFraction!!, .0001f)
+        val hit = model.sceneAt(beat.atNanos)
+        assertEquals(.5f, hit.opponentHp!!.filledFraction!!, .0001f)
+        assertEquals(.75f, hit.opponentHp.damageTrailFraction!!, .0001f)
+        assertTrue(hit.opponentHp.borderPulse)
+        assertEquals(setOf(late), hit.fastMoveActions.single { it.side == "PLAYER" }.damageObservationTimesNanos)
+        assertEquals(.5f, model.sceneAt(late).opponentHp!!.filledFraction!!, .0001f)
+        assertEquals(before, model.sceneAt(beat.atNanos - 1))
+        assertEquals(original, MatchArchiveSerializer.serialize(archive))
+    }
+
+    @Test fun nativeBallCountDropOnEitherSideCutsRhythmBeforeReplacement() {
+        fun count(id: String, n: Int, t: Int, side: String): ArchivedRealityArticle =
+            event(id, if (side == "PLAYER") ArchivedPlayerPokeBallCountMeasured(n, 3)
+                else ArchivedOpponentBattleResourceCountMeasured("POKE_BALLS", n, 3), t)
+                .copy(sourceId = "${side}_POKE_BALLS_WITNESS")
+        fun projectedTimes(archive: MatchArchive) = MatchReplayModel(archive).eventMarkers.filter {
+            it.kind == ReplayEventMarkerKind.FAST_MOVE && it.label.startsWith("Inferred")
+        }.map { it.atNanos / turn }
+        for (side in listOf("PLAYER", "OPPONENT")) {
+            val baseline = count("initial", 3, 3, side)
+            val unchanged = count("same", 3, 8, side)
+            val loss = count("drop", 2, 13, side)
+            assertEquals(listOf(10L), projectedTimes(battle(listOf(baseline, unchanged, loss), end = 24)))
+            assertEquals(listOf(10L, 15L, 20L), projectedTimes(battle(listOf(baseline, unchanged), end = 24)))
+        }
+    }
+
     private fun battle(extra: List<ArchivedRealityArticle> = emptyList(), end: Int = 20) =
         MatchArchive(matchId = "rhythm", articles = listOf(
             event("go", ArchivedMatchStarted, 0),
