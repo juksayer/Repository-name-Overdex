@@ -24,6 +24,37 @@ class DesktopPointerControllerTest {
         assertEquals(0L, pointer.motionRevision)
     }
 
+    @Test fun `momentary input forgets position and does not enable latched mode`() {
+        val pointer = DesktopPointerController().apply { setViewport(1_000f, 800f) }
+        pointer.beginHold(.25f, .75f)
+        assertTrue(pointer.holding)
+        assertFalse(pointer.latched)
+        assertTrue(pointer.moveBy(.15f, -.5f, 1f, 1f))
+        pointer.endHold()
+        assertFalse(pointer.enabled)
+        assertNull(pointer.hoveredTargetId)
+        assertEquals(.5f, pointer.x, 0f)
+        assertEquals(.5f, pointer.y, 0f)
+        pointer.beginHold(.8f, .1f)
+        assertEquals(.8f, pointer.x, 0f)
+        assertEquals(.1f, pointer.y, 0f)
+        pointer.beginSurface("new-surface")
+        assertFalse(pointer.enabled)
+    }
+
+    @Test fun `manual trackpad can take over without stale hold cleanup moving its cursor`() {
+        val pointer = DesktopPointerController().apply { setViewport(1_000f, 800f) }
+        pointer.beginHold(.25f, .75f)
+        pointer.setEnabled(true)
+        pointer.setTarget("row", 0f, 0f, 200f, 160f)
+        pointer.centerOnTarget("row")
+        pointer.endHold()
+        assertTrue(pointer.latched)
+        assertFalse(pointer.holding)
+        assertEquals(.1f, pointer.x, 0f)
+        assertEquals(.1f, pointer.y, 0f)
+    }
+
     @Test fun `relative motion maps LCD fractions independently on both axes`() {
         val pointer = pointer()
         assertTrue(pointer.moveBy(50f, -25f, 200f, 100f))

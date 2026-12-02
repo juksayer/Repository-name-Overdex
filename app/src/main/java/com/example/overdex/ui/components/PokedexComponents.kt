@@ -169,9 +169,15 @@ fun InstrumentLCD(
     onTap: (() -> Unit)? = null,
     contentRotationDegrees: Float = 0f,
     edgeToEdgeContent: Boolean = false,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    holdTrackball: Boolean = false,
+    onTrackballStart: (Offset) -> Unit = {},
+    onTrackballMove: (Offset) -> Unit = {},
+    onTrackballEnd: () -> Unit = {},
 ) {
     val keyboardVisible = keyboardController?.isVisible == true
+    val currentOnDrag by rememberUpdatedState(onDrag)
+    val currentOnTap by rememberUpdatedState(onTap)
     val compactPadding = edgeToEdgeContent || keyboardVisible
     val contentFillsSurface = edgeToEdgeContent && lcdContent != null && !keyboardVisible && contentRotationDegrees == 0f
     val latestIdentifiedPokemon = presentationState.timeline.events
@@ -183,21 +189,22 @@ fun InstrumentLCD(
             .testTag("instrument-lcd-frame")
             .background(Color.Black.copy(alpha = 0.15f), RoundedCornerShape(4.dp))
             .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(4.dp))
+            .padding(if (compactPadding) 3.dp else 8.dp)
+            .lcdHoldTrackball(holdTrackball && !keyboardVisible, onTrackballStart, onTrackballMove, onTrackballEnd)
             .then(
                 if (!keyboardVisible && lcdContent == null && (onDrag != null || onTap != null)) {
                     Modifier.pointerInput(Unit) {
                         detectDragGestures(
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                onDrag?.invoke(dragAmount)
+                                currentOnDrag?.invoke(dragAmount)
                             }
                         )
                     }.pointerInput(Unit) {
-                        detectTapGestures { onTap?.invoke() }
+                        detectTapGestures { currentOnTap?.invoke() }
                     }
                 } else Modifier
             )
-            .padding(if (compactPadding) 3.dp else 8.dp)
     ) {
         // LCD Surface
         Column(

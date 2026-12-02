@@ -1742,6 +1742,20 @@ against recorded positive and negative examples before tightening it; include
 the saved Seviper ending, an earlier nonlethal hit, a shielded attack and a
 concession.
 
+**Replay survival check for release-timed final charge credit.** A saved
+match-end decision without a localized departure can carry the charge banner's
+capture time. That clock is a release, not a hit. If a same-exchange centered
+HP frame shows a qualified damage trail after the release, a recipient HP
+sample before that damage frame does not contradict the KO. Later living HP,
+a block, or an intervening exchange still prevent credit. Cite the damage
+frame alongside the recorded decision, keep the original clocks, and label
+the landing inferred. Without a verified cry, a localized grow, contract and
+clear sequence on that last combatant can corroborate the departure when
+the same exchange supplies damage, last-ball count and the matching result.
+A single flash, the damage frame alone, or missing audio does not establish
+a faint or measured zero HP. Recorded regression: Camerupt's Rock Tomb into Golbat,
+Moondrop archive `57530f50`.
+
 **Competing-attack check, both directions.** Between the proposed hit and the
 verified departure, check source-timed Fast Move audio for a credible separate
 hit before crediting a Charged Move. Before crediting a Fast Move, check for a
@@ -1787,3 +1801,94 @@ credit. It does not rank terminal or Fast Move candidates. A measured block,
 a shield count change, or a supported competing attack withholds the guess.
 A Trainer Correction applies to the selected faint in the original Replay
 and does not create a second move, KO marker, or replay attack.
+
+### Replay Recheck evidence
+
+Recheck is a read-only scan for one selected faint. It reopens retained audio
+and eligible frame crops around the source-clock exchange without using
+prepared Replay findings as its scan result. A clip can overlap the start of the
+window, but only candidates and supporting audio within the requested window
+are shown. Saved particle measurements are labeled separately from pixels read
+again. A named charged announcement linked to a sided shield block can rule
+out that exchange as a finishing hit; a sound candidate or isolated flash
+cannot award credit. Report missing media, partial coverage, and a scan with no
+supported match separately. Recheck writes no Articles or Trainer Correction,
+and changes neither the saved timeline nor the current Replay attribution.
+
+**Replay shield animation from late corroboration.** A native, unsided
+`BLOCKED!` callout and a one-shield decrement on the defender can identify a
+block when only one named, completed charge could have spent that shield.
+Include unknown attackers as competing explanations; exclude the defender's
+own attacks as possible causes of its own shield expenditure. Require the
+same pair without an intervening charge cue, faint, result, or capture
+interruption. The animation follows the charge's reconstructed impact, not
+the later callout or count clock. Do not expand the unsided-text-only window.
+The December 2 Fearow match tests two blocked Brutal Swings and a third
+unshielded swing.
+
+**Replay block attribution and Protect Shield accounting (design rule, not
+yet implemented).** Track the blocked hit and the shield expenditure separately.
+A supported `BLOCKED!` callout establishes a block, not its cause. Only a
+verified decrease in the defending side's shield count changes that side's
+balance. A count read after a switch still belongs to the team, but link the
+spend to an earlier charge only when the evidence identifies that exchange
+without a competing hit. A reliable drop still counts when an exception
+species is active.
+
+Check exceptions against the actual recipient at the impact time, not the
+current on-screen species when Replay reads the shield count. The exception
+list starts with Mimikyu's Disguise: it can block the first unshielded Charged
+Attack Mimikyu takes in a battle. Require evidence of that trigger, such as
+a matched block while the count remains unchanged and Disguise is still
+intact, or a verified Disguised-to-Busted transition tied to the impact.
+Do not reset it on a switch or infer the trigger just from the species name.
+With a supported block but no reliable cause, show **Blocked · cause
+unknown**, preserve the last observed shield count, and link the LCD
+evidence. No other species exception is assumed.
+
+The Dec. 2 1:00 p.m. Moondrop match is the regression example: the impact
+crop shows `BLOCKED!` after Turtonator's Brutal Swing against Mimikyu,
+and the next reliable crop still shows two opponent shields. That supports
+Disguise, not a third Protect Shield or a shield spend. Keep both source
+times available. Also test Mimikyu with a verified shield drop and an
+ambiguous block with no usable count.
+
+**Proposed: rank native callouts by glyph shape.** Keep the original crop,
+source clock, and raw OCR. Compare the image against the phrases legal for
+that region and battle phase, including a no-match option. For named charges,
+score the performer and move separately so the repeated `used` and shared
+words cannot drown out the distinguishing letters. A clearly separated
+best match may drive Replay provisionally. A weak or near-tied fit remains
+unknown. In the LCD, report the accepted or leading phrase, runner-up, fit
+and margin, visible coverage, and linked source crop. A similarity score is
+not a probability. Never rewrite the native read or label a shape match as
+Trainer Correction.
+
+Callout recognition is separate from event attribution. `BLOCKED!` can
+support an attack being blocked without proving that a trainer spent a
+shield. A verified count change can corroborate expenditure even if sampled
+after a switch; support must associate the earlier impact independently,
+not assume that the later active combatant was the recipient. Crop-clipped
+letters require explicit coverage accounting and competing/blank controls.
+
+Status: offline pixel comparison only, not wired into the app. In the
+December 2 1:00 p.m. archive, two withheld `Shadow Bal!` crops both rank
+Shadow Ball above Seed Bomb, Shadow Sneak, and Earth Power using a separate
+match's Shadow Ball reference. A held-out Seed Bomb stays Seed Bomb. The
+12:58 p.m. edge-clipped `BLOCKI` did not separate from non-block text in the
+first scan; do not lower a global threshold to recover it. The 1:00 p.m.
+archive also contains a native Blocked callout after Brutal Swing while the
+next shield crop still shows both icons. Retain that as a counterexample to
+automatic shield spending.
+
+**Replay HP steps from compressed testimony.** If a fitted fast-move cycle
+contains closely spaced HP receptions, a qualified higher baseline, a
+repeatable intervening level, a linked native damage tick, and a qualified
+lower reading may show two separate losses. Use the reference cadence only
+to fit the animation, with no change to the archived times or values. Both
+appearances and the ordinary-play window must remain intact, the two losses
+must be comparable, and both fitted beats must have room. Keep a bunched
+drop when the intervening level is unsupported; a projected attack alone
+cannot split the damage. A separately supported set of two or three hits may
+divide a single aggregate loss between trustworthy endpoints in the ordinary
+HP path. Neither projection awards energy or finishing-hit credit.

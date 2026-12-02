@@ -94,11 +94,11 @@ fun OverdextopCrt(
         pointerController?.centerOnTarget(controller.selectedPointerTargetId)
         onDispose { pointerController?.clearTargets() }
     }
-    // Layout, scroll, and keyboard selection may change what lies under the
-    // pointer. Only movement made during this attachment changes selection;
-    // returning to the launcher must not consume an old movement revision.
+    // The shell dispatches momentary hold movement synchronously. In the
+    // latched pad, only motion made during this attachment changes selection;
+    // launcher re-entry must not consume an old motion revision.
     LaunchedEffect(pointerController?.motionRevision) {
-        if (pointerController?.enabled == true && pointerController.motionRevision > attachmentMotionBaseline) {
+        if (pointerController?.latched == true && pointerController.motionRevision > attachmentMotionBaseline) {
             pointerController.hoveredTargetId?.let(controller::select)
         }
     }

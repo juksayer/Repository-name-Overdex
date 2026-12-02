@@ -92,6 +92,9 @@ import com.example.overdex.ui.components.BreathingLED
 import com.example.overdex.ui.components.EnemyTeamMemoryOverlay
 import com.example.overdex.ui.components.FilterSettings
 import com.example.overdex.ui.components.InstrumentLCD
+import com.example.overdex.model.navigation.DesktopPointerController
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.Canvas
 import com.example.overdex.ui.components.LiveMoveAnalysisPanel
 import com.example.overdex.ui.components.OverlayState
 import com.example.overdex.ui.components.StatusIndicator
@@ -318,6 +321,8 @@ private fun RotatedInstrumentViewport(
     }
 }
 
+private enum class ShellDirection { UP, DOWN, LEFT, RIGHT }
+
 @Composable
 fun ODXFiShell(
     onUp: () -> Unit = {},
@@ -359,6 +364,8 @@ fun ODXFiShell(
     onKeyActivated: ((String) -> Unit)? = null,
     onLcdDrag: ((Offset) -> Unit)? = null,
     onLcdTap: (() -> Unit)? = null,
+    lcdDesktopPointer: DesktopPointerController? = null,
+    onLcdTrackballHover: (String) -> Unit = {},
 
     showBattleOverlay: Boolean = true,
     viewModel: PokedexViewModel? = null,
@@ -374,6 +381,10 @@ fun ODXFiShell(
         ?: remember { mutableStateOf(InstrumentDeploymentState.IDLE) }
     val currentDeploymentState = deploymentState ?: sessionControl?.deploymentState ?: observedDeploymentState
     val startAction: () -> Unit = onStart ?: sessionControl?.toggle ?: { viewModel?.toggleObservation() }
+
+    val shellTrackball = remember { DesktopPointerController() }
+    val lcdPointer = lcdDesktopPointer ?: shellTrackball
+    var trackballTravel by remember { mutableStateOf(Offset.Zero) }
 
     var overlayState by remember { mutableStateOf(OverlayState.EXPANDED) }
 
@@ -399,6 +410,15 @@ fun ODXFiShell(
     val isInputOwner = inputAttached && if (navigationOwner != null) {
         ownerLifecycleState == Lifecycle.State.RESUMED
     } else currentRoute == owningRoute
+    fun dispatchDirection(direction: ShellDirection) {
+        if (!ownsInput()) return
+        when (direction) {
+            ShellDirection.UP -> onUp()
+            ShellDirection.DOWN -> onDown()
+            ShellDirection.LEFT -> onLeft()
+            ShellDirection.RIGHT -> onRight()
+        }
+    }
     val instanceId = remember { UUID.randomUUID().toString().take(8) }
     val remoteFocusRequester = remember { FocusRequester() }
     val remoteBackPressTracker = remember {
@@ -532,19 +552,19 @@ fun ODXFiShell(
             val firstPress = keyDown && event.repeatCount == 0
             when (event.keyCode) {
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (keyDown) onUp()
+                    if (keyDown) dispatchDirection(ShellDirection.UP)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (keyDown) onDown()
+                    if (keyDown) dispatchDirection(ShellDirection.DOWN)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (keyDown) onLeft()
+                    if (keyDown) dispatchDirection(ShellDirection.LEFT)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (keyDown) onRight()
+                    if (keyDown) dispatchDirection(ShellDirection.RIGHT)
                     true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER,
@@ -677,6 +697,7 @@ fun ODXFiShell(
                         .clip(RoundedCornerShape(2.dp))
                         .background(if (isBinderMode) Color(0xFF241A12) else PokedexScreen)
                         .border(1.dp, Color.Black.copy(alpha = 0.3f), RoundedCornerShape(2.dp))
+                        .onSizeChanged { shellTrackball.setViewport(it.width.toFloat(), it.height.toFloat()) }
                 ) {
                     RotatedInstrumentViewport(
                         active = isBinderMode,
@@ -737,6 +758,18 @@ fun ODXFiShell(
                     }
 
                     }
+                    if (lcdDesktopPointer == null && shellTrackball.holding) {
+                        Canvas(Modifier.fillMaxSize().testTag("odxfi-trackball-cursor")) {
+                            val radius = 5.dp.toPx()
+                            val center = Offset(
+                                shellTrackball.pixelX.coerceIn(radius, (size.width - radius).coerceAtLeast(radius)),
+                                shellTrackball.pixelY.coerceIn(radius, (size.height - radius).coerceAtLeast(radius)),
+                            )
+                            drawCircle(Color(0xFF080F0B), radius, center)
+                            drawCircle(TerminalGreen, radius - 1.dp.toPx(), center,
+                                style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                        }
+                    }
                 }
             }
 
@@ -748,8 +781,8 @@ fun ODXFiShell(
                     icon = Icons.Default.ArrowDropUp,
                     contentDescription = "Up",
                     iconRotationDegrees = if (isBinderMode) 90f else 0f,
-                    onClick = onUp,
-                    onLongClick = onUpLong,
+                    onClick = { dispatchDirection(ShellDirection.UP) },
+                    onLongClick = { if (ownsInput()) onUpLong() },
                     onPressChanged = onUpPressChanged,
                 )
                 InstrumentButton(
@@ -757,8 +790,8 @@ fun ODXFiShell(
                     icon = Icons.Default.ArrowDropDown,
                     contentDescription = "Down",
                     iconRotationDegrees = if (isBinderMode) 90f else 0f,
-                    onClick = onDown,
-                    onLongClick = onDownLong,
+                    onClick = { dispatchDirection(ShellDirection.DOWN) },
+                    onLongClick = { if (ownsInput()) onDownLong() },
                     onPressChanged = onDownPressChanged,
                 )
                 InstrumentButton(
@@ -766,8 +799,8 @@ fun ODXFiShell(
                     icon = Icons.AutoMirrored.Filled.ArrowLeft,
                     contentDescription = "Left",
                     iconRotationDegrees = if (isBinderMode) 90f else 0f,
-                    onClick = onLeft,
-                    onLongClick = onLeftLong,
+                    onClick = { dispatchDirection(ShellDirection.LEFT) },
+                    onLongClick = { if (ownsInput()) onLeftLong() },
                     onPressChanged = if (isBinderMode) onLeftPressChanged else null
                 )
                 InstrumentButton(
@@ -775,8 +808,8 @@ fun ODXFiShell(
                     icon = Icons.AutoMirrored.Filled.ArrowRight,
                     contentDescription = "Right",
                     iconRotationDegrees = if (isBinderMode) 90f else 0f,
-                    onClick = onRight,
-                    onLongClick = onRightLong,
+                    onClick = { dispatchDirection(ShellDirection.RIGHT) },
+                    onLongClick = { if (ownsInput()) onRightLong() },
                     onPressChanged = if (isBinderMode) onRightPressChanged else null
                 )
             }
@@ -844,6 +877,44 @@ fun ODXFiShell(
                     onKeyActivated = onKeyActivated,
                     onDrag = onLcdDrag,
                     onTap = onLcdTap,
+                    holdTrackball = !lcdPointer.latched && isInputOwner,
+                    onTrackballStart = { position ->
+                        trackballTravel = Offset.Zero
+                        if (ownsInput()) lcdPointer.beginHold(position.x, position.y)
+                    },
+                    onTrackballMove = { delta ->
+                        if (lcdPointer.holding && ownsInput()) {
+                            val moved = lcdPointer.moveBy(delta.x, delta.y, 1f, 1f)
+                            if (lcdDesktopPointer != null) {
+                                if (moved) lcdPointer.hoveredTargetId?.let(onLcdTrackballHover)
+                            } else {
+                                // A hold routes to the same navigation actions as the D-pad.
+                                // Binder content is a quarter turn relative to the physical LCD.
+                                val logical = if (isBinderMode) Offset(delta.y, -delta.x) else delta
+                                val travel = trackballTravel + logical
+                                val vertical = kotlin.math.abs(travel.y) >= kotlin.math.abs(travel.x)
+                                val distance = if (vertical) travel.y else travel.x
+                                val step = 0.15f
+                                val steps = (kotlin.math.abs(distance) / step).toInt().coerceAtMost(8)
+                                if (steps == 0) trackballTravel = travel
+                                else {
+                                    val direction = if (distance < 0f) -1 else 1
+                                    val residual = (distance - direction * steps * step).coerceIn(-step, step)
+                                    trackballTravel = if (vertical) Offset(0f, residual) else Offset(residual, 0f)
+                                    val action = if (vertical) {
+                                        if (direction < 0) ShellDirection.UP else ShellDirection.DOWN
+                                    } else {
+                                        if (direction < 0) ShellDirection.LEFT else ShellDirection.RIGHT
+                                    }
+                                    repeat(steps) { dispatchDirection(action) }
+                                }
+                            }
+                        }
+                    },
+                    onTrackballEnd = {
+                        lcdPointer.endHold()
+                        trackballTravel = Offset.Zero
+                    },
                     contentRotationDegrees = if (isBinderMode) 90f else 0f,
                     edgeToEdgeContent = isBinderMode || lcdEdgeToEdgeContent || keyboardVisible,
                     modifier = modifier

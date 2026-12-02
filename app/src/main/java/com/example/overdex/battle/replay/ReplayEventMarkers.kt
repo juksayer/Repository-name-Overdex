@@ -122,6 +122,16 @@ internal object ReplayEventMarkers {
     fun fastMoves(cycles: List<ReplayFastMoveCycle>, actorAt: (String, Long) -> String? = { _, _ -> null }):
         List<ReplayEventMarker> = cycles.map { cycle ->
         val use = cycle.witness
+        if (cycle.hpDisplayStep != null) {
+            return@map ReplayEventMarker(
+                id = "hp-step:${use.side}:${cycle.impactAtNanos}",
+                kind = ReplayEventMarkerKind.FAST_MOVE, atNanos = cycle.impactAtNanos, side = use.side,
+                label = "HP step · ${use.moveName} · timing estimated",
+                sourceAtNanos = use.observedAtNanos, sourceArticleIds = use.articleIds.sorted(),
+                supportingArticleIds = cycle.cadenceSourceArticleIds.sorted(),
+                inferenceExplanation = "Separate measured HP losses are shown at the move's reconstructed impact cadence.",
+            )
+        }
         if (ReplayFastMoveRhythm.HP_RECEPTION in use.evidenceKinds) {
             val actor = actorAt(use.side, cycle.startedAtNanos) ?: "the attacker"
             return@map ReplayEventMarker(

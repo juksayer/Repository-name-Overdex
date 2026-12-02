@@ -58,9 +58,10 @@ fun MatchArchiveDirectoryScreen(
     onLcdUpdate: (String?, String?) -> Unit = { _, _ -> },
     onLcdContentUpdate: ((@Composable () -> Unit)?) -> Unit = {},
     replaySelection: Boolean = false,
+    onLeft: (() -> Unit) -> Unit = {},
+    onRight: (() -> Unit) -> Unit = {},
 ) {
     val title = if (replaySelection) "MATCH REPLAY" else "MATCH HISTORY"
-    val action = if (replaySelection) "REPLAY" else "SUMMARY"
     val context = LocalContext.current
     val reader = remember(context) { BattleRecordStore(context.applicationContext) }
     var selectedUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -70,6 +71,7 @@ fun MatchArchiveDirectoryScreen(
     var initialLoading by remember { mutableStateOf(true) }
     var matches by remember { mutableStateOf(emptyList<MatchHistoryItem>()) }
     val listState = rememberLazyListState()
+    var backFocused by rememberSaveable { mutableStateOf(false) }
     val latestBack by rememberUpdatedState(onBack)
     val latestOpen by rememberUpdatedState(onOpenArchive)
 
@@ -131,6 +133,7 @@ fun MatchArchiveDirectoryScreen(
     val selectedIndex = matches.indexOfFirst { it.sourceUri == selectedUri }
     val selectedEntry = matches.getOrNull(selectedIndex)
     val busy = isLoading || initialLoading
+    val canOpen = !busy && selectedEntry != null && (!replaySelection || selectedEntry.readError == null)
     fun dateLabel(entry: MatchHistoryItem): String = entry.summary?.recordedAt?.let {
         SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(it))
     } ?: "Date unavailable"
@@ -161,29 +164,26 @@ fun MatchArchiveDirectoryScreen(
             errorMessage ?: if (busy) "READING SAVED MATCHES…" else selectedEntry?.resultLabel ?: "NO SAVED MATCHES")
     }
     BackHandler { latestBack() }
+    fun moveMatch(delta: Int) {
+        if (busy || matches.isEmpty()) return
+        val next = matches.getOrNull((selectedIndex + delta).coerceIn(0, matches.lastIndex)) ?: return
+        userSelected = true
+        selectedUri = next.sourceUri
+        selectedMatchId = next.summary?.matchId
+        errorMessage = null
+        backFocused = false
+    }
+
     SideEffect {
-        onUp {
-            if (!busy && matches.isNotEmpty()) {
-                userSelected = true
-                selectedUri = matches[(selectedIndex - 1).coerceAtLeast(0)].sourceUri
-                selectedMatchId = matches.firstOrNull { it.sourceUri == selectedUri }?.summary?.matchId
-                errorMessage = null
-            }
-        }
-        onDown {
-            if (!busy && matches.isNotEmpty()) {
-                userSelected = true
-                selectedUri = matches[(selectedIndex + 1).coerceAtMost(matches.lastIndex)].sourceUri
-                selectedMatchId = matches.firstOrNull { it.sourceUri == selectedUri }?.summary?.matchId
-                errorMessage = null
-            }
-        }
-        onA { openSelected() }
+        onUp { moveMatch(-1) }
+        onDown { moveMatch(1) }
+        onLeft { if (canOpen) backFocused = false }
+        onRight { backFocused = true }
+        onA { if (backFocused) latestBack() else openSelected() }
         onB { latestBack() }
     }
 
     PublishMatchLcd(onLcdContentUpdate) {
-        val canOpen = !busy && selectedEntry != null && (!replaySelection || selectedEntry.readError == null)
         EventRail(
             entries = listOf(
                 EventRailEntry("open", if (replaySelection) "Play match" else "OPEN SUMMARY",
@@ -191,7 +191,7 @@ fun MatchArchiveDirectoryScreen(
                 EventRailEntry("back", if (replaySelection) "Back" else "BACK",
                     EventRailMarker.Article, activate = { latestBack() }),
             ),
-            selection = "open".takeIf { canOpen },
+            selection = if (backFocused) "back" else "open".takeIf { canOpen },
         )
     }
 
@@ -235,7 +235,7 @@ fun MatchArchiveDirectoryScreen(
             errorMessage?.takeIf { it != selectedEntry?.readError }
                 ?.let { TerminalText(it, color = Color.Red, fontSize = 11.sp) }
             Spacer(Modifier.height(6.dp))
-            TerminalText(if (busy) "READING SAVED MATCHES…" else "↑/↓ MATCH   A $action   B BACK",
+            TerminalText(if (busy) "READING SAVED MATCHES…" else "↑/↓ MATCH   ←/→ ACTION   A SELECT   B BACK",
                 color = TerminalDimGreen, fontSize = 11.sp)
         }
     }

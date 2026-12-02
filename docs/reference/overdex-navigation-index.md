@@ -46,9 +46,30 @@ supplies the trackpad and pointer inside the existing display areas; ODXFiShell
 geometry and CRT GlassShield remain unchanged. Other modules retain their
 existing LCD and physical controls.
 
-A trackpad contact is limited to the LCD pad's measured rectangle. Leaving any
-edge cancels that contact through release, including re-entry and delivered
-historical touch samples; only a fresh contact inside can move or tap again.
+The optional, latched Desktop trackpad stays available through Select. In
+ordinary LCD context, a stationary touch of at least one second activates the
+shared momentary trackball. The cursor starts at the new touch's normalized
+position, moves 2.5× as far vertically as horizontally for equal fractions
+of LCD travel, then disappears and resets on release or cancellation. Release
+does not activate anything. On the Desktop it selects by CRT target; other
+modules with directional navigation use the same actions as the D-pad
+(including rotated binders). Ordinary child taps, scrolling and sliders still
+belong to the LCD. The trackball is disabled while typing on the LCD keyboard.
+Neither path enables direct CRT touch. The shell sends directional buttons,
+external D-pad keys and hold steps to the same active destination, never an
+outgoing screen. Within a screen, directions still navigate its active surface:
+for example, a list selects rows, a grid moves spatially, and Replay's
+Playback and Events panels step time and events respectively.
+
+Match History and Match Summary share one directional contract: Up/Down
+browses the CRT (selects a match row or scrolls the summary), Left/Right moves
+between LCD actions without wrapping, A invokes the focused action, and B
+returns. Selecting another History row restores focus to Open Summary.
+Match Replay playback controls are unchanged.
+
+Full-time trackpad input stays within its measured pad rectangle. For the
+momentary trackball, an excursion pauses motion and re-entry reanchors before
+more motion is applied, including with delivered historical touch samples.
 
 Programs → Settings → Shortcuts configures the available launcher destinations.
 Each has independent Desktop and Programs flags, saved by HomeScreenPreferences.

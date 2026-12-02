@@ -7,6 +7,7 @@ import com.example.overdex.battle.inference.ConfirmedOpeningLead
 import com.example.overdex.battle.inference.TeamLossObservation
 import com.example.overdex.battle.inference.TeamLossResolution
 import com.example.overdex.battle.inference.TeamLossResolver
+import com.example.overdex.battle.inference.TerminalEffectFrame
 import com.example.overdex.battle.inference.qualifiedCenteredDamage
 import com.example.overdex.battle.inference.qualifiedHandoffBar
 import com.example.overdex.battle.inference.qualifiedHandoffCry
@@ -112,6 +113,108 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
             }
         }
     }
+    // A match-end inferred faint can share its source clock with the release
+    // banner, even though the recipient is still alive during the windup.
+    // Only a qualified same-exchange damage frame moves this survival check.
+    val matchEndChargeDamageByFaintId: Map<String, ArchivedRealityArticle> =
+        if (!MatchEndAttackCredit.ready(archive)) emptyMap() else sourceArticles
+            .filter { it.sourceId == "FINISHING_HIT_INTERPRETER" && it.payload is ArchivedFinishingHitCredited }
+            .associateBy { (it.payload as ArchivedFinishingHitCredited).faintArticleId }
+            .mapNotNull { (id, credit) ->
+                val faint = uniqueSources[id] ?: return@mapNotNull null
+                val loss = faint.payload as? ArchivedActivePokemonFaintedWitnessed ?: return@mapNotNull null
+                val hit = credit.payload as ArchivedFinishingHitCredited
+                val at = faint.monotonicTimeNanos ?: return@mapNotNull null
+                val refs = credit.predecessorIds + credit.evidenceReferences.orEmpty()
+                val charge = uniqueSources[hit.moveArticleId]
+                val spend = charge?.payload as? ArchivedChargedMoveEnergySpent ?: return@mapNotNull null
+                if (faint.sourceId != "MATCH_END_INTERPRETER" || loss.basis != MatchEndAttackCredit.BASIS ||
+                    hit.basis != MatchEndAttackCredit.BASIS || !hit.valid || hit.moveKind != "CHARGED" ||
+                    hit.cryArticleId != null || hit.landingAtNanos != at || hit.moveSourceAtNanos != at ||
+                    charge.monotonicTimeNanos != at || id !in refs || charge.articleId !in refs ||
+                    setOf(hit.attackingSide, hit.damagedSide) != setOf("PLAYER", "OPPONENT") ||
+                    hit.damagedSide != loss.side || !hit.recipientSpeciesName.equals(loss.speciesName, true) ||
+                    spend.side != hit.attackingSide || !spend.speciesName.equals(hit.attackerSpeciesName, true) ||
+                    !spend.moveName.equals(hit.moveName, true)) return@mapNotNull null
+                val ordered = sourceArticles.asSequence()
+                    .filter { it.monotonicTimeNanos?.let { t -> t > at && t - at <= MATCH_END_DAMAGE_WINDOW } == true }
+                    .sortedBy { it.monotonicTimeNanos }
+                val damage = ordered.takeWhile { row ->
+                    when (val p = row.payload) {
+                        is ArchivedMatchEnded, ArchivedGetReadyWitnessed, ArchivedAttackIncoming,
+                        ArchivedChargeMoveUsedAnnounced, is ArchivedChargedMoveEnergySpent, is ArchivedFastMoveUseObserved,
+                        ArchivedObservationRestartedByUser, ArchivedObservationSessionStoppedByUser,
+                        ArchivedScreenIgnoredByUser -> false
+                        is ArchivedActivePokemonSpeciesWitnessed -> !p.speciesName.equals(
+                            if (p.side == loss.side) loss.speciesName else hit.attackerSpeciesName, true)
+                        is ArchivedRawText -> !(row.sourceId == "${loss.side}_HP_EFFECTIVENESS_TEXT_WITNESS" &&
+                            p.value.trim().equals("BLOCKED!", true))
+                        else -> true
+                    }
+                }.firstOrNull { row ->
+                    val p = row.payload as? ArchivedCompleteHpBarObserved
+                    p != null && p.side == loss.side && row.articleId in uniqueSources &&
+                        row.sourceId == "COMPLETE_${loss.side}_HP_BAR_FRAME_WITNESS" &&
+                        qualifiedCenteredDamage(p.barLeft, p.barTop, p.barRight, p.barBottom, p.sourceWidth,
+                            p.sourceHeight, p.interiorColumns, p.liveColumns, p.damageColumns, p.status, row.confidence)
+                } ?: return@mapNotNull null
+                id to damage
+            }.toMap()
+
+    // A verified burst may support a saved final decision without a cry. Tie
+    // the flash sequence to that recipient's damage frame and last-ball count;
+    // do not treat an isolated flash as a departure or create another faint.
+    val matchEndChargeEvidenceByFaintId: Map<String, List<String>> by lazy {
+        matchEndChargeDamageByFaintId.mapValues { (id, damage) ->
+            val faint = uniqueSources.getValue(id)
+            val victim = faint.payload as ArchivedActivePokemonFaintedWitnessed
+            val release = requireNotNull(faint.monotonicTimeNanos)
+            val damageAt = requireNotNull(damage.monotonicTimeNanos)
+            val bar = damage.payload as ArchivedCompleteHpBarObserved
+            val refs = (faint.predecessorIds + faint.evidenceReferences.orEmpty()).distinct().mapNotNull(uniqueSources::get)
+            val end = refs.singleOrNull { (it.payload as? ArchivedMatchEnded)?.result ==
+                (if (victim.side == "OPPONENT") "WIN" else "LOSS") }?.monotonicTimeNanos
+                ?: return@mapValues listOf(damage.articleId)
+            fun count(row: ArchivedRealityArticle): Int? {
+                if (row.sourceId != "${victim.side}_POKE_BALLS_WITNESS") return null
+                return when (val p = row.payload) {
+                    is ArchivedPlayerPokeBallCountMeasured -> p.visibleCount.takeIf { victim.side == "PLAYER" && p.maximumCount == 3 }
+                    is ArchivedOpponentBattleResourceCountMeasured -> p.visibleCount.takeIf {
+                        victim.side == "OPPONENT" && p.resource == "POKE_BALLS" && p.maximumCount == 3 }
+                    else -> null
+                }
+            }
+            val lastBall = refs.filter { count(it) == 1 && (it.monotonicTimeNanos ?: Long.MAX_VALUE) < release }
+                .maxByOrNull { requireNotNull(it.monotonicTimeNanos) } ?: return@mapValues listOf(damage.articleId)
+            if (sourceArticles.any { row ->
+                    val t = row.monotonicTimeNanos ?: return@any false
+                    (t in requireNotNull(lastBall.monotonicTimeNanos)..end && (count(row) ?: 0) > 1) ||
+                        (t in (damageAt + 1)..end && when (val p = row.payload) {
+                            is ArchivedGetReadyWitnessed, is ArchivedAttackIncoming, is ArchivedChargedMoveEnergySpent,
+                            is ArchivedFastMoveUseObserved, is ArchivedObservationRestartedByUser,
+                            is ArchivedObservationSessionStoppedByUser, is ArchivedScreenIgnoredByUser -> true
+                            is ArchivedActivePokemonSpeciesWitnessed -> p.side == victim.side &&
+                                (row.sourceId == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" || p.speciesId != victim.speciesId)
+                            is ArchivedRawText -> (row.sourceId == "${victim.side}_HP_EFFECTIVENESS_TEXT_WITNESS" &&
+                                p.value.trim().equals("BLOCKED!", true)) ||
+                                p.value.contains("surrender", true) || p.value.contains("conceded", true)
+                            else -> false
+                        })
+                } || positivelyContradicted(faint, victim)) return@mapValues listOf(damage.articleId)
+            val frames = sourceArticles.flatMap { row ->
+                val p = row.payload as? ArchivedTerminalParticleObservations
+                if (row.sourceId != "TERMINAL_PARTICLE_WITNESS" || row.articleId !in uniqueSources ||
+                    p?.requestedRecipient != victim.side || p.phaseAtNanos > release ||
+                    release - p.phaseAtNanos > 12_000_000_000L) emptyList()
+                else p.samples.filter { it.sourceAtNanos in damageAt..end && it.sourceAtNanos < p.sourceDeadlineNanos }
+                    .map { TerminalEffectFrame(row.articleId, it) }
+            }
+            val burst = centeredDamageCollapseSequences(frames, damageAt, bar)
+                .singleOrNull { end - it.clearedAt in 0..8_000_000_000L }
+            listOf(damage.articleId) + burst?.evidenceReferences.orEmpty()
+        }
+    }
+
     val articles: List<ArchivedRealityArticle> = archive.articles.filterNot { article ->
         val faint = article.payload as? ArchivedActivePokemonFaintedWitnessed
         article.matchId == archive.matchId && faint != null && faint.side in reconciledSides &&
@@ -185,9 +288,10 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
         val identities = identityObservations.groupBy { it.atNanos }.toSortedMap()
         // An absent count drop is not a contradiction: a final count may have
         // disappeared before capture. Require independent later survival proof.
+        val survivalAfter = matchEndChargeDamageByFaintId[article.articleId]?.monotonicTimeNanos ?: at
         return observations.filterIsInstance<TeamLossObservation.Alive>().any { alive ->
             val known = identities.entries.lastOrNull { it.key <= alive.atNanos }?.value.orEmpty()
-            alive.atNanos > at && known.mapNotNull { it.speciesId }.distinct().size <= 1 &&
+            alive.atNanos > survivalAfter && known.mapNotNull { it.speciesId }.distinct().size <= 1 &&
                 known.none { TeamLossResolver.speciesKey(it.speciesName) in contradictoryNames ||
                     it.speciesId in contradictoryIds } &&
                 known.map { TeamLossResolver.speciesKey(it.speciesName) }.distinct().singleOrNull() ==
@@ -196,6 +300,7 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
     }
 
     companion object {
+        private const val MATCH_END_DAMAGE_WINDOW = 3_000_000_000L
         private const val OPENING_WINDOW_NANOS = 8_000_000_000L
 
         const val BASIS = "RECONCILED_TEAM_COUNT_LOSS"

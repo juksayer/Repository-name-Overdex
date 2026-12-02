@@ -83,6 +83,10 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.overdex.battle.archive.MatchArchive
+import com.example.overdex.battle.replay.ReplayEventSource
+import com.example.overdex.battle.replay.ReplayEvidenceRecheck
+import com.example.overdex.battle.replay.ReplayRecheckReport
+import com.example.overdex.battle.replay.ReplayEventMarkerKind
 import com.example.overdex.battle.replay.ReplayFastMoveAction
 import com.example.overdex.battle.replay.ReplayChargedMoveAction
 import com.example.overdex.battle.replay.ReplayChargePose
@@ -703,6 +707,72 @@ fun MatchReplayScreen(
         ReplayLcdAction("event-sources", if (showEventSources) "Hide sources" else "Show sources",
             run = { showEventSources = !showEventSources })
     }
+    val recheckMarker = selectedEvent?.takeIf { it.kind == ReplayEventMarkerKind.FAINT && reviewComplete }
+    var recheckRequest by remember(model, recheckMarker?.id, impactArchiveUri) { mutableIntStateOf(0) }
+    var recheckReport by remember(model, recheckMarker?.id, impactArchiveUri) { mutableStateOf<ReplayRecheckReport?>(null) }
+    var rechecking by remember(model, recheckMarker?.id, impactArchiveUri) { mutableStateOf(false) }
+    LaunchedEffect(model, recheckMarker?.id, impactArchiveUri, recheckRequest) {
+        val marker = recheckMarker ?: return@LaunchedEffect
+        if (recheckRequest == 0) return@LaunchedEffect
+        val window = ReplayEvidenceRecheck.window(marker, model.matchStartNanos ?: model.startNanos, model.matchEndNanos)
+        recheckReport = try {
+            // Use the matchup at the selected exchange, not the final roster or the entire Dex.
+            val sceneTimes = listOfNotNull(marker.finishingAttribution?.moveSourceAtNanos, marker.sourceAtNanos,
+                marker.atNanos, window.first).filter { it in window }
+            val combatants = sceneTimes.flatMap { at ->
+                val exchange = model.sceneAt(at)
+                listOfNotNull(exchange.player, exchange.opponent)
+            }.distinctBy { it.speciesName }
+            val moves = combatants.flatMap { fastMovesBySpecies[it.speciesName].orEmpty() +
+                chargedMovesBySpecies[it.speciesName].orEmpty() }.distinctBy { it.name }
+            val species = combatants.mapNotNull { combatant ->
+                (combatant.speciesId ?: resolveSpeciesId(combatant.speciesName))?.let { it to combatant.displayName }
+            }.toMap()
+            ReplayEvidenceRecheck.read(replayContext, impactArchiveUri, replayArchive, marker, window, moves, species)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("REPLAY_RECHECK", "Selected faint recheck unavailable", error)
+            ReplayEvidenceRecheck.unavailable(window, "The saved evidence could not be rechecked")
+        } finally {
+            rechecking = false
+        }
+    }
+    val recheckAction = recheckMarker?.let {
+        ReplayLcdAction("recheck-evidence", "Recheck evidence",
+            "Scan saved audio and frames around the selected faint", enabled = !rechecking, run = {
+                playing = false
+                recheckReport = null
+                rechecking = true
+                recheckRequest++
+            })
+    }
+    fun jumpToSource(at: Long) {
+        playing = false
+        selectedMarkerId = null
+        cursor = at
+        attackSounds.stop()
+        transportSounds.scrub()
+        changeView(ReplayLcdView.Playback)
+    }
+
+    fun sourceJumpAction(source: ReplayEventSource, key: String): ReplayLcdAction? {
+        val at = source.witnessTimeIn(playbackStart..playbackEnd) ?: return null
+        val time = formatReplayTime(at - playbackStart)
+        return ReplayLcdAction(
+            key,
+            "Jump to $time",
+            listOfNotNull("Jump to $time", source.description, source.id).joinToString(" · "),
+            run = { jumpToSource(at) },
+        )
+    }
+
+    val eventSourceJumps = eventSourceRows.associate { it.id to sourceJumpAction(it, "event-source-${it.id}") }
+    val recheckSourceJumps = recheckReport?.findings.orEmpty().mapIndexed { index, finding ->
+        finding.sourceArticleIds.associateWith { id ->
+            model.recordedEventSource(id)?.let { sourceJumpAction(it, "recheck-source-$index-$id") }
+        }
+    }
     val eventActions = listOf(
         ReplayLcdAction("previous", "Previous", "Previous replay event",
             ReplayEventMarkerNavigation.previousIndex(eventMarkers, cursor, selectedMarkerId) != null,
@@ -781,7 +851,8 @@ fun MatchReplayScreen(
         section != null -> listOf(menuBack) + menuActions
         else -> (if (compactTabs) listOf(chooser) else tabs) + when (lcdView) {
             ReplayLcdView.Playback -> playbackActions
-            ReplayLcdView.Events -> eventActions + listOfNotNull(reportMove, sourceAction)
+            ReplayLcdView.Events -> eventActions + listOfNotNull(reportMove, sourceAction, recheckAction) +
+                recheckSourceJumps.flatMap { it.values.filterNotNull() } + eventSourceJumps.values.filterNotNull()
             ReplayLcdView.Menu -> menuActions
         }
     }
@@ -929,6 +1000,28 @@ fun MatchReplayScreen(
                             }
                         }
                         sourceAction?.let { Action(it) }
+                        recheckAction?.let { Action(it) }
+                        if (rechecking) ReplayLcdText("Rechecking saved evidence…")
+                        recheckReport?.let { report ->
+                            val origin = model.matchStartNanos ?: model.startNanos
+                            ReplayLcdText("Evidence recheck", heading = true)
+                            ReplayLcdText(report.summary)
+                            if (report.unavailableReason == null) {
+                                ReplayLcdText("Checked ${formatReplayTime(report.window.first - origin)} to " +
+                                    formatReplayTime(report.window.last - origin))
+                                ReplayLcdText(report.audio.label("audio clips"))
+                                ReplayLcdText(report.frames.label("frames"))
+                                if (report.frameTextUnavailable) ReplayLcdText("Android text reader unavailable · banner and shield text not fully checked")
+                                if (report.referencesIncomplete) ReplayLcdText("Some audio references were unavailable")
+                            }
+                            for ((index, finding) in report.findings.withIndex()) {
+                                ReplayLcdText("${formatReplayTime(finding.atNanos - origin)} · ${finding.description}")
+                                for (id in finding.sourceArticleIds.distinct()) {
+                                    ReplayLcdText(id)
+                                    recheckSourceJumps[index][id]?.let { Action(it) }
+                                }
+                            }
+                        }
                         if (showEventSources) {
                             ReplayLcdText("Event sources", heading = true)
                             if (eventSourceRows.isEmpty()) ReplayLcdText("No direct timeline entry for this Replay event.")
@@ -937,6 +1030,7 @@ fun MatchReplayScreen(
                                 val time = source.atNanos?.let { formatReplayTime(it - origin) }
                                 ReplayLcdText(listOfNotNull(time, source.kind.label, source.description).joinToString(" · "))
                                 ReplayLcdText(source.id)
+                                eventSourceJumps[source.id]?.let { Action(it) }
                             }
                         }
                     }

@@ -48,7 +48,7 @@ object ReplayRetainedAudioRecovery {
     private const val SECOND = 1_000_000_000L
     private const val WHOLE_FIT_TOLERANCE_NANOS = 5_000_000L
     private const val FRAGMENT_SAMPLES = 4800
-    fun selectedArticles(archive: MatchArchive, captureWindow: LongRange? = null): List<ArchivedRealityArticle> {
+    fun selectedArticles(archive: MatchArchive, captureWindow: LongRange? = null, includeOverlap: Boolean = false): List<ArchivedRealityArticle> {
         val end = captureWindow?.last ?: archive.articles.filter { it.matchId == archive.matchId && it.payload is ArchivedMatchEnded }
             .mapNotNull { it.monotonicTimeNanos }.minOrNull() ?: return emptyList()
         val unique = archive.articles.filter { it.matchId == archive.matchId }
@@ -69,7 +69,11 @@ object ReplayRetainedAudioRecovery {
                     p != null && p.captureSource == "PLAYBACK_POKEMON_GO" && p.durationNanos in 600_000_000L..(16 * SECOND) &&
                     p.byteCount in 44..1_600_044 }
             .sortedBy { it.monotonicTimeNanos }
-        if (captureWindow != null) return clips.filter { it.monotonicTimeNanos in captureWindow }.takeLast(64)
+        if (captureWindow != null) return clips.filter { row ->
+            val at = row.monotonicTimeNanos!!
+            at in captureWindow || includeOverlap && at < captureWindow.first &&
+                (row.payload as ArchivedAudioCaptured).durationNanos > captureWindow.first - at
+        }.takeLast(64)
         val ending = clips.filter { it.monotonicTimeNanos!! >= end - 40 * SECOND }.takeLast(64)
         val changes = ReplaySliverExchange.changesOnBothSides(unique)
         val departureCandidates = unique.mapNotNull { a ->
@@ -86,7 +90,8 @@ object ReplayRetainedAudioRecovery {
                 unavailableReferences: List<String> = emptyList(), checkCancelled: () -> Unit = {},
                 captureWindow: LongRange? = null, bannerMove: String? = null,
                 fastSearches: Map<Long, Set<String>> = emptyMap(),
-                shieldBlockTimes: Set<Long> = emptySet(),
+                shieldBlockTimes: Set<Long> = emptySet(), includeOverlap: Boolean = false,
+                onVerifiedClip: () -> Unit = {},
                 read: (ArchivedAudioCaptured) -> ByteArray?): ReplayAudioRecovery {
         if (references.size > 128) return ReplayAudioRecovery(unavailableReferences = listOf("Reference pool exceeds recovery bound"))
         data class Prepared(val ref: ReplayAudioReference, val offsets: List<Int>, val duration: Long, val matcher: CryWaveformMatcher)
@@ -117,7 +122,7 @@ object ReplayRetainedAudioRecovery {
         }.groupBy({ it.first }, { it.second })
         val shieldSearches = ReplayShieldCounter.searches(archive.articles.filter { it.matchId == archive.matchId }, shieldBlockTimes)
         val overlaps = mutableListOf<ReplayCryOverlapEffect>()
-        val selected = selectedArticles(archive, captureWindow)
+        val selected = selectedArticles(archive, captureWindow, includeOverlap)
         val changes = ReplaySliverExchange.changesOnBothSides(archive.articles.filter { it.matchId == archive.matchId })
         val end = captureWindow?.last ?: archive.articles.filter { it.matchId == archive.matchId && it.payload is ArchivedMatchEnded }
             .mapNotNull { it.monotonicTimeNanos }.minOrNull()
@@ -134,6 +139,7 @@ object ReplayRetainedAudioRecovery {
                 abs(audio.samples.size.toLong() * SECOND / (audio.sampleRateHz * audio.channelCount) - p.durationNanos) > 1_000_000L) {
                 unavailable += article.articleId; continue
             }
+            onVerifiedClip()
             val mono = StatChangeSoundMatcher.mono8k(audio)
             shieldSearches[article.articleId]?.let { search ->
                 ReplayShieldCounter.measure(search, article, mono, references)?.let(overlaps::add)

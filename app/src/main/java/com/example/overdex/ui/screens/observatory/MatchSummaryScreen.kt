@@ -204,7 +204,7 @@ fun MatchSummaryScreen(
     var selected by remember { mutableStateOf(SummaryAction.OPEN_MATCHES) }
     LaunchedEffect(actions) { if (selected !in actions) selected = actions.first() }
     fun move(delta: Int) {
-        selected = actions[(actions.indexOf(selected).coerceAtLeast(0) + delta + actions.size) % actions.size]
+        selected = actions[(actions.indexOf(selected).coerceAtLeast(0) + delta).coerceIn(0, actions.lastIndex)]
     }
     fun activate(action: SummaryAction) {
         selected = action

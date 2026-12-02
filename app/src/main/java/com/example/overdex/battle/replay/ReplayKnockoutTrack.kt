@@ -6,6 +6,7 @@ import com.example.overdex.battle.archive.ArchivedActivePokemonSpeciesWitnessed
 import com.example.overdex.battle.archive.ArchivedOpponentBattleResourceCountMeasured
 import com.example.overdex.battle.archive.ArchivedPlayerPokeBallCountMeasured
 import com.example.overdex.battle.archive.ArchivedRealityArticle
+import com.example.overdex.battle.archive.MatchEndAttackCredit
 import com.example.overdex.battle.inference.TeamLossResolution
 import com.example.overdex.battle.inference.VerifiedHpFaintResolution
 import com.example.overdex.battle.inference.VerifiedHpFaintResolver
@@ -145,6 +146,8 @@ internal class ReplayKnockoutTrack(
             sourceArticleIds = (listOf(article.articleId) + listOfNotNull(replacement?.articleId) +
                 replacement?.evidenceArticleIds.orEmpty() + resourceEvidence?.articleIds.orEmpty()).distinct(),
             verifiedPokeBallsAfter = resourceEvidence?.remainingBalls,
+            // Let independent departure evidence supersede a match-end estimate.
+            basis = faint.basis.takeIf { article.sourceId == "MATCH_END_INTERPRETER" && it == MatchEndAttackCredit.BASIS },
             timing = ReplayFaintTiming.Window(null,
                 replacementBound(faint.side, replacement)?.takeIf { it.atNanos < at } ?: ReplayTimeBound(at, article.articleId)),
         )

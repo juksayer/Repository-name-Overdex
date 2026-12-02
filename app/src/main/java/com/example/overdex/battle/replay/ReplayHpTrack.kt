@@ -440,6 +440,10 @@ internal class ReplayHpTrack(
         val captured = hpObservations.filter { evidence.accepts(it) && it.monotonicTimeNanos != null }
             .groupBy { it.monotonicTimeNanos!! }.toSortedMap()
         val redistributed = mutableSetOf<Long>()
+        val compressed = incoming.mapNotNull { hit -> hit.hpDisplayStep?.let { hit.impactAtNanos to it } }
+        compressed.forEach { (at, step) ->
+            add(Sample(at, step.after, step.before, aligned = true, projectedUntil = step.replaceSamples.last))
+        }
         for ((before, after) in captured.values.zipWithNext()) {
             val first = before.singleOrNull() ?: continue
             val last = after.singleOrNull() ?: continue
@@ -447,6 +451,7 @@ internal class ReplayHpTrack(
             val until = last.monotonicTimeNanos!!
             val a = first.payload as ArchivedActiveHpBarMeasured
             val b = last.payload as ArchivedActiveHpBarMeasured
+            if (compressed.any { (_, step) -> step.replaceSamples.first <= until && step.replaceSamples.last >= from }) continue
             if (until - from > MAX_DISTRIBUTION_GAP_NANOS ||
                 !allowLastSeen(first) || !allowLastSeen(last) ||
                 ChargedImpactHpSource.matches(first.sourceId) || ChargedImpactHpSource.matches(last.sourceId) ||
@@ -456,7 +461,7 @@ internal class ReplayHpTrack(
                 ticks[until].orEmpty().any { evidence.acceptsSingleHit(it) }) continue
             val hits = incoming.between(from, until)
             val exemplar = hits.firstOrNull()?.witness ?: continue
-            if (hits.size < 2 || exemplar.moveName == null || exemplar.durationNanos == null ||
+            if (hits.size !in 2..3 || exemplar.moveName == null || exemplar.durationNanos == null ||
                 hits.any {
                     it.witness.articleIds.isEmpty() || it.witness.moveName != exemplar.moveName ||
                         it.witness.durationNanos != exemplar.durationNanos || it.witness.damageTicks.isNotEmpty() ||
@@ -476,7 +481,7 @@ internal class ReplayHpTrack(
         articles.forEach { article ->
             if (article.articleId in earlySteps || article.articleId in contradictedCameraSamples || !evidence.accepts(article)) return@forEach
             val at = article.monotonicTimeNanos ?: return@forEach
-            if (at in redistributed) return@forEach
+            if (at in redistributed || compressed.any { (_, step) -> at in step.replaceSamples }) return@forEach
             val fraction = when (val payload = article.payload) {
                 is ArchivedActiveHpBarMeasured -> payload.filledFraction.takeIf { payload.side == side }
                 is ArchivedActiveHpBarDamageTickMeasured -> payload.afterFraction.takeIf {

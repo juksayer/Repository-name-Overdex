@@ -62,6 +62,8 @@ class MatchSummaryNavigationDeviceTest {
         compose.onNodeWithText("YOU WIN").assertIsDisplayed()
         val labels = listOf("OPEN MATCH HISTORY", "INSPECT TIMELINE / REPLAY", "EXPORT REPLAY ONLY",
             "EXPORT COMPACT", "EXPORT FULL", "OPEN EXPORTED MATCH", "BACK")
+        compose.runOnIdle { left() }
+        compose.onNodeWithText(labels.first()).assertIsSelected()
         labels.forEachIndexed { i, label ->
             if (i > 0) { compose.runOnIdle { right() }; compose.waitForIdle() }
             compose.onNodeWithText(label).assertIsDisplayed().assertIsSelected()
@@ -69,6 +71,8 @@ class MatchSummaryNavigationDeviceTest {
         }
         compose.runOnIdle { assertEquals(listOf("open", "inspect", "replay-only", "compact", "full", "open-exported", "back"), actions); b() }
         assertEquals("back", actions.last())
+        compose.runOnIdle { right() }
+        compose.onNodeWithText(labels.last()).assertIsSelected()
         compose.runOnIdle { left() }; compose.waitForIdle()
         compose.onNodeWithText("OPEN EXPORTED MATCH").assertIsDisplayed().assertIsSelected()
     }

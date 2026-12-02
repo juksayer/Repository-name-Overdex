@@ -13,7 +13,10 @@ import androidx.compose.runtime.setValue
 @Stable
 class DesktopPointerController {
     private var enabledState by mutableStateOf(false)
-    val enabled: Boolean get() = enabledState
+    private var held by mutableStateOf(false)
+    val latched: Boolean get() = enabledState
+    val holding: Boolean get() = held
+    val enabled: Boolean get() = latched || held
     var x by mutableStateOf(0.5f)
         private set
     var y by mutableStateOf(0.5f)
@@ -43,13 +46,34 @@ class DesktopPointerController {
                 .maxByOrNull { it.value.order }?.key
         }
 
-    fun setEnabled(value: Boolean) { enabledState = value }
-    fun toggle(): Boolean { setEnabled(!enabled); return enabled }
+    fun setEnabled(value: Boolean) {
+        if (value) endHold()
+        enabledState = value
+    }
+    fun toggle(): Boolean { setEnabled(!latched); return latched }
+
+    /** Each hold starts at the contact's normalized position, not the previous cursor. */
+    fun beginHold(normalizedX: Float, normalizedY: Float) {
+        if (latched || !normalizedX.isFinite() || !normalizedY.isFinite()) return
+        centerAnchor = null
+        x = normalizedX.coerceIn(0f, 1f)
+        y = normalizedY.coerceIn(0f, 1f)
+        held = true
+    }
+
+    fun endHold() {
+        if (!held) return
+        held = false
+        centerAnchor = null
+        x = .5f
+        y = .5f
+    }
 
     /** A different program/menu must never inherit the previous screen's click targets. */
     fun beginSurface(key: Any) {
         if (surfaceKey == key) return
         surfaceKey = key
+        endHold()
         clearTargets()
     }
 

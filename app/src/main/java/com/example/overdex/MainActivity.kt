@@ -763,7 +763,7 @@ fun PokedexApp(
 
                 fun moveHomeSelection(direction: OverdextopDirection) {
                     homeController.move(direction)
-                    if (desktopPointer.enabled) desktopPointer.centerOnTarget(homeController.selectedPointerTargetId)
+                    if (desktopPointer.latched) desktopPointer.centerOnTarget(homeController.selectedPointerTargetId)
                 }
 
                 fun toggleDesktopInput() {
@@ -827,7 +827,7 @@ fun PokedexApp(
                                         },
                                         onExplorer = { performHomeAction(OverdextopAction.OpenExplorer) },
                                         homeStyle = homeStyle,
-                                        trackpadMode = desktopPointer.enabled,
+                                        trackpadMode = desktopPointer.latched,
                                         onToggleTrackpad = ::toggleDesktopInput,
                                         onPointerDrag = { dx, dy, width, height ->
                                             desktopPointer.moveBy(dx, dy, width, height)
@@ -857,7 +857,9 @@ fun PokedexApp(
                         }
                         else -> null
                     },
-                    lcdEdgeToEdgeContent = showCropPreviews || (usingHomeLauncher && desktopPointer.enabled),
+                    lcdEdgeToEdgeContent = showCropPreviews || (usingHomeLauncher && desktopPointer.latched),
+                    lcdDesktopPointer = desktopPointer.takeIf { usingHomeLauncher && phase == MainMenuPhase.READY },
+                    onLcdTrackballHover = { homeController.select(it) },
 
                     filterSettings = filterSettings,
                     onFilterSettingsChange = { filterSettings = it },
@@ -1758,6 +1760,8 @@ fun PokedexApp(
                     val replaySelection = directoryRoute == "match_replay_directory"
                     var upHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                     var downHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
+                    var leftHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
+                    var rightHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                     var aHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                     var bHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                     var lcdLine1 by remember { mutableStateOf<String?>(null) }
@@ -1780,6 +1784,8 @@ fun PokedexApp(
                         lcdEdgeToEdgeContent = replaySelection,
                         onUp = { upHandler?.invoke() },
                         onDown = { downHandler?.invoke() },
+                        onLeft = { leftHandler?.invoke() },
+                        onRight = { rightHandler?.invoke() },
                         onA = { aHandler?.invoke() },
                         onB = { bHandler?.invoke() ?: navController.debugPopBackStack() }
                     ) { _ ->
@@ -1795,6 +1801,8 @@ fun PokedexApp(
                             isLoading = archiveLoadInProgress.value,
                             onUp = { upHandler = it },
                             onDown = { downHandler = it },
+                            onLeft = { leftHandler = it },
+                            onRight = { rightHandler = it },
                             onA = { aHandler = it },
                             onB = { bHandler = it },
                             onLcdUpdate = { line1, line2 ->

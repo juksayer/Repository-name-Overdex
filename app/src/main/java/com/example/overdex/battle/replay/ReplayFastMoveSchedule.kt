@@ -35,6 +35,7 @@ internal data class ReplayFastMoveCycle(
     val timingAdjusted: Boolean = false,
     /** Supporting cadence history only; never a witnessed use of this attack. */
     val cadenceSourceArticleIds: Set<String> = emptySet(),
+    val hpDisplayStep: ReplayCompressedHpSteps.DisplayStep? = null,
 ) {
     val durationNanos get() = impactAtNanos - startedAtNanos
     val hasReferenceDuration get() = witness.durationNanos != null

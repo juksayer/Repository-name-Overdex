@@ -72,6 +72,7 @@ class MatchHistoryNavigationDeviceTest {
     }
     private var up: () -> Unit = {}
     private var down: () -> Unit = {}
+    private var left: () -> Unit = {}
     private var right: () -> Unit = {}
     private var a: () -> Unit = {}
     private var b: () -> Unit = {}
@@ -107,6 +108,13 @@ class MatchHistoryNavigationDeviceTest {
         press { down() }
         awaitRow("older-loss")
         compose.onNodeWithTag("match-history-row-older-loss").assertIsSelected()
+        press { right() }
+        compose.onNodeWithText("BACK").assertIsSelected()
+        press { right() }
+        compose.onNodeWithText("BACK").assertIsSelected()
+        compose.onNodeWithTag("match-history-row-older-loss").assertIsSelected()
+        press { left() }
+        compose.onNodeWithText("OPEN SUMMARY").assertIsSelected()
         press { a() }
         awaitText("GOOD EFFORT")
         compose.onNodeWithText("YOU WIN").assertDoesNotExist()
@@ -206,6 +214,7 @@ class MatchHistoryNavigationDeviceTest {
                                 },
                                 onUp = { controls.up = it }, onDown = { controls.down = it },
                                 onA = { controls.a = it }, onB = { controls.b = it },
+                                onLeft = { controls.left = it }, onRight = { controls.right = it },
                                 onLcdContentUpdate = publishLcd)
                         }
                     }
@@ -250,6 +259,7 @@ class MatchHistoryNavigationDeviceTest {
     private class Controls {
         var up: () -> Unit = {}
         var down: () -> Unit = {}
+        var left: () -> Unit = {}
         var right: () -> Unit = {}
         var a: () -> Unit = {}
         var b: () -> Unit = {}
@@ -267,6 +277,7 @@ class MatchHistoryNavigationDeviceTest {
             if (active) {
                 up = { controls.up() }
                 down = { controls.down() }
+                left = { controls.left() }
                 right = { controls.right() }
                 a = { controls.a() }
                 b = { controls.b() }

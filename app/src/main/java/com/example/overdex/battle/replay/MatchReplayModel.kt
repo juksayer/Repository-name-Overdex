@@ -458,6 +458,10 @@ class MatchReplayModel(
         }
         for (shield in seenPlayerShields) confirm(shield.use, shield.spentAt, impact = false,
             sourceIds = listOf(shield.frame.articleId, shield.before.articleId))
+        val publishedBlocks = rows.filter { row ->
+            row.sourceId in setOf("MATCH_OUTCOME_TEXT_WITNESS", "ANNOUNCEMENT_WITNESS") &&
+                (row.payload as? ArchivedRawText)?.value?.lineSequence()?.any { it.trim().equals("Blocked!", true) } == true
+        }
         for (marker in ReplayEventMarkers.shields(rows)) {
             val before = rowsById[marker.sourceArticleIds.first()] ?: continue
             val after = rowsById[marker.sourceArticleIds.last()] ?: continue
@@ -467,6 +471,31 @@ class MatchReplayModel(
                 else -> null
             }
             if (shieldCount(before) != shieldCount(after)?.plus(1)) continue
+            // A late generic BLOCKED read is usable when the defender's own
+            // one-shield loss brackets the same, uniquely owned charge. Its
+            // source clock is evidence, not the projectile's landing clock.
+            val lossAt = marker.atNanos
+            val priorAt = before.monotonicTimeNanos!!
+            val lateUse = recordedChargedMoveUses.singleOrNull {
+                it.side != marker.side && it.sourceAtNanos in (priorAt + 1)..lossAt
+            }
+            if (lateUse != null && lateUse.isCompleted && lateUse.moveName != null &&
+                lateUse.side.isBattleSide() && oppositeSide(lateUse.side) == marker.side &&
+                lossAt - lateUse.sourceAtNanos in 0..5_000_000_000L && samePair(lateUse, lossAt) &&
+                listOf(lateUse.side, marker.side).all { combatantFor(it, lateUse.sourceAtNanos) != null } &&
+                rows.none { row ->
+                    row.monotonicTimeNanos!! in (lateUse.sourceAtNanos + 1)..lossAt &&
+                        (isReplayPlayerChargeCue(row) || isReplayAttackIncomingCue(row) || isReplayConnectionInterruption(row) ||
+                            row.payload is ArchivedActivePokemonFaintedWitnessed || row.payload is ArchivedMatchEnded ||
+                            row.payload is ArchivedObservationRestartedByUser ||
+                            row.payload is ArchivedObservationSessionStoppedByUser || row.payload is ArchivedScreenIgnoredByUser)
+                }) {
+                val hints = publishedBlocks.filter { row ->
+                    row.monotonicTimeNanos!! in lateUse.sourceAtNanos..lossAt && samePair(lateUse, row.monotonicTimeNanos)
+                }
+                if (hints.isNotEmpty()) confirm(lateUse, hints.first().monotonicTimeNanos!!, impact = false,
+                    sourceIds = marker.sourceArticleIds + hints.map { it.articleId })
+            }
             // Include unknown owners in the ambiguity check, and never assign
             // a delayed count across a replacement or to two possible charges.
             charges.singleOrNull { it.side != marker.side &&
@@ -585,8 +614,8 @@ class MatchReplayModel(
             it.recipientSide == link.recipientSide && it.recipientAppearanceAtNanos == link.recipientAppearanceAtNanos &&
                 it.moveArticleIds.any(link.moveArticleIds::contains)
         } == true
-        val live = ReplayRecordedFinishingCredits.read(archive, presentedKnockouts, charges, recovered, ::combatantFor, ::appearanceAt, finishingCreditRows, ::sameChargeAnnouncementEpisode)
-            .filterNot(::superseded)
+        val live = ReplayRecordedFinishingCredits.read(archive, presentedKnockouts, charges, recovered, ::combatantFor, ::appearanceAt, finishingCreditRows, ::sameChargeAnnouncementEpisode,
+            teamLossProjection.matchEndChargeEvidenceByFaintId).filterNot(::superseded)
         // The completed ledger has already selected the final occurrence for this appearance.
         val endDecisions = live.filter { it.basis == MatchEndAttackCredit.BASIS }
         val establishedCandidates = live + listOfNotNull(visual) + recovered.filterNot { suggestion ->
@@ -660,6 +689,8 @@ class MatchReplayModel(
     /** Recorded and reconstructed sources for the selected LCD event, not a new event. */
     internal fun eventSources(marker: ReplayEventMarker): List<ReplayEventSource> =
         sourceIndex.read(marker, faintDecision(marker)?.entries.orEmpty())
+
+    internal fun recordedEventSource(id: String): ReplayEventSource? = sourceIndex.recorded(id)
 
     private val faintDecisions by lazy {
         val reader = ReplayFaintDecisionReader(replayArticles, replayArticlesById, finishingChargeCandidates,
@@ -778,8 +809,13 @@ class MatchReplayModel(
         val end = combatEndNanos ?: recordingEndNanos
         // A capture can stop during an independently supported flight. Only a
         // resolved terminal cry cuts that flight schedule short of result confirmation.
-        val supported = if (combatEndNanos == matchEndNanos) supportedPresentationCycles
+        val original = if (combatEndNanos == matchEndNanos) supportedPresentationCycles
             else supportedPresentationCycles.filter { it.impactAtNanos <= end }
+        val supported = ReplayCompressedHpSteps.fit(original, actionArticles, hpEvidence,
+            uninterrupted = { from, until ->
+                hpDisplayCuts.higher(from)?.let { it > until } != false &&
+                    sameFastMoveExchange(from, until) && until < end
+            }, fixed = { finishingFastMove(it) != null })
         val cuts = buildList {
             addAll(playerIdentityTrack.hpAppearancesAt(end).map { it.start })
             addAll(opponentIdentityTrack.hpAppearancesAt(end).map { it.start })
@@ -812,7 +848,7 @@ class MatchReplayModel(
         }
         ReplayFastMoveRhythm.present(supported, matchStartNanos ?: battlePresentationStartNanos,
             end, cuts, charges + listOfNotNull(terminalHold, blackoutHold), ::bothActiveForRhythm, hp::contradicts,
-            fixedImpact = { finishingFastMove(it) != null }, oneReception = hp::oneReception)
+            fixedImpact = { it.hpDisplayStep != null || finishingFastMove(it) != null }, oneReception = hp::oneReception)
     }
 
     private fun bothActiveForRhythm(side: String, start: Long, landing: Long): Boolean =

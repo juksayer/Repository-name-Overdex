@@ -61,6 +61,19 @@ class ReplayRetainedAudioRecoveryTest {
             assertEquals(2, reads)
             assertTrue(recognize(true, 10*S..10*S).charges.isEmpty())
             assertEquals(3, reads)
+            val overlap = (10*S + 600_000_000)..(10*S + 1_100_000_000)
+            assertTrue(ReplayRetainedAudioRecovery.selectedArticles(a, overlap).isEmpty())
+            assertEquals(listOf("one"), ReplayRetainedAudioRecovery.selectedArticles(a, overlap, includeOverlap = true).map { it.articleId })
+            var verified = 0
+            repeat(2) {
+                ArchivedEndingAudioRecognizer.recognize(a, emptyList(), emptySet(), {
+                    reads++
+                    zip.inputStream()
+                }, overlap, null, { """{"references":[]}""".encodeToByteArray() }, cache,
+                    onRecheckClip = { verified++ })
+            }
+            assertEquals(2, verified)
+            assertEquals(5, reads) // Recheck opens original bytes every time, even with a warm cache.
         } finally {
             directory.deleteRecursively()
         }

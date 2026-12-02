@@ -128,6 +128,40 @@ class ShellNavigationOwnershipDeviceTest {
         compose.runOnIdle { assertEquals("A standalone stale shell must still reject Back", 1, returns) }
     }
 
+    @Test fun directionalButtonsOnlyOperateOnTheActiveDestination() {
+        lateinit var navigation: NavHostController
+        val entries = mutableMapOf<String, NavBackStackEntry>()
+        val moves = mutableListOf<String>()
+        compose.setContent {
+            navigation = rememberNavController()
+            NavHost(navigation, startDestination = "first") {
+                listOf("first", "second").forEach { route ->
+                    composable(route) { entry ->
+                        entries[route] = entry
+                        Box(Modifier.testTag(route)) {
+                            ODXFiShell(onDown = { moves += route }) { Text(route) }
+                        }
+                    }
+                }
+            }
+        }
+        awaitResumed { entries["first"] }
+        fun down(route: String) = compose.onNode(
+            hasTestTag("odxfi-button-Down") and hasAnyAncestor(hasTestTag(route)),
+        )
+        val oldDown = down("first").fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
+        compose.runOnIdle {
+            navigation.navigate("second")
+            oldDown()
+        }
+        awaitResumed { entries["second"] }
+        down("second").performTouchInput { click() }
+        compose.runOnIdle {
+            oldDown()
+            assertEquals(listOf("second"), moves)
+        }
+    }
+
     @Composable
     private fun Shell(entry: NavBackStackEntry, onBack: () -> Unit) {
         Box(Modifier.testTag("shell-owner:${entry.id}")) {
