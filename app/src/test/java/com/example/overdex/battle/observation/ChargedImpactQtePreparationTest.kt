@@ -44,6 +44,22 @@ class ChargedImpactQtePreparationTest {
         // ChargedImpactHpBarMeasurer fixture at video 89.151–89.279 seconds.
     }
 
+    @Test fun `buffer review uses an owned impact window without rewinding its live scan`() {
+        val watch = seeded()
+        watch.prepare(opponent, at(53.268), "get-ready")
+        val request = requireNotNull(watch.request(672, 1493, at(56.9)))
+        assertFalse(watch.canReviewBuffered(request, at(56.8)))
+        watch.impact(at(56.85), "used") // text delivered after the current scan
+        assertTrue(watch.canReviewBuffered(request, at(56.8)))
+        assertFalse(watch.canReviewBuffered(request, at(54.9))) // before scan opens
+        assertNull(watch.request(672, 1493, at(56.8)))
+        val next = requireNotNull(watch.request(672, 1493, at(57.1)))
+        assertEquals(request.token, next.token)
+        assertNull(next.anchor)
+        watch.appearanceBoundary(opponent, at(57.0))
+        assertFalse(watch.canReviewBuffered(request, at(56.8)))
+    }
+
     @Test fun `chronological grade supports preparation without replacing its anchor or deadline`() {
         val watch = seeded()
         watch.prepare(opponent, at(53.268), "get-ready")

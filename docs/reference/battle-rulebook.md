@@ -644,6 +644,22 @@ boundary. A local miss provides no new HP or faint proof. See the
 [wide-recovery split](../verification/2026-12-03-live-hp-wide-recovery.md);
 Moondrop performance acceptance is pending.
 
+**HP-15 — live crop lookback.** When a current normal bar or a recipient-owned
+charged impact is unreadable, inspect the recent owned crops using their
+original geometry and timestamps. Keep separate budgets for ordinary strips
+and the calibrated impact box. Treat an eligible settled bar or strictly
+verified orange profile as source-timed evidence. Appearance, attempt and
+capture boundaries invalidate older copies. Buffered pixels never move the
+current charge anchor, create an EMPTY measurement, bridge crops from different
+frames, or feed the Fast Move detectors. Current-frame wide recovery remains
+available. Fast Move cadence as a capture priority remains a recorded proposal.
+
+**HP-16 — live HUD refresh.** A source-timed, complete and settled opponent bar
+can refresh the verified appearance's percentage even if its color and trail
+state are unchanged. Keep the evidence cadence independent of presentation.
+A pending trail, an older appearance, unexplained HP, or a rejected crop
+cannot refresh the display. One supported live column remains at least 1%.
+
 **HP-13 — proposed charged-phase search coverage.** If a charged-move or shield
 sequence begins, retain the relevant ordinary HP territory as well as the
 expected impact territory until a complete, source-timed observation supports

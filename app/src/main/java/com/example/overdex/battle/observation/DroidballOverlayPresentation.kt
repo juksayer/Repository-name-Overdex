@@ -432,7 +432,8 @@ object DroidballOverlayPresentation {
     private var lastOpponentHpAt = Long.MIN_VALUE
 
     @Synchronized fun recordOpponentHp(speciesName: String, percent: Int, at: Long) {
-        if (at <= lastOpponentHpAt || !activeOpponentSpeciesName.equals(speciesName, ignoreCase = true)) return
+        if (at <= lastOpponentHpAt || at < activeOpponentObservedAt ||
+            !activeOpponentSpeciesName.equals(speciesName, ignoreCase = true)) return
         val roster = _opponentSpecies.value
         val member = roster.firstOrNull { it.speciesName.equals(speciesName, ignoreCase = true) && !it.isFainted } ?: return
         lastOpponentHpAt = at

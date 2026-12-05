@@ -19,6 +19,24 @@ class CompleteHpBarTrackTest {
     private fun sample(live: Int = 0, damage: Int = 100) = requireNotNull(
         TrackedTerminalHpBarMeasurer.measureComplete(400, 300, anchor, pixelAt = pixels(live, damage)))
 
+    @Test fun `settled amount changes are available without adding color change evidence`() {
+        val track = CompleteHpBarTrack()
+        val first = sample(live = 150, damage = 0)
+        val next = sample(live = 134, damage = 0)
+        assertEquals("LIVE_COLOR", track.accept(side, first, 10, 0)?.status)
+        assertEquals(first, track.settledSample(side, 10))
+        assertNull(track.accept(side, next, 20, 0))
+        assertEquals(next, track.settledSample(side, 20))
+        assertNull(track.settledSample(side, 10))
+        assertNull(track.accept(side, first, 15, 0))
+        assertNull(track.settledSample(side, 15))
+        track.accept(side, sample(live = 1), 30, 0)
+        assertNull(track.settledSample(side, 30))
+        track.reset(side, 40)
+        assertNull(track.accept(side, next, 45, 0))
+        assertNull(track.settledSample(side, 45))
+    }
+
     @Test fun `live damage trail changes are published without a faint or empty hp`() {
         val track = CompleteHpBarTrack()
         assertEquals("LIVE_COLOR", track.accept(side, sample(live = 1, damage = 0), 1, 0)?.status)
@@ -75,6 +93,15 @@ class CompleteHpBarTrackTest {
     @Test fun `fragment and disappeared outline stay unknown`() {
         assertNull(TrackedTerminalHpBarMeasurer.measureComplete(400,300,anchor,pixelAt=pixels(missingCap=true)))
         assertNull(TrackedTerminalHpBarMeasurer.measureComplete(400,300,anchor) { _, _ -> 0xff202020.toInt() })
+    }
+    @Test fun `verified recovery of the same source frame can refresh settled hp`() {
+        val track = CompleteHpBarTrack()
+        val settled = sample(1).copy(damageColumns = 0)
+        track.accept(side, settled, 10, 0)
+        track.unavailable(side, 20, 0)
+        assertNull(track.settledSample(side, 10))
+        track.accept(side, settled, 20, 0)
+        assertSame(settled, track.settledSample(side, 20))
     }
     @Test fun `sustained color needs source time samples but never requires fading`() {
         val track = CompleteHpBarTrack()

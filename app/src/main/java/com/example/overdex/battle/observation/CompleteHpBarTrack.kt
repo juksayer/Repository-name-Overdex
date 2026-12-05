@@ -28,6 +28,13 @@ internal class CompleteHpBarTrack {
     @Synchronized fun requests(at: Long): List<Request> = tracks.mapNotNull { (side, track) ->
         if (at - track.at !in 1..MAX_GAP) null else Request(side, track.sample.anchor(), generation(side))
     }
+
+    /** Only the accepted sample for this source frame can refresh presentation. */
+    @Synchronized fun settledSample(side: ActivePokemonSide, at: Long): CompleteHpBarSample? =
+        tracks[side]?.takeIf {
+            it.at == at && it.status == "LIVE_COLOR" && at >= (it.unavailableAt ?: Long.MIN_VALUE)
+        }?.sample?.takeIf { it.damageColumns == 0 }
+
     /** An unreadable source frame breaks color persistence, but not the last valid geometry. */
     @Synchronized fun unavailable(side: ActivePokemonSide, at: Long, generation: Long) {
         if (generation != generation(side) || at <= (boundaries[side] ?: Long.MIN_VALUE)) return
@@ -82,4 +89,15 @@ internal class CompleteHpBarTrack {
         const val MAX_GAP = 500_000_000L
         const val MAX_COLOR_GAP = 150_000_000L
     }
+}
+
+internal fun settledHpPercent(live: Int, interior: Int, damage: Int, uncertain: Int?): Int? {
+    if (live !in 1..interior || damage != 0 || uncertain == null || uncertain !in 0..interior / 20) return null
+    return ((100 * live + interior / 2) / interior).coerceIn(1, 100)
+}
+
+internal fun CompleteHpBarSample.verifiedSettledPercent(): Int? {
+    val verified = hpSample ?: return null
+    if (orangeOnly || verified.fillColor == HpBarFillColor.EMPTY || verified.measurement.filledFraction <= 0f) return null
+    return settledHpPercent(liveColumns, interiorColumns, damageColumns, unmaskedUncertainColumns)
 }

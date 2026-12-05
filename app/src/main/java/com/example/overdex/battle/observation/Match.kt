@@ -111,6 +111,7 @@ class Match(
     /** Measurements of this pipeline only; none of these counters infer battle events. */
     internal val hpObservationDiagnostics = HpObservationDiagnostics()
     internal var finalHitRecording: FinalHitRecording? = null
+    @Volatile internal var hpCropLookback: HpCropLookback? = null
     /** Scheduling only: accepted reader text can prepare capture before ledger publication finishes. */
     internal val acceptedChargeCapturePreparation = AcceptedChargeCapturePreparation(matchId)
     private val hpDiagnosticLock = Any()
@@ -343,6 +344,21 @@ class Match(
     private val appearanceHp = ActivePokemonSide.entries.associateWith { AppearanceHpBudget() }
     private val lastBallCounts = mutableMapOf<ActivePokemonSide, Pair<Long, Int>>()
 
+    /** Refresh live presentation without multiplying the ledger's color-change evidence. */
+    internal fun observeSettledOpponentHp(sample: CompleteHpBarSample, at: Long): Unit = synchronized(speciesChecks) {
+        if (recordedEnd != null || !battleHasStartedAt(at)) return@synchronized
+        val percent = sample.verifiedSettledPercent() ?: return@synchronized
+        publishSettledOpponentHp(percent, at, sample.interiorColumns, sample.liveColumns, sample.unmaskedUncertainColumns)
+    }
+
+    private fun publishSettledOpponentHp(percent: Int, at: Long, width: Int, live: Int, uncertain: Int) {
+        val side = ActivePokemonSide.OPPONENT
+        val species = activeSpeciesBySide[side] ?: return
+        if (speciesChecks.needsNativeBadge(side) || at < (activeSpeciesAtBySide[side] ?: Long.MAX_VALUE) ||
+            !appearanceHp.getValue(side).acceptHudReading(at, width, live, uncertain)) return
+        DroidballOverlayPresentation.recordOpponentHp(species, percent, at)
+    }
+
     private fun cueSpeciesChecks(article: RealityArticle) {
         val payload = article.payload
         val text = ((payload as? RawTestimony)?.data as? String)?.trim()
@@ -389,35 +405,33 @@ class Match(
                 }
             }
             if (payload is com.example.overdex.battle.custody.CompleteHpBarObserved &&
-                article.evidenceReferences.isNullOrEmpty() && !speciesChecks.needsNativeBadge(payload.side) &&
-                appearanceHp.getValue(payload.side).contradicts(at, payload.status, payload.interiorColumns,
-                    payload.liveColumns, payload.damageColumns, payload.unmaskedUncertainColumns)) {
-                speciesChecks.verifyAppearance(payload.side, "HP_CONTRADICTION", article.id.value, at)
-            }
-            if (payload is com.example.overdex.battle.custody.CompleteHpBarObserved &&
-                payload.side == ActivePokemonSide.OPPONENT && article.evidenceReferences.isNullOrEmpty() &&
-                payload.status == "LIVE_COLOR" && payload.damageColumns == 0 &&
-                (payload.unmaskedUncertainColumns ?: Int.MAX_VALUE) <= payload.interiorColumns / 20 &&
-                payload.liveColumns in 1..payload.interiorColumns &&
-                !speciesChecks.needsNativeBadge(payload.side) &&
-                at >= (activeSpeciesAtBySide[payload.side] ?: Long.MAX_VALUE)) {
-                activeSpeciesBySide[payload.side]?.let { species ->
-                    val percent = ((100 * payload.liveColumns + payload.interiorColumns / 2) / payload.interiorColumns)
-                        .coerceIn(1, 100)
-                    DroidballOverlayPresentation.recordOpponentHp(species, percent, at)
+                article.evidenceReferences.isNullOrEmpty()) synchronized(speciesChecks) {
+                if (!speciesChecks.needsNativeBadge(payload.side) &&
+                    appearanceHp.getValue(payload.side).contradicts(at, payload.status, payload.interiorColumns,
+                        payload.liveColumns, payload.damageColumns, payload.unmaskedUncertainColumns)) {
+                    speciesChecks.verifyAppearance(payload.side, "HP_CONTRADICTION", article.id.value, at)
+                }
+                if (payload.side == ActivePokemonSide.OPPONENT && payload.status == "LIVE_COLOR") {
+                    settledHpPercent(payload.liveColumns, payload.interiorColumns, payload.damageColumns,
+                        payload.unmaskedUncertainColumns)?.let {
+                        publishSettledOpponentHp(it, at, payload.interiorColumns, payload.liveColumns,
+                            requireNotNull(payload.unmaskedUncertainColumns))
+                    }
                 }
             }
         }
         val switchedSide = (payload as? ActivePokemonSpeciesWitnessed)?.let { witnessed ->
-            if (speciesChecks.needsNativeBadge(witnessed.side)) return@let null
-            if (at < (activeSpeciesAtBySide[witnessed.side] ?: Long.MIN_VALUE)) return@let null
-            activeSpeciesAtBySide[witnessed.side] = at
-            val prior = activeSpeciesBySide.put(witnessed.side, witnessed.speciesName)
-            val rechecked = isSideLocatedSpeciesSource(article.sourceId.id) && speciesChecks.confirmedVerification(witnessed.side, at)
-            val budget = appearanceHp.getValue(witnessed.side)
-            if (!witnessed.speciesName.equals(prior, true)) budget.beginAppearance(witnessed.speciesName, at)
-            else if (rechecked) budget.reset(at)
-            witnessed.side.takeIf { prior != null && !prior.equals(witnessed.speciesName, ignoreCase = true) }
+            synchronized(speciesChecks) {
+                if (speciesChecks.needsNativeBadge(witnessed.side)) return@let null
+                if (at < (activeSpeciesAtBySide[witnessed.side] ?: Long.MIN_VALUE)) return@let null
+                activeSpeciesAtBySide[witnessed.side] = at
+                val prior = activeSpeciesBySide.put(witnessed.side, witnessed.speciesName)
+                val rechecked = isSideLocatedSpeciesSource(article.sourceId.id) && speciesChecks.confirmedVerification(witnessed.side, at)
+                val budget = appearanceHp.getValue(witnessed.side)
+                if (!witnessed.speciesName.equals(prior, true)) budget.beginAppearance(witnessed.speciesName, at)
+                else if (rechecked) budget.reset(at)
+                witnessed.side.takeIf { prior != null && !prior.equals(witnessed.speciesName, ignoreCase = true) }
+            }
         }
         val reason = when {
             payload is VsScreenWitnessed -> "VS"
@@ -558,10 +572,12 @@ class Match(
         vsCueSeen = false
         lastEntryText = null
         lastEntryAt = Long.MIN_VALUE
-        activeSpeciesBySide.clear()
-        activeSpeciesAtBySide.clear()
+        synchronized(speciesChecks) {
+            activeSpeciesBySide.clear()
+            activeSpeciesAtBySide.clear()
+            appearanceHp.values.forEach { it.clear(System.nanoTime()) }
+        }
         lastBallCounts.clear()
-        appearanceHp.values.forEach { it.clear(System.nanoTime()) }
     }
 
     /** The total number of frames processed during this Match. */

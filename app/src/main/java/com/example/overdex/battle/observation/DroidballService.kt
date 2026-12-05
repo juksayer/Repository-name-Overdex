@@ -1,5 +1,7 @@
 package com.example.overdex.battle.observation
 
+import com.example.overdex.model.AnchorRegion
+
 import com.example.overdex.battle.history.fieldRecordText
 import com.example.overdex.data.QteGlyphCrop
 import com.example.overdex.data.qteGlyphRegion
@@ -663,7 +665,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     if (registrationMode && lastPublishedFrameNanos?.let { receivedAtNanos - it < 500_000_000L } == true) {
                         return@setOnImageAvailableListener
                     }
-                    if (!LiveCaptureSamplingPolicy.shouldPublish(lastPublishedFrameNanos, receivedAtNanos)) {
+                    val publishFrame = LiveCaptureSamplingPolicy.shouldPublish(lastPublishedFrameNanos, receivedAtNanos)
+                    val hpMatch = if (registrationMode) null else fieldViewModel.droidballSession.value?.match
+                    val hpLookback = hpMatch?.hpCropLookback?.takeIf { it.enabled() }
+                    if (!publishFrame && hpLookback == null) {
                         return@setOnImageAvailableListener
                     }
                     val planes = image.planes
@@ -673,6 +678,28 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     val imgWidth = image.width
                     val imgHeight = image.height
                     val rowPadding = rowStride - (imgWidth * pixelStride)
+                    // Keep an owned crop of acquired pixels even when the shared feed
+                    // intentionally omits this frame. Let admitted frames reach that
+                    // feed before doing the optional crop copies.
+                    val hpRows = hpLookback?.let { HpRgbaRows(buffer, rowStride, pixelStride) }
+                    val hpSource = hpMatch?.let {
+                        HpCropLookback.Source(streamId, it.observationAttemptStartedAtNanos, imgWidth, imgHeight)
+                    }
+                    fun retainHpCrops(wallTime: Long, hud: AnchorRegion?, badge: AnchorRegion?, statusBarBottom: Int) {
+                        if (hpLookback == null || hpRows == null || hpSource == null || !hpLookback.enabled() ||
+                            hpMatch?.hpCropLookback !== hpLookback || hpMatch.observationAttemptStartedAtNanos != hpSource.attempt ||
+                            !captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) return
+                        val impact = BattleCropResolver.resolveRect(hpLookback.impactRegion, imgWidth, imgHeight)?.let {
+                            BattleCropBounds(it.left, it.top, it.right, it.bottom)
+                        }
+                        hpLookback.offer(hpSource, receivedAtNanos, wallTime, impact, statusBarBottom, hud, badge, hpRows::copy)
+                    }
+                    if (!publishFrame) {
+                        retainHpCrops(System.currentTimeMillis(), capturedOverlayRegion?.readerMask,
+                            retainedOpponentBadge.exclusion(receivedAtNanos),
+                            capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight))
+                        return@setOnImageAvailableListener
+                    }
                     
                     if (!firstFrameLogged) {
                         Log.d("ODX_CAPTURE_GEOMETRY", "First Frame acquired:")
@@ -807,6 +834,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             statusBarBottomPx = statusBarBottom,
                         ))
                     }
+                    retainHpCrops(capturedAtWallTimeMillis, frameHudRegion, retainedBadgeRegion, statusBarBottom)
                     if (emitSucceeded) {
                         successEmitCount++
                     } else {

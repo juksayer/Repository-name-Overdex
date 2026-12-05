@@ -214,6 +214,14 @@ internal class ChargedImpactHpWatchPolicy {
 
     @Synchronized fun current(request: Request) = window?.token == request.token
 
+    /** Retrospective pixels keep their source time and never advance the live scan or consumption clock. */
+    @Synchronized fun canReviewBuffered(request: Request, at: Long): Boolean {
+        val active = window ?: return false
+        return active.token == request.token && !active.consumed && request.cueArticleIds.isNotEmpty() &&
+            active.firstImpactAt != null && at in active.scanFrom..active.until && at > active.referenceAt &&
+            at > (boundaries[request.side] ?: Long.MIN_VALUE)
+    }
+
     /** Sparse scheduling diagnostics only; querying this cannot advance scan cadence. */
     @Synchronized fun preparationDescription(): String = window?.let {
         "windowToken=${it.token} recipient=${it.side} preparedAt=${it.preparedAt} " +

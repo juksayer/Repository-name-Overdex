@@ -150,6 +150,11 @@ internal class LiveActiveHpBarWitness(
     private val terminalWatch = TerminalHpWatchPolicy()
     private val completeTrack = CompleteHpBarTrack()
     private val chargedImpactWatch = ChargedImpactHpWatchPolicy()
+    private val hpLookback = HpCropLookback(chargedImpactHpRegion, chargedImpactWatch::canCapture, isEnabled)
+    private var lastTerminalAt = Long.MIN_VALUE
+    private var reviewedImpactToken: Long? = null
+    private var reviewedImpactThrough = Long.MIN_VALUE
+    private var impactReviewAttempts = 0
     private val departureChecks = HpBarDepartureCheckPolicy()
     private val recipientWatch = PostChargeRecipientWatchPolicy()
     private var terminalDiagnostics = TerminalHpWatchDiagnostics()
@@ -177,8 +182,11 @@ internal class LiveActiveHpBarWitness(
     }
 
     private fun terminalSummary(match: Match, reason: String) {
+        val crops = hpLookback.counts()
         match.custody.submitTestimony(
-            terminalDiagnosticSource, RawTestimony(terminalDiagnostics.summary(reason)),
+            terminalDiagnosticSource, RawTestimony(terminalDiagnostics.summary(reason) +
+                " cropLookbackCopied=${crops.copied} cropLookbackExpired=${crops.expired}" +
+                " cropLookbackCapacityEvictions=${crops.capacityEvictions} cropLookbackRejected=${crops.rejected}"),
             System.currentTimeMillis(), 1f, emptyList(), System.nanoTime(),
         )
     }
@@ -234,19 +242,22 @@ internal class LiveActiveHpBarWitness(
 
     private fun checkTerminalFrame(match: Match, frame: CapturedVisualFrame) {
         val enabled = isEnabled()
-        val appearances = synchronized(stateLock) {
+        val (appearances, previousAt) = synchronized(stateLock) {
             if (terminalEnabled != enabled) {
                 // Ignore's last source frame is a boundary; the first newly
                 // enabled frame is eligible for fresh ordinary acquisition.
                 terminalWatch.resetAll(if (enabled) null else frame.capturedAtMonotonicTimeNanos)
                 completeTrack.resetAll(if (enabled) null else frame.capturedAtMonotonicTimeNanos)
                 chargedImpactWatch.resetAll(if (enabled) null else frame.capturedAtMonotonicTimeNanos)
+                hpLookback.clear()
                 recipientWatch.reset(frame.capturedAtMonotonicTimeNanos)
                 terminalDiagnostics.resetContinuity()
                 terminalEnabled = enabled
             }
             if (ended || !enabled) return
-            lastAppearanceAt.toMap()
+            val previousAt = lastTerminalAt
+            lastTerminalAt = maxOf(lastTerminalAt, frame.capturedAtMonotonicTimeNanos)
+            lastAppearanceAt.toMap() to previousAt
         }
         terminalDiagnostics.receive(frame.capturedAtMonotonicTimeNanos, frame.publication)
         val results = terminalWatch.checkFrame(frame.bitmap.width, frame.bitmap.height,
@@ -270,7 +281,7 @@ internal class LiveActiveHpBarWitness(
         }
         results.forEach { publishMeasurement(match, frame, it.side, it.sample.measurement, it.generation, true,
             fillColor = it.sample.fillColor) }
-        checkCompleteFrame(match, frame)
+        checkCompleteFrame(match, frame, previousAt)
         val at = frame.capturedAtMonotonicTimeNanos
         val bitmap = frame.bitmap
         if (chargedImpactWatch.mayProbePlayerGrade(bitmap.width, bitmap.height, at) &&
@@ -282,24 +293,34 @@ internal class LiveActiveHpBarWitness(
     }
 
     private fun recordComplete(match: Match, frame: CapturedVisualFrame, side: ActivePokemonSide,
-        sample: CompleteHpBarSample, generation: Long, cueIds: List<String> = emptyList()) = synchronized(stateLock) {
+        sample: CompleteHpBarSample, generation: Long, cueIds: List<String> = emptyList()) =
+        recordComplete(match, frame.capturedAtWallTimeMillis, frame.capturedAtMonotonicTimeNanos,
+            frame.bitmap.width, frame.bitmap.height, frame.publication?.sequenceNumber, side, sample, generation, cueIds)
+
+    private fun recordComplete(match: Match, wallTime: Long, at: Long, width: Int, height: Int,
+        sequence: Long?, side: ActivePokemonSide, sample: CompleteHpBarSample, generation: Long,
+        cueIds: List<String>, buffered: Boolean = false) = synchronized(stateLock) {
         if (ended || !isEnabled() || completeTrack.generation(side) != generation) return@synchronized
-        val change = completeTrack.accept(side, sample, frame.capturedAtMonotonicTimeNanos, generation)
-        match.finalHitRecording?.recordHp(frame, side, lastAppearanceAt[side],
-            if (cueIds.isEmpty()) "COMPLETE" else "CHARGED_IMPACT",
+        val change = completeTrack.accept(side, sample, at, generation)
+        val path = if (cueIds.isEmpty()) "COMPLETE" else "CHARGED_IMPACT"
+        match.finalHitRecording?.recordHp(wallTime, at, sequence, side, lastAppearanceAt[side],
+            if (buffered) "${path}_BUFFERED" else path,
             change?.status ?: sample.hpSample?.fillColor?.name ?: "GEOMETRY_ONLY", sample.hpSample, sample)
+        if (side == ActivePokemonSide.OPPONENT && cueIds.isEmpty()) {
+            completeTrack.settledSample(side, at)?.takeIf { it === sample }?.let { match.observeSettledOpponentHp(it, at) }
+        }
         if (change == null) return@synchronized
         val b = sample.bounds
         val payload = com.example.overdex.battle.custody.CompleteHpBarObserved(side, b.left, b.top, b.right, b.bottom,
-                frame.bitmap.width, frame.bitmap.height, sample.interiorColumns, sample.liveColumns,
+                width, height, sample.interiorColumns, sample.liveColumns,
                 sample.damageColumns, change.status, change.candidateSince, lastAppearanceAt[side],
                 sample.railBrightness, sample.backgroundBrightness,
                 sample.backgroundMaskedColumns, sample.unmaskedUncertainColumns)
         match.custody.submitTestimony(SourceId("COMPLETE_${side.name}_HP_BAR_FRAME_WITNESS"), payload,
-            frame.capturedAtWallTimeMillis, sample.confidence, cueIds, frame.capturedAtMonotonicTimeNanos)
+            wallTime, sample.confidence, cueIds, at)
         // Scheduling only; the accepted testimony still follows the normal
         // ledger path with its original source time and independent evidence.
-        onCompleteColorCaptured(payload, frame.capturedAtMonotonicTimeNanos)
+        if (!buffered) onCompleteColorCaptured(payload, at)
     }
 
     private fun measureCompleteFrame(frame: CapturedVisualFrame, anchor: ActiveHpBarMeasurement): CompleteHpBarSample? {
@@ -313,7 +334,11 @@ internal class LiveActiveHpBarWitness(
         return sample
     }
 
-    private fun checkCompleteFrame(match: Match, frame: CapturedVisualFrame) {
+    private fun lookbackSource(match: Match, frame: CapturedVisualFrame) = frame.publication?.let {
+        HpCropLookback.Source(it.streamId, match.observationAttemptStartedAtNanos, frame.bitmap.width, frame.bitmap.height)
+    }
+
+    private fun checkCompleteFrame(match: Match, frame: CapturedVisualFrame, previousAt: Long) {
         completeTrack.frameSize(frame.bitmap.width, frame.bitmap.height)
         completeTrack.requests(frame.capturedAtMonotonicTimeNanos).forEach { request ->
             // Charge camera has its own recipient-owned acquisition and fixed window.
@@ -323,6 +348,7 @@ internal class LiveActiveHpBarWitness(
             val observable = bounds != null && frame.canObserve(bounds)
             val sample = if (observable) measureCompleteFrame(frame, request.anchor) else null
             if (sample == null) {
+                reviewNormalLookback(match, frame, previousAt, request.side)
                 synchronized(stateLock) {
                     if (!ended && isEnabled() && completeTrack.generation(request.side) == request.generation) {
                         completeTrack.unavailable(request.side, frame.capturedAtMonotonicTimeNanos, request.generation)
@@ -333,6 +359,23 @@ internal class LiveActiveHpBarWitness(
                 return@forEach
             }
             recordComplete(match, frame, request.side, sample, request.generation)
+        }
+    }
+
+    private fun reviewNormalLookback(match: Match, frame: CapturedVisualFrame, previousAt: Long, side: ActivePokemonSide) {
+        val source = lookbackSource(match, frame) ?: return
+        val crop = hpLookback.normalBefore(side, source, previousAt, frame.capturedAtMonotonicTimeNanos) ?: return
+        val request = completeTrack.requests(crop.at).firstOrNull { it.side == side } ?: return
+        if (chargedImpactWatch.cameraCueIds(side, request.anchor, crop.at) != null) return
+        val sample = TrackedTerminalHpBarMeasurer.measureComplete(source.width, source.height,
+            request.anchor, crop.bounds, pixelAt = crop::pixelAt) ?: return
+        // A recovered ordinary view can refresh a supported live value. A
+        // historical empty or orange view cannot replace the terminal reader.
+        if (sample.hpSample == null || sample.hpSample.fillColor == HpBarFillColor.EMPTY ||
+            sample.liveColumns == 0 || sample.damageColumns != 0) return
+        synchronized(stateLock) {
+            if (hpLookback.current(crop)) recordComplete(match, crop.wallTime, crop.at, source.width, source.height,
+                null, side, sample, request.generation, emptyList(), buffered = true)
         }
     }
 
@@ -395,6 +438,7 @@ internal class LiveActiveHpBarWitness(
             System.nanoTime() - started,
             if (cpuStarted != null && cpuFinished != null && cpuFinished >= cpuStarted) cpuFinished - cpuStarted else null)
         if (complete == null) {
+            reviewImpactLookback(match, frame, request, completeGeneration)
             synchronized(stateLock) {
                 if (!ended && isEnabled() && chargedImpactWatch.current(request)) {
                     completeTrack.unavailable(request.side, frame.capturedAtMonotonicTimeNanos, completeGeneration)
@@ -427,6 +471,42 @@ internal class LiveActiveHpBarWitness(
         }
     }
 
+    private fun reviewImpactLookback(match: Match, frame: CapturedVisualFrame,
+        request: ChargedImpactHpWatchPolicy.Request, generation: Long) {
+        val source = lookbackSource(match, frame) ?: return
+        val frameAt = frame.capturedAtMonotonicTimeNanos
+        val crops = synchronized(stateLock) {
+            if (ended || !isEnabled() || !chargedImpactWatch.current(request)) return
+            if (reviewedImpactToken != request.token) {
+                reviewedImpactToken = request.token
+                reviewedImpactThrough = Long.MIN_VALUE
+                impactReviewAttempts = 0
+            }
+            if (impactReviewAttempts >= MAX_IMPACT_LOOKBACK_ATTEMPTS) return
+            val after = maxOf(reviewedImpactThrough, frameAt - HpCropLookback.MAX_AGE_NANOS)
+            val eligible = hpLookback.impactBefore(source, after, frameAt, limit = 2)
+                .filter { chargedImpactWatch.canReviewBuffered(request, it.at) }
+            if (eligible.isEmpty()) return
+            reviewedImpactThrough = eligible.last().at
+            impactReviewAttempts++
+            eligible
+        }
+        for (crop in crops.asReversed()) {
+            val sample = ChargedImpactHpBarMeasurer.acquireComplete(source.width, source.height, request.reference,
+                crop.bounds, crop::pixelAt) ?: continue
+            val settled = sample.verifiedSettledPercent() != null
+            if (!settled && !(sample.orangeOnly && sample.possibleLiveColumns == 0)) continue
+            synchronized(stateLock) {
+                if (hpLookback.current(crop) && chargedImpactWatch.canReviewBuffered(request, crop.at)) {
+                    recordComplete(match, crop.wallTime, crop.at, source.width, source.height,
+                        null, request.side, sample, generation, request.cueArticleIds, buffered = true)
+                    impactReviewAttempts = MAX_IMPACT_LOOKBACK_ATTEMPTS
+                }
+            }
+            break
+        }
+    }
+
     override fun start(match: Match) {
         if (scope != null) return
         activeMatch = match
@@ -438,6 +518,9 @@ internal class LiveActiveHpBarWitness(
             terminalWatch.resetAll()
             completeTrack.resetAll()
             chargedImpactWatch.resetAll()
+            hpLookback.clear()
+            lastTerminalAt = Long.MIN_VALUE
+            reviewedImpactToken = null
             departureChecks.begin()
             recipientWatch.begin()
             terminalDiagnostics = TerminalHpWatchDiagnostics()
@@ -448,6 +531,7 @@ internal class LiveActiveHpBarWitness(
             firstChargeMeasurementToken = null
             ++earlyPreparationEpoch
         }
+        match.hpCropLookback = hpLookback
         detachEarlyPreparation = match.acceptedChargeCapturePreparation.attach { cue ->
             synchronized(stateLock) {
                 if (ended || earlyPreparationEpoch != preparationEpoch || activeMatch !== match || !isEnabled())
@@ -497,6 +581,7 @@ internal class LiveActiveHpBarWitness(
                                     if (!newAppearance && lastSpeciesNames[payload.side] == payload.speciesName) false else {
                                         terminalWatch.reset(payload.side, appearanceAt ?: at)
                                         completeTrack.reset(payload.side, appearanceAt ?: at)
+                                        hpLookback.clear()
                                         chargedImpactWatch.appearanceBoundary(payload.side, appearanceAt ?: at)
                                         departureChecks.reset(payload.side, at)
                                         recipientWatch.reset(at)
@@ -518,6 +603,7 @@ internal class LiveActiveHpBarWitness(
                                     lastAppearanceAt[side] = payload.appearanceStartedAtNanos
                                     terminalWatch.reset(side, payload.appearanceStartedAtNanos)
                                     completeTrack.reset(side, payload.appearanceStartedAtNanos)
+                                    hpLookback.clear()
                                     chargedImpactWatch.appearanceBoundary(side, payload.appearanceStartedAtNanos)
                                     departureChecks.reset(side, payload.appearanceStartedAtNanos)
                                     recipientWatch.reset(payload.appearanceStartedAtNanos)
@@ -531,6 +617,7 @@ internal class LiveActiveHpBarWitness(
                             synchronized(stateLock) {
                                 terminalWatch.reset(payload.side, article.monotonicTimeNanos)
                                 completeTrack.reset(payload.side, article.monotonicTimeNanos)
+                                hpLookback.clear()
                                 chargedImpactWatch.reset(payload.side, article.monotonicTimeNanos)
                                 departureChecks.reset(payload.side, payload.triggerMonotonicNanos)
                                 recipientWatch.reset(payload.triggerMonotonicNanos)
@@ -550,6 +637,7 @@ internal class LiveActiveHpBarWitness(
                                 if (oldSpecies || oldAppearance) false else {
                                     terminalWatch.reset(payload.side, article.monotonicTimeNanos)
                                     completeTrack.reset(payload.side, article.monotonicTimeNanos)
+                                    hpLookback.clear()
                                     chargedImpactWatch.reset(payload.side, article.monotonicTimeNanos)
                                     article.monotonicTimeNanos?.let {
                                         departureChecks.reset(payload.side, it)
@@ -564,6 +652,8 @@ internal class LiveActiveHpBarWitness(
                             tracker.invalidateRecovery()
                             synchronized(stateLock) {
                                 ended = true
+                                match.hpCropLookback = null
+                                hpLookback.clear()
                                 terminalWatch.resetAll(article.monotonicTimeNanos)
                                 completeTrack.resetAll(article.monotonicTimeNanos)
                                 chargedImpactWatch.resetAll(article.monotonicTimeNanos)
@@ -608,12 +698,14 @@ internal class LiveActiveHpBarWitness(
                             tracker.invalidateRecovery()
                             synchronized(stateLock) {
                                 departureChecks.begin(at); recipientWatch.reset(at); chargedImpactWatch.resetAll(at); completeTrack.resetAll(at)
+                                hpLookback.clear()
                             }
                         }
                         ScreenIgnoredByUser, ObservationSessionStoppedByUser -> article.monotonicTimeNanos?.let { at ->
                             tracker.invalidateRecovery()
                             synchronized(stateLock) {
                                 departureChecks.stop(at); recipientWatch.reset(at); chargedImpactWatch.resetAll(at); completeTrack.resetAll(at)
+                                hpLookback.clear()
                             }
                         }
                     }
@@ -735,6 +827,13 @@ internal class LiveActiveHpBarWitness(
                 chargedImpactWatch.seedIfCurrent(side, measurement, frame.bitmap.width, frame.bitmap.height,
                     frame.capturedAtMonotonicTimeNanos, ownership.reference.getValue(side))
                 if (!terminalWatch.isCurrentGeneration(side, ownership.terminal.getValue(side))) return@forEach
+                if (complete != null && complete.liveColumns > 0 &&
+                    chargedImpactWatch.cameraCueIds(side, measurement, frame.capturedAtMonotonicTimeNanos) == null) {
+                    val width = frame.bitmap.width
+                    val height = frame.bitmap.height
+                    hpLookback.seed(side, width, height, frame.capturedAtMonotonicTimeNanos, complete.anchor(),
+                        tracker.hpTerritory(side, width, height))
+                }
                 terminalWatch.seed(side, measurement, frame.bitmap.width, frame.bitmap.height,
                     frame.capturedAtMonotonicTimeNanos)
                 // Freshness limits the next terminal probe, not
@@ -750,6 +849,8 @@ internal class LiveActiveHpBarWitness(
         if (lastEnabled == true) activeMatch?.let { availability(it, false, System.currentTimeMillis()) }
         synchronized(stateLock) {
             ended = true
+            activeMatch?.hpCropLookback = null
+            hpLookback.clear()
             earlyPreparationEpoch++
             terminalWatch.resetAll()
             completeTrack.resetAll()
@@ -771,6 +872,10 @@ internal class LiveActiveHpBarWitness(
             lastAppearanceAt.clear()
         }
         lastEnabled = false
+    }
+
+    private companion object {
+        const val MAX_IMPACT_LOOKBACK_ATTEMPTS = 3
     }
 }
 
