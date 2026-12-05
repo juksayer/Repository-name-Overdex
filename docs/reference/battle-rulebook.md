@@ -116,6 +116,21 @@ concession requires stronger cause evidence or separately attributed trainer
 confirmation. Keep timeout, connection loss and uncertain departures distinct.
 This is a capture and evaluation proposal, pending held-out validation.
 
+**December 5 follow-up, Moondrop `f66ac460`.** Sean directly reports seeing
+the opponent quit with two Pokémon remaining. Preserve as trainer testimony.
+The archived two-ball reading, still-living Morpeko after Incinerate, and
+subsequent YOU WIN support a surviving-side exit and contradict that hit
+being the final KO. For automatic classification, compare fresh same-appearance
+HP and the team badge through the actual battlefield-to-result transition.
+Give greater weight to continuous observed survival or a clear exit cue than
+to an absent burst or cry; count missing cues only when the relevant reader and
+frames were available. Match length is context, not a rule. Check for explicit
+timeout, connection messages, capture gaps, later combat or departure, and
+a player surrender prompt. Don't infer why the opponent exited when those
+causes cannot be distinguished. Keep trainer-confirmed, automatically
+inferred, and unknown endings separate when counting win-by-concession stats.
+No automatic opponent-concession rule is active from this example alone.
+
 ### Result-label observations and supporting motion — November 11
 
 The trainer noted that `W` in YOU WIN and `FF` in GOOD EFFORT can distinguish
@@ -373,22 +388,36 @@ These markers do not change the archived Timeline, active species, or KO credit.
 
 ### Final attack credit at match save
 
-For a win or loss with a recorded attack against the ending recipient, give the
-winning side’s last performed attack KO credit when a named finishing decision
-is missing. Compare Fast and Charged Move uses by their source times. Preserve
-an existing faint and tie the credit to its original entry. A result-based
-faint and landing are inferred. The captured HP history and the result
-confirmation keep their own clocks. Predicted Replay attacks are ineligible.
+A win or loss establishes the result, not a faint. Match save may infer a
+finishing attack only when a faint is already recorded or separately supported
+by a qualified departure cry from the independently established last teammate.
+Compare opposing Fast and Charged Move uses by source time. Preserve the
+original faint and evidence clocks; a result and last attack do not by
+themselves establish a faint, concession, or KO. Predicted Replay attacks are
+ineligible.
 
-One remaining Poké Ball and the result also trigger a bounded look back through
-original game audio. Distinct portions of the recipient’s departure cry must
-agree on one onset after the attack, including when the portions lie in
-neighboring clips. A successful match supplies the faint clock. Both original
-clips remain independently attributable. If that audio contains a later use of
-the same identified Fast Move, its waveform fragments and the independent
-spectral reading from the same clip must agree on the onset and the owner
-before it replaces the earlier use in the credit. This rule supersedes the earlier
-requirement below for a separate faint witness at match end.
+One remaining Poké Ball and a result can trigger a bounded look back through
+original game audio. Use the last valid native count for the recipient within
+the exchange. Retain a zero reading for inspection and keep the last valid
+count eligible for the cry check (TEAM-04). Distinct portions of the
+recipient's departure cry must agree on one onset after the attack, including
+across adjacent clips. The cry supplies the inferred faint clock.
+
+For a known Fast Move, a source-timed departure cry or verified empty HP
+frame more than twice the move's duration after the attack rules out that
+occurrence at match save. An attack exactly at the cutoff stays eligible.
+Use an independently recovered later performance when it falls within the
+window. A count-based faint time gives an upper bound. When the cutoff rules
+out an attack, keep the faint and its own witnesses with the cause open.
+
+A complete living bar after the proposed faint, verified on the same tracked
+recipient appearance, vetoes the fallback credit. In an old save, append a
+withdrawal with the counterevidence in the reviewed copy; do not edit the
+original Articles or change the result. A different appearance, unresolved
+bar, or HP visible during a Charged Move's windup does not prove survival of
+the proposed hit. Compare Moondrop Dec 5 08:18 (Morpeko lives after Incinerate),
+Dec 5 08:03 (Cradily's cry-backed fallback), and Dec 4 18:11 (independently
+credited Rock Tomb finish eligible for early Replay).
 
 When a saved faint cites a localized cry, Replay groups a partial reading
 with that faint on the LCD if the side, species, cry reference and original
@@ -1939,3 +1968,38 @@ similarly colored Foul Play effect, and Disguise without a Protect Shield.
 
 - Keep both Team Info panels present throughout Replay, including identity gaps and the ending evidence check. Counts follow their own evidence; missing values are not filled with defaults.
 - For an HP-only identity recheck bracketed by the same already established, living appearance with an unchanged positive team count, Replay may hold the sprite as a presentation-only bridge. A faint in the interval, a new appearance, a count change, or an unclosed verification interval is not permission to carry the sprite forward. This does not supply HP, energy, attack ownership, or KO credit across the gap and does not modify the archive.
+- A delayed ball-count check can close without blanking the new sprite when the exact count is already assigned to the outgoing Pokémon, the cited replacement entry precedes the count, and the count-triggered badge independently confirms the same replacement without a conflicting identity. The later badge alone does not backdate an entry or award a KO. Recorded check: Carbink entered at GO+25.67 s; the GO+28.67 s count was Forretress's loss.
+- Treat fast-move rhythm and HP loss as separate evidence. A pulse alone does not authorize drawing an HP drop or splitting a cluster of measurements. For example, the same archive records a player-bar drop at GO+7.574 s and a separate pulse at GO+8.724 s with the bar still at the prior post-drop level. Do not move the earlier damage to that pulse without independent evidence tying them together.
+
+**HP-HANDOFF-02 — completed Replay, delayed badge.** A plausible HP increase
+alone never assigns a species or a faint. For a bounded opponent recheck,
+distinct source-linked outgoing and incoming cries (neither a player species),
+a verified later exact badge linked to a settled opposing field profile, and
+continuous measured opponent bars can establish the entrant from the first
+corroborated ordinary field bar after the cry. Reject centered/cross-side bars,
+conflicting identities or cries, connection interruptions, and unlinked later
+badges. Keep the source HP and damage clocks intact; do not distribute a
+cluster among attacks or attribute finishing credit. In the Dec. 5 8:03 a.m.
+archive, this retires Phantump's roughly 4% bar at the first confirmed Lileep
+field bar (GO+23.513), before the recorded drops at 23.773 and 24.599. The later
+count still supplies its own loss evidence, not a new exact faint time.
+
+**Completed Replay, independently reviewed recording.** A matching recording can
+supply a source-timed appearance, a cropped charge name, an observed shield
+block, or a departure. Keep the local review separate from the original archive
+and tie it to the recorded GO and the relevant saved capture or count. An
+entrance cry plus a visible exact entry and selected roster slot may backdate the
+appearance without moving any measured HP. A visible block remains separate
+from resource spending. Localized cry plus a visible faint and departure
+effect can identify the final loss even if the last readable bar still has HP;
+do not fill in a zero-HP sample or name a finishing attack without its own
+evidence. Dec. 5 Moondrop review: Gourgeist's entry, both Melmetal shield
+exchanges, and Melmetal's independent departure.
+
+**Delayed one-ball review.** If the exact count is already assigned to the
+outgoing opponent, that loss references the replacement's exact native badge
+captured before the count, and a second exact native badge confirms the same
+opponent with no intervening conflicting identity, preserve the surviving
+replacement. The count still belongs to the outgoing opponent and does not
+supply an extra faint or an HP reading. The Dec. 5 Marowak/Melmetal check uses
+the one-ball count at GO+101.253 s.

@@ -71,9 +71,10 @@ class HudChargeTextProtectionDeviceTest {
                 PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = box.left; y = box.top })
         }
         try {
-            compose.onNodeWithText("Snarl", useUnmergedTree = true).assertDoesNotExist()
-            compose.onNodeWithText("Feint Attack", useUnmergedTree = true).assertDoesNotExist()
-            compose.onNodeWithContentDescription("Thunder Punch, electric type", useUnmergedTree = true).assertIsDisplayed()
+            // The whole candidate list belongs to the bounded scroll content.
+            compose.onNodeWithTag("move-text:Snarl", useUnmergedTree = true).assertExists()
+            compose.onNodeWithTag("move-text:Feint Attack", useUnmergedTree = true).assertExists()
+            compose.onNodeWithContentDescription("Thunder Punch, electric type", useUnmergedTree = true).assertExists()
             compose.runOnUiThread {
                 p.recordOpponentFastMove(FastMoveIdentified(ActivePokemonSide.OPPONENT, "Sneasel",
                     "Snarl", 1_500_000_000L, null, 0, "EFFECTIVENESS_TEXT"))

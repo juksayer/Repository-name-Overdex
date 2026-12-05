@@ -426,7 +426,7 @@ private fun OverlayPanel(
             val estimate = forecast.active?.takeIf { it.speciesName.equals(opponentMoves?.speciesName, ignoreCase = true) }
             val moveLabels = remember(opponentMoves) {
                 BattleHudMoveLabels.forPool(opponentMoves?.let { pool ->
-                    (pool.fastMoves.singleOrNull()?.let(::listOf).orEmpty() + pool.chargedMoves).map { it.name }
+                    (pool.fastMoves + pool.chargedMoves).map { it.name }
                 }.orEmpty())
             }
             // Preserve only the panel's outside padding. The three stock-like
@@ -468,8 +468,8 @@ private fun OverlayPanel(
                     // the roster or letting type and hazard icons extend outside the window.
                     val rightInset = with(density) { (2.dp.toPx() - 5f).coerceAtLeast(0f).toDp() }
                     Column(Modifier.fillMaxWidth().padding(end = rightInset)) {
-                        opponentMoves.fastMoves.singleOrNull()?.let { fastMove ->
-                            MovePossibilityLine(listOf(fastMove), moveLabels, appearance,
+                        if (opponentMoves.fastMoves.isNotEmpty()) {
+                            MovePossibilityLine(opponentMoves.fastMoves, moveLabels, appearance,
                                 assumedMove = estimate?.takeUnless { it.moveIdentified }?.assumedMoveName)
                         }
                         if (opponentMoves.chargedMoves.isNotEmpty()) {

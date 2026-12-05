@@ -1034,17 +1034,23 @@ class Match(
             broadcastArticle(derived)
             battleMemory.timeline.record(derived)
             val projected = resolution.speciesProjection(derived)
-            // Historical label OCR can refine an old interval without rolling
-            // the currently active battler back to the departed Pokemon.
+            // Now that the identity is on the Timeline, refresh the hazards
+            // without waiting for unrelated information and move derivations.
+            // Historical label OCR cannot restore the departed Pokemon's types.
+            val isCurrentAppearance = playerIdentityInference.resolutions().lastOrNull()?.payload?.appearanceStartedAtNanos ==
+                resolution.payload.appearanceStartedAtNanos
+            if (isCurrentAppearance) {
+                val species = pokemonKnowledge.getPokemonByName(resolution.payload.speciesName)
+                DroidballOverlayPresentation.setActivePlayerTypes(species?.types.orEmpty())
+                val sourceAgeMs = resolution.source.monotonicTimeNanos?.let { (System.nanoTime() - it) / 1_000_000L }
+                Log.d("HUD_SWITCH_HAZARDS", "appearanceAt=${resolution.payload.appearanceStartedAtNanos} sourceAgeMs=$sourceAgeMs")
+            }
             appendChargedMoveAnnouncement(projected)
             appendPlayerInformationChecks(projected)
-            if (playerIdentityInference.resolutions().lastOrNull()?.payload?.appearanceStartedAtNanos ==
-                resolution.payload.appearanceStartedAtNanos) {
+            if (isCurrentAppearance) {
                 appendFastMoveUseDerivations(projected)
                 appendFastMoveEnergyDerivations(projected)
                 appendFastMoveCadenceDerivations(projected)
-                val species = pokemonKnowledge.getPokemonByName(resolution.payload.speciesName)
-                DroidballOverlayPresentation.setActivePlayerTypes(species?.types.orEmpty())
             }
         }
     }

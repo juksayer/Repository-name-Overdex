@@ -98,11 +98,12 @@ class MatchReplayModel(
     private val alignedIdentities: List<ReplayIdentityObservation> = emptyList(),
     private val shieldPanelReadings: List<ReplayShieldPanelReading> = emptyList(),
     private val shieldImpactReadings: List<ReplayShieldImpactReading> = emptyList(),
+    videoReview: ReplayVideoReview? = null,
 ) {
     internal fun pairedWith(evidence: PairedReplayEvidence) = MatchReplayModel(
         archive, speciesIdsByName, archivedCropIdentities, fastMoveTypesByName, fastMovesBySpeciesName,
         chargedMoveTypesByName, chargedMovesBySpeciesName, audioRecovery, impactEvidence, lastOpponentFastEvidence,
-        retainedSliverEvidence, recoveredEndingAnnouncements, endingDarkCropIds, evidence.alignedIdentities, shieldPanelReadings, shieldImpactReadings,
+        retainedSliverEvidence, recoveredEndingAnnouncements, endingDarkCropIds, evidence.alignedIdentities, shieldPanelReadings, shieldImpactReadings, checkedVideoReview,
     )
 
     /** Original testimony, including superseded conclusions, remains available for inspection. */
@@ -117,13 +118,46 @@ class MatchReplayModel(
             else -> false
         }
     }), retainedSliverEvidence.lastBallReadings).withQualifiedBattleIdentities().withWitnessedBattleStart()
+    private val checkedVideoReview = videoReview?.checked(archive)
     private val finishingCreditRows = reviewedBannerCredits(archive)
     private val teamLossProjection = ReplayTeamLossProjection(battleArchive)
     private val hpFaintProjection = ReplayVerifiedHpFaintProjection(battleArchive, teamLossProjection.articles)
     private val terminalFaintProjection = ReplayTerminalChargedFaintProjection(battleArchive, hpFaintProjection.articles, audioRecovery.cries)
-    private val replayArticles = ReplayEndingAnnouncements.apply(terminalFaintProjection.articles, recoveredEndingAnnouncements)
+    private val replayArticles = ReplayEndingAnnouncements.apply(terminalFaintProjection.articles + listOfNotNull(reviewedVideoDeparture()), recoveredEndingAnnouncements)
         .filter { it.monotonicTimeNanos != null }
         .sortedBy { it.monotonicTimeNanos }
+    private fun reviewedVideoDeparture(): ArchivedRealityArticle? {
+        val review = checkedVideoReview ?: return null
+        val departure = review.departure ?: return null
+        val start = timedArticles.singleOrNull { it.articleId == review.startArticleId }?.monotonicTimeNanos ?: return null
+        val at = review.at(departure.videoNanos, start)
+        val rows = terminalFaintProjection.articles.filter { it.matchId == archive.matchId && it.monotonicTimeNanos != null }
+        val count = rows.singleOrNull { it.articleId == departure.lastBallArticleId } ?: return null
+        val owner = rows.lastOrNull { row ->
+            val p = row.payload as? ArchivedActivePokemonSpeciesWitnessed
+            p?.side == "OPPONENT" && row.monotonicTimeNanos!! <= at
+        } ?: return null
+        val species = owner.payload as ArchivedActivePokemonSpeciesWitnessed
+        if (species.speciesId != departure.speciesId || !species.speciesName.equals(departure.species, true)) return null
+        if (rows.any { row ->
+                val p = row.payload
+                row.monotonicTimeNanos!! > at && when (p) {
+                    is ArchivedActivePokemonSpeciesWitnessed -> p.side == "OPPONENT" && p.speciesId != departure.speciesId
+                    is ArchivedCompleteHpBarObserved -> p.side == "OPPONENT" && p.liveColumns > 0
+                    is ArchivedActiveHpBarMeasured -> p.side == "OPPONENT" && p.filledFraction > 0f
+                    else -> false
+                }
+            } || rows.any { row -> (row.payload as? ArchivedActivePokemonFaintedWitnessed)?.let {
+                it.side == "OPPONENT" && it.speciesId == departure.speciesId
+            } == true }) return null
+        return count.copy(
+            articleId = "reviewed-video:${review.recordingSha256}:${departure.videoNanos}",
+            sourceId = "REPLAY_VIDEO_REVIEW_DEPARTURE", monotonicTimeNanos = at,
+            payload = ArchivedActivePokemonFaintedWitnessed("OPPONENT", departure.species, departure.speciesId, ReplayVideoReview.DEPARTURE_BASIS),
+            evidenceReferences = listOf(count.articleId, owner.articleId), predecessorIds = emptyList(), sequenceNumber = null,
+            confidence = null,
+        )
+    }
     private val recoveredEndingAnnouncementIds = recoveredEndingAnnouncements.mapTo(hashSetOf()) { it.cropArticleId }
     private val matchResult = replayArticles.firstOrNull { it.payload is ArchivedMatchEnded }
     internal val matchEndNanos = matchResult?.monotonicTimeNanos
@@ -217,12 +251,20 @@ class MatchReplayModel(
         listOf(ReplayIdentityObservation("PLAYER", lead.speciesName, lead.speciesId, battlePresentationStartNanos,
             "CURRENT TEAM CONFIGURATION", playerTeamSlot = lead.slot.takeIf { lead.speciesName.equals(witnessedLead, true) }))
     }.orEmpty()
+    private val reviewedPlayerEntry = checkedVideoReview?.entry?.let { entry ->
+        val review = requireNotNull(checkedVideoReview)
+        val start = matchStartNanos ?: return@let null
+        ReplayIdentityObservation("PLAYER", entry.species, entry.speciesId, review.at(entry.videoNanos, start),
+            "REVIEWED VIDEO ENTRY", sourceId = ReplayVideoReview.ENTRY_SOURCE,
+            evidenceArticleIds = listOf(entry.cropArticleId))
+    }
     private val playerIdentityTrack = ReplayIdentityTrack.from(
         replayArticles,
         "PLAYER",
-        configuredOpeningPlayer + reconstructedTracks.first + cropTracks.first + recoveredPlayerIdentities,
+        configuredOpeningPlayer + reconstructedTracks.first + cropTracks.first + recoveredPlayerIdentities + listOfNotNull(reviewedPlayerEntry),
         battlePresentationStartNanos,
         matchStartNanos,
+        checkedVideoReview?.cameraHpArticleIds.orEmpty().toSet(),
     )
     private val baselineOpponentTrack = ReplayIdentityTrack.from(
         replayArticles,
@@ -244,9 +286,17 @@ class MatchReplayModel(
         val source = replayArticles.associateBy { it.articleId }
         entranceWindows.mapNotNull { ReplayEntranceAudio.resolve(it, audioRecovery.entranceSounds, source) }
     }
-    private val opponentIdentityTrack = if (entrances.isEmpty()) baselineOpponentTrack else ReplayIdentityTrack.from(
-        replayArticles, "OPPONENT", reconstructedTracks.second + cropTracks.second + entrances.map { it.identity },
-        battlePresentationStartNanos, matchStartNanos)
+    private val archivedHpEntrances = baselineOpponentTrack.entranceWindows().mapNotNull { (_, old, next) ->
+        if (entrances.any { it.identity.speciesId == next.speciesId && it.identity.atNanos in old.atNanos..next.atNanos }) {
+            return@mapNotNull null
+        }
+        val playerSpecies = (configuredPlayerMembers.map { it.speciesId } +
+            playerIdentityTrack.appearances().mapNotNull { it.speciesId }).toSet()
+        ReplayArchiveHpHandoff.recover(replayArticles, old, next, playerSpecies)
+    }
+    private val opponentIdentityTrack = if (entrances.isEmpty() && archivedHpEntrances.isEmpty()) baselineOpponentTrack
+    else ReplayIdentityTrack.from(replayArticles, "OPPONENT", reconstructedTracks.second + cropTracks.second +
+        entrances.map { it.identity } + archivedHpEntrances, battlePresentationStartNanos, matchStartNanos)
     private val knockoutTrack = ReplayKnockoutTrack(replayArticles, mapOf(
         "PLAYER" to playerIdentityTrack.appearances(), "OPPONENT" to opponentIdentityTrack.appearances(),
     ), teamLossProjection.resolutionsByArticleId, hpFaintProjection.resolutionsByArticleId,
@@ -485,6 +535,20 @@ class MatchReplayModel(
         }
         fun samePair(use: ReplayChargedMoveUse, at: Long) =
             listOf("PLAYER", "OPPONENT").all { appearanceAt(it, use.sourceAtNanos) == appearanceAt(it, at) }
+        val review = checkedVideoReview
+        val start = matchStartNanos
+        if (review != null && start != null) for (charge in review.charges) {
+            val banner = replayArticlesById[charge.bannerArticleId] ?: continue
+            val use = charges.singleOrNull { it.side == "OPPONENT" && it.moveName.equals(charge.move, true) &&
+                it.sourceAtNanos == banner.monotonicTimeNanos &&
+                combatantFor(it.side, it.sourceAtNanos)?.speciesName.equals(charge.species, true) } ?: continue
+            val block = review.at(charge.blockVideoNanos, start)
+            if (samePair(use, block)) {
+                val ids = listOf(banner.articleId) + banner.evidenceReferences.orEmpty()
+                confirm(use, block, impact = true, sourceIds = ids)
+                confirm(use, block, sourceIds = ids, kind = ReplayDefenseClaim.PANEL)
+            }
+        }
         for (reading in matchedShieldImpacts) {
             confirm(reading.use, reading.at, sourceIds = listOf(reading.row.articleId),
                 kind = if (reading.panel) ReplayDefenseClaim.PANEL else ReplayDefenseClaim.BLOCK)
@@ -665,7 +729,7 @@ class MatchReplayModel(
             "LOSS" -> "PLAYER"
             else -> return@lazy matchEndNanos
         }
-        presentedKnockouts.singleOrNull { it.side == losingSide && it.basis in setOf(DepartureCryFaint.LAST, MatchEndAttackCredit.BASIS) &&
+        presentedKnockouts.singleOrNull { it.side == losingSide && it.basis in setOf(DepartureCryFaint.LAST, MatchEndAttackCredit.BASIS, ReplayVideoReview.DEPARTURE_BASIS) &&
             it.replacementAtNanos == null && it.recordedAtNanos <= requireNotNull(matchEndNanos)
         }?.recordedAtNanos ?: matchEndNanos
     }
@@ -2088,7 +2152,13 @@ class MatchReplayModel(
      * selects the animation instant while every supporting kind stays visible.
      */
     private fun reconstructChargedMoveUses(): List<ReplayChargedMoveUse> {
-        val named = reconstructNamedChargedMoveAnnouncements()
+        val reviewed = reviewedVideoCharges()
+        val named = reconstructNamedChargedMoveAnnouncements().filterNot { use ->
+            reviewed.any { review -> review.side == use.side && sameChargeAnnouncementEpisode(review.sourceAtNanos, use.sourceAtNanos) }
+        } + reviewed.filterNot { use -> actionArticles.any {
+            (it.payload as? ArchivedChargedMoveEnergySpent)?.let { spend -> spend.side == use.side &&
+                spend.moveName.equals(use.moveName, true) && sameChargeAnnouncementEpisode(it.monotonicTimeNanos!!, use.sourceAtNanos) } == true
+        } }
         val recorded = recordedBannerPerformances()
         val recoveredAnnouncements = named.map { use ->
             val performance = recorded.singleOrNull { it.side == use.side && it.moveName.equals(use.moveName, true) &&
@@ -2355,6 +2425,20 @@ class MatchReplayModel(
             ReplayChargedMoveUse(hit.attackingSide, at, at, hit.moveName, 3, setOf("LIVE_RESOLVED_ANNOUNCEMENT"),
                 articleIds = setOf(banner.articleId, cue.articleId))
         }.distinctBy { it.articleIds }
+    }
+
+    private fun reviewedVideoCharges(): List<ReplayChargedMoveUse> {
+        val review = checkedVideoReview ?: return emptyList()
+        return review.charges.mapNotNull { charge ->
+            val banner = replayArticlesById[charge.bannerArticleId] ?: return@mapNotNull null
+            val at = banner.monotonicTimeNanos ?: return@mapNotNull null
+            val actor = combatantFor("OPPONENT", at) ?: return@mapNotNull null
+            if (!actor.speciesName.equals(charge.species, true) ||
+                combatantFor("PLAYER", at)?.speciesName.equals(charge.species, true)) return@mapNotNull null
+            ReplayChargedMoveUse("OPPONENT", at, at, charge.move, 3,
+                setOf("NAMED_CHARGED_MOVE", ReplayVideoReview.CHARGE_BASIS),
+                articleIds = setOf(banner.articleId) + banner.evidenceReferences.orEmpty())
+        }
     }
 
     /** Raw announcements remain usable even if live inference missed the energy article. */
@@ -3551,6 +3635,7 @@ private class ReplayIdentityTrack private constructor(
             reconstructed: List<ReplayIdentityObservation>,
             visibleFromNanos: Long,
             matchStartNanos: Long? = null,
+            reviewedCameraHp: Set<String> = emptySet(),
         ): ReplayIdentityTrack {
             val cropsById = articles.filter { it.payload is com.example.overdex.battle.archive.ArchivedCropCaptured }
                 .associateBy { it.articleId }
@@ -3629,7 +3714,7 @@ private class ReplayIdentityTrack private constructor(
                     faint?.side == side && faint.speciesId != null && faint.basis == DepartureCryFaint.LAST &&
                     row.evidenceReferences.orEmpty().any(lastBallIds::contains)
             }
-            val gaps = unresolvedIntervals(side, articles, combined).filterNot { gap ->
+            val gaps = unresolvedIntervals(side, articles, combined, reviewedCameraHp).filterNot { gap ->
                 gap.hpCheckOnly && terminal.any { row ->
                     val cryAt = requireNotNull(row.monotonicTimeNanos)
                     val id = (row.payload as ArchivedActivePokemonFaintedWitnessed).speciesId
@@ -3641,19 +3726,34 @@ private class ReplayIdentityTrack private constructor(
         }
 
         private fun unresolvedIntervals(side: String, articles: List<ArchivedRealityArticle>,
-            observations: List<ReplayIdentityObservation>): List<ReplayIdentityGap> {
+            observations: List<ReplayIdentityObservation>, reviewedCameraHp: Set<String>): List<ReplayIdentityGap> {
             val projectedLosses = articles.filter { row ->
                 val faint = row.payload as? ArchivedActivePokemonFaintedWitnessed
-                faint?.side == side && faint.basis == ReplayTeamLossProjection.BASIS
+                faint?.side == side && (faint.basis == ReplayTeamLossProjection.BASIS ||
+                    row.sourceId == "${side}_POKEMON_FAINT_WITNESS" &&
+                    faint.basis in setOf("${side}_POKE_BALL_COUNT_DECREASE",
+                        "${side}_POKE_BALL_COUNT_DECREASE_WITH_BATTLE_CRY"))
             }.groupBy { it.monotonicTimeNanos }
+            val badgeRows = articles.filter { it.sourceId == "${side}_SPECIES_OVERLAY_PIPELINE" }
+                .flatMap { badge -> badge.evidenceReferences.orEmpty().map { it to badge.articleId } }
+                .groupBy({ it.first }, { it.second })
             val checks = articles.mapNotNull { row ->
                 val check = row.payload as? ArchivedSpeciesCheckMeasured ?: return@mapNotNull null
                 if (check.side != side || check.status != "OPENED" ||
                     check.reason !in com.example.overdex.battle.observation.SpeciesCheckCoordinator.VERIFICATION_REASONS) return@mapNotNull null
+                if (check.reason == "HP_CONTRADICTION" && row.evidenceReferences.orEmpty().singleOrNull() in reviewedCameraHp)
+                    return@mapNotNull null
                 // The count can catch up after the replacement has entered. Keep its
                 // verified appearance when this exact drop was assigned to the outgoing Pokémon.
                 if (check.reason == "BALL_DECREASE" && confirmedReplacementBeforeCount(side, row,
-                        check.triggerMonotonicNanos, observations, projectedLosses[check.triggerMonotonicNanos].orEmpty())) {
+                        check.triggerMonotonicNanos, observations, projectedLosses[check.triggerMonotonicNanos].orEmpty(),
+                        badgeRows[row.evidenceReferences.orEmpty().singleOrNull()].orEmpty(), articles)) {
+                    return@mapNotNull null
+                }
+                // The exact profile that opened this HP check is already
+                // linked to the incoming appearance by the later badge.
+                if (check.reason == "HP_CONTRADICTION" && observations.any { it.sourceId == "REPLAY_ARCHIVED_HP_HANDOFF" &&
+                        it.atNanos <= check.triggerMonotonicNanos && row.evidenceReferences.orEmpty().any(it.evidenceArticleIds::contains) }) {
                     return@mapNotNull null
                 }
                 check
@@ -3676,7 +3776,7 @@ private class ReplayIdentityTrack private constructor(
                     val seen = observations[i++]
                     val pending = since
                     if (pending != null && seen.atNanos >= pending &&
-                        (seen.sourceId == "REPLAY_ENTRANCE_AUDIO" || seen.basis.startsWith("PAIRED") || seen.basis.contains("ANNOUNCEMENT") ||
+                        (seen.sourceId == ReplayVideoReview.ENTRY_SOURCE || seen.sourceId == "REPLAY_ENTRANCE_AUDIO" || seen.sourceId == "REPLAY_ARCHIVED_HP_HANDOFF" || seen.basis.startsWith("PAIRED") || seen.basis.contains("ANNOUNCEMENT") ||
                             (seen.sourceId == "${side}_SPECIES_OVERLAY_PIPELINE" && seen.evidenceArticleIds.isNotEmpty()) ||
                             seen.sourceId == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" || seen.basis.contains("CROP"))) {
                         if (pending < seen.atNanos) result += ReplayIdentityGap(pending until seen.atNanos, hpCheckOnly)
@@ -3688,6 +3788,7 @@ private class ReplayIdentityTrack private constructor(
                     species = seen.speciesName
                 }
                 val p = row.payload as? ArchivedCompleteHpBarObserved ?: continue
+                if (row.articleId in reviewedCameraHp) continue
                 if (species != null && since == null && p.side == side && row.evidenceReferences.isNullOrEmpty() &&
                     row.sourceId == "COMPLETE_${side}_HP_BAR_FRAME_WITNESS" &&
                     hp.contradicts(now, p.status, p.interiorColumns, p.liveColumns, p.damageColumns, p.unmaskedUncertainColumns)) {
@@ -3704,23 +3805,66 @@ private class ReplayIdentityTrack private constructor(
             at: Long,
             observations: List<ReplayIdentityObservation>,
             losses: List<ArchivedRealityArticle>,
+            recheckBadges: List<String>,
+            articles: List<ArchivedRealityArticle>,
         ): Boolean {
             val count = check.evidenceReferences.orEmpty().singleOrNull() ?: return false
-            val loss = losses.singleOrNull { count in it.evidenceReferences.orEmpty() } ?: return false
-            val fainted = (loss.payload as ArchivedActivePokemonFaintedWitnessed).speciesId ?: return false
-            val refs = loss.evidenceReferences.orEmpty()
-            val badge = observations.lastOrNull { it.atNanos <= at } ?: return false
-            if (badge.speciesId == null || badge.speciesId == fainted ||
-                badge.sourceId != "${side}_SPECIES_OVERLAY_PIPELINE" || badge.evidenceArticleIds.isEmpty() ||
-                badge.articleId !in refs) return false
+            // The archived faint and a Replay projection may both name the same
+            // outgoing combatant. A conflicting loss owner keeps the check open.
+            val linked = losses.filter { count in it.evidenceReferences.orEmpty() }
+            val fainted = linked.map { (it.payload as ArchivedActivePokemonFaintedWitnessed).speciesId }
+                .distinct().singleOrNull() ?: return false
+            val refs = linked.flatMap { it.evidenceReferences.orEmpty() }.toSet()
             val entry = observations.lastOrNull {
-                it.atNanos < badge.atNanos && it.sourceId == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" &&
-                    it.speciesId == badge.speciesId && it.articleId in refs
+                it.atNanos <= at && it.sourceId == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" &&
+                    it.speciesId != null && it.speciesId != fainted && it.articleId in refs
+            } ?: return confirmedLastBallBadge(side, count, at, fainted, refs, observations, articles)
+            val badge = observations.firstOrNull {
+                it.atNanos > entry.atNanos && it.speciesId == entry.speciesId &&
+                    it.sourceId == "${side}_SPECIES_OVERLAY_PIPELINE" && it.evidenceArticleIds.isNotEmpty() &&
+                    (it.atNanos <= at && it.articleId in refs ||
+                        // The targeted recheck can capture its confirming badge
+                        // just after the delayed count. Require the same count
+                        // in its custody chain, not merely a later familiar name.
+                        it.atNanos > at && it.atNanos - at <= 2_000_000_000L &&
+                        it.articleId in recheckBadges)
             } ?: return false
             return observations.lastOrNull { it.atNanos < entry.atNanos && it.speciesId != entry.speciesId }
                 ?.speciesId == fainted && observations.none {
-                it.atNanos in entry.atNanos..at && it.speciesId != badge.speciesId
+                it.atNanos in entry.atNanos..maxOf(at, badge.atNanos) && it.speciesId != entry.speciesId
             }
+        }
+
+        /** The prior loss can itself cite the incoming native badge. If that
+         * leaves exactly one ball, a second exact native badge for the same
+         * appearance keeps the count recheck from hiding the survivor. */
+        private fun confirmedLastBallBadge(side: String, countId: String, at: Long, fainted: Int,
+            refs: Set<String>, observations: List<ReplayIdentityObservation>, articles: List<ArchivedRealityArticle>): Boolean {
+            if (side != "OPPONENT") return false
+            val byId = articles.associateBy { it.articleId }
+            val count = byId[countId] ?: return false
+            val measured = count.payload as? ArchivedOpponentBattleResourceCountMeasured ?: return false
+            if (count.sourceId != "OPPONENT_POKE_BALLS_WITNESS" || measured.resource != "POKE_BALLS" ||
+                measured.visibleCount != 1 || measured.maximumCount != 3 || count.monotonicTimeNanos != at) return false
+            fun exactNative(obs: ReplayIdentityObservation): Boolean {
+                val row = obs.articleId?.let(byId::get) ?: return false
+                val read = row.payload as? ArchivedActivePokemonSpeciesWitnessed ?: return false
+                return obs.sourceId == "OPPONENT_SPECIES_OVERLAY_PIPELINE" && read.ocrMatchBasis?.startsWith("EXACT") == true &&
+                    obs.evidenceArticleIds.any { id ->
+                        val crop = byId[id]
+                        crop?.monotonicTimeNanos == obs.atNanos &&
+                            (crop?.payload as? ArchivedCropCaptured)?.nativeTeamBadgePresent == true
+                    }
+            }
+            val entrance = observations.lastOrNull { it.atNanos <= at } ?: return false
+            if (entrance.speciesId == null || entrance.speciesId == fainted || entrance.articleId !in refs ||
+                at - entrance.atNanos !in 0..3_000_000_000L || !exactNative(entrance)) return false
+            if (observations.lastOrNull { it.atNanos < entrance.atNanos && it.speciesId != entrance.speciesId }?.speciesId != fainted)
+                return false
+            val confirmed = observations.firstOrNull {
+                it.atNanos - at in 1..16_000_000_000L && it.speciesId == entrance.speciesId && exactNative(it)
+            } ?: return false
+            return observations.none { it.atNanos in entrance.atNanos..confirmed.atNanos && it.speciesId != entrance.speciesId }
         }
 
         private fun isBracketedCryContradiction(

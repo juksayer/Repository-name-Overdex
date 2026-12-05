@@ -144,10 +144,12 @@ internal class ReplayKnockoutTrack(
             recordedAtNanos = at, presentationAtNanos = start,
             replacementAtNanos = replacement?.atNanos,
             sourceArticleIds = (listOf(article.articleId) + listOfNotNull(replacement?.articleId) +
-                replacement?.evidenceArticleIds.orEmpty() + resourceEvidence?.articleIds.orEmpty()).distinct(),
+                replacement?.evidenceArticleIds.orEmpty() + resourceEvidence?.articleIds.orEmpty() +
+                article.evidenceReferences.orEmpty().takeIf { faint.basis == ReplayVideoReview.DEPARTURE_BASIS }.orEmpty()).distinct(),
             verifiedPokeBallsAfter = resourceEvidence?.remainingBalls,
             // Let independent departure evidence supersede a match-end estimate.
-            basis = faint.basis.takeIf { article.sourceId == "MATCH_END_INTERPRETER" && it == MatchEndAttackCredit.BASIS },
+            basis = faint.basis.takeIf { (article.sourceId == "MATCH_END_INTERPRETER" && it == MatchEndAttackCredit.BASIS) ||
+                (article.sourceId == "REPLAY_VIDEO_REVIEW_DEPARTURE" && it == ReplayVideoReview.DEPARTURE_BASIS) },
             timing = ReplayFaintTiming.Window(null,
                 replacementBound(faint.side, replacement)?.takeIf { it.atNanos < at } ?: ReplayTimeBound(at, article.articleId)),
         )

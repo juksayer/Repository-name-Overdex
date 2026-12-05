@@ -1433,6 +1433,13 @@ private fun replayOutcomeLabel(outcome: String): String = when (
     else -> outcome.replace('_', ' ').uppercase()
 }
 
+// Both attacks cross the same depth planes. Scale the drawing, not its layout
+// or landing point, so the icon still meets the recipient (or shield).
+private fun replayProjectileDepthScale(player: Boolean, flight: Float): Float {
+    val farFraction = if (player) flight else 1f - flight
+    return 1f - 0.30f * farFraction.coerceIn(0f, 1f)
+}
+
 @Composable
 private fun FastMoveReplayIndicator(
     action: ReplayFastMoveAction,
@@ -1462,6 +1469,9 @@ private fun FastMoveReplayIndicator(
                 translationY = playerBaselinePixels * if (player) 1f - progress else progress
                 translationX = if (player) playerOffsetPixels * (1f - progress) + opponentOffsetPixels * progress
                     else opponentOffsetPixels * (1f - progress) + playerOffsetPixels * progress
+                val depth = replayProjectileDepthScale(player, progress)
+                scaleX = depth
+                scaleY = depth
             }
             .size(34.dp)
             .background(indicatorColor.copy(alpha = 0.18f), CircleShape)
@@ -1738,8 +1748,9 @@ internal fun ChargedMoveReplayIndicator(
             translationX = if (attributed) performerOffsetPixels * (1f - flight) + recipientOffsetPixels * flight else 0f
             alpha = if (action.hitsProtectShield) pose.iconAlpha * ((1f - flight) * 10f).coerceIn(0f, 1f)
                 else pose.iconAlpha
-            scaleX = pose.iconScale
-            scaleY = pose.iconScale
+            val depth = if (attributed) replayProjectileDepthScale(player, flight) else 1f
+            scaleX = pose.iconScale * depth
+            scaleY = pose.iconScale * depth
         }
         .size(54.dp)
         .semantics(mergeDescendants = true) {
