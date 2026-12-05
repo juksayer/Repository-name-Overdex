@@ -80,6 +80,8 @@ object HpObservationDiagnosticText {
         appendLine("  Recorded without submission=${counts.recordedWithoutSubmission}; pending evicted=${counts.pendingEvicted}; duplicate submissions=${counts.duplicateSubmissions}; continuity resets=${counts.continuityResets}; non-increasing accepted sources=${counts.nonIncreasingAcceptedSources}")
         appendTiming("  Accepted source intervals", counts.acceptedSourceIntervals, bounds)
         appendTiming("  Source → submission", counts.sourceToSubmission, bounds)
+        counts.localSourceToSubmission?.let { appendTiming("  Local source → submission", it, bounds) }
+        counts.recoverySourceToSubmission?.let { appendTiming("  Recovery source → submission", it, bounds) }
         appendTiming("  Submission → Timeline", counts.submissionToTimeline, bounds)
         appendTiming("  Source → Timeline", counts.sourceToTimeline, bounds)
         counts.postLocatorSampling?.let { appendStage("  Post-locator sampling", it, bounds) }

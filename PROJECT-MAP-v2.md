@@ -261,6 +261,13 @@ captured. See the [October 12 verification](docs/verification/2026-10-12-battle-
 renders the live Droidball HUD from presentation state. Presentation is allowed
 to react quickly, but it is not the historical authority.
 
+Match Replay chooses a decorative arena from the Match ID, so seeking and
+reopening the same recording keep the same court. This choice is not a claim
+about where the battle happened and does not change the archive. A future
+evidence-supported choice can replace the fallback in the arena selector.
+Venue and line designs may vary; the over-the-shoulder projection, fighter
+ground points, and side assignment share one coordinate mapping.
+
 The HUD can show known species and possible moves before a specific move has
 been identified. Hazard emphasis is derived from reference knowledge and the
 player's active typing. Presentation decisions never alter captured testimony.

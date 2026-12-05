@@ -52,19 +52,102 @@ import kotlin.math.floor
 class ReplayChargeFocusDeviceTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun focusKeepsBothVisibleHeadsFixedMovesBothSpritesAndRestoresOnReverse() = withSprites {
-        assertTopAnchoredFocus("Raichu", 26, "Combusken", 256, "raichu-combusken")
+    @Test fun teamInfoPanelsRemainMountedWhenNeitherFighterIsKnown() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var scene by mutableStateOf(idleScene().copy(player = null, opponent = null))
+        compose.setContent { ReplayBattlefield(scene, 0L, context) }
+        val player = compose.onNodeWithContentDescription("Player: Poké Balls not recorded, shields not recorded")
+        val opponent = compose.onNodeWithContentDescription("Opponent: Poké Balls not recorded, shields not recorded")
+        val playerBounds = player.fetchSemanticsNode().boundsInRoot
+        val opponentBounds = opponent.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle {
+            scene = scene.copy(
+                playerResources = com.example.overdex.battle.replay.ReplayTeamResources(2, 1),
+                opponentResources = com.example.overdex.battle.replay.ReplayTeamResources(1, 0),
+            )
+        }
+        assertEquals(playerBounds, compose.onNodeWithContentDescription(
+            "Player: 2 of 3 Pokémon remaining, 1 of 2 shields remaining").fetchSemanticsNode().boundsInRoot)
+        assertEquals(opponentBounds, compose.onNodeWithContentDescription(
+            "Opponent: 1 of 3 Pokémon remaining, 0 of 2 shields remaining").fetchSemanticsNode().boundsInRoot)
     }
 
-    @Test fun chargeFocusAnchorsTurtonatorsRearArtAndTallOpponentArt() = withSprites {
-        assertTopAnchoredFocus("Turtonator", 776, "Combusken", 256, "turtonator-combusken")
+    @Test fun fieldKeepsRaichuAndCombuskenAtTheirStagingMarks() = withSprites {
+        assertFixedChargeFraming("Raichu", 26, "Combusken", 256, "raichu-combusken")
     }
 
-    @Test fun chargeFocusAnchorsCameruptsBroadRearArtAndShortWideOpponentArt() = withSprites {
-        assertTopAnchoredFocus("Camerupt", 323, "Stunfisk", 618, "camerupt-stunfisk")
+    @Test fun fieldKeepsTurtonatorAndCombuskenAtTheirStagingMarks() = withSprites {
+        assertFixedChargeFraming("Turtonator", 776, "Combusken", 256, "turtonator-combusken")
     }
 
-    private fun assertTopAnchoredFocus(playerName: String, playerId: Int,
+    @Test fun fieldKeepsCameruptAndStunfiskAtTheirStagingMarks() = withSprites {
+        assertFixedChargeFraming("Camerupt", 323, "Stunfisk", 618, "camerupt-stunfisk")
+    }
+
+    @Test fun falinksMegahornKeepsBothFightersAndFieldInFrame() = withSprites {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val idle = idleScene().copy(
+            player = ReplayCombatant("Falinks", 870, 0L),
+            opponent = ReplayCombatant("Vaporeon", 134, 0L),
+        )
+        val megahorn = ReplayChargedMoveAction(
+            "PLAYER", "Megahorn", 1_000_000_000L, .4f, phase = ReplayChargePhase.CHARGING,
+            type = PokemonType.BUG,
+        )
+        var cursor by androidx.compose.runtime.mutableLongStateOf(0L)
+        var scene by mutableStateOf(idle)
+        compose.setContent {
+            Box(Modifier.size(350.dp, 300.dp).testTag(STAGE)) { ReplayBattlefield(scene, cursor, context) }
+        }
+        awaitSprites()
+        val wide = frame("megahorn-wide")
+        val widePlayer = spriteBounds("Falinks")
+        val wideOpponent = spriteBounds("Vaporeon")
+        val badge = compose.onNodeWithContentDescription("Opponent: Poké Balls not recorded, shields not recorded")
+        val badgeBounds = badge.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle {
+            cursor = 2_000_000_000L
+            scene = idle.copy(chargedMoveActions = listOf(megahorn), qteMilestone = "GREAT")
+        }
+        val prep = frame("megahorn-charge")
+        val field = compose.onNodeWithTag(STAGE).fetchSemanticsNode().boundsInRoot
+        val nearX = (widePlayer.center.x - field.left) / field.width
+        val farX = (wideOpponent.center.x - field.left) / field.width
+        assertEquals(.32f, nearX, .01f)
+        assertEquals(.68f, farX, .01f)
+        assertTrue(widePlayer.width > wideOpponent.width * 1.3f)
+        assertEquals(widePlayer.center.x, spriteBounds("Falinks").center.x, 1f)
+        assertEquals(wideOpponent, spriteBounds("Vaporeon"))
+        assertTrue("Ground contrasts with the upper field",
+            wide.getPixel(wide.width / 2, wide.height * 8 / 10) != wide.getPixel(wide.width / 2, wide.height / 5))
+        assertEquals("Court paint stays fixed during the charge",
+            wide.getPixel(wide.width / 2, wide.height * 8 / 10), prep.getPixel(prep.width / 2, prep.height * 8 / 10))
+        compose.runOnIdle {
+            cursor = 5_000_000_000L
+            scene = idle.copy(chargedMoveActions = listOf(megahorn.copy(
+                phase = ReplayChargePhase.STRIKING, progress = 1f,
+            )), opponentHp = com.example.overdex.battle.replay.ReplayHpState(
+                .4f, damageTrailFraction = .25f, currentHpConfirmed = true,
+            ), announcement = "Falinks used Megahorn!")
+        }
+        frame("megahorn-impact")
+        assertEquals(wideOpponent, spriteBounds("Vaporeon"))
+        assertEquals(widePlayer.center.x, spriteBounds("Falinks").center.x, 1f)
+        assertEquals(widePlayer.width, spriteBounds("Falinks").width, 1f)
+        assertEquals(badgeBounds, badge.fetchSemanticsNode().boundsInRoot)
+        val hpBounds = compose.onNodeWithContentDescription("Opponent Vaporeon HP")
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("The defender’s HP should not overlap the fixed team badges", hpBounds.top > badgeBounds.bottom)
+        compose.runOnIdle {
+            cursor = 2_000_000_000L
+            scene = idle.copy(chargedMoveActions = listOf(megahorn), qteMilestone = "GREAT")
+        }
+        assertSamePixels("Seeking backward restores the exact charge shot", prep, frame("megahorn-charge-reverse"))
+        compose.runOnIdle { cursor = 0L; scene = idle }
+        assertSamePixels("Seeking before the preparation restores the wide shot", wide, frame("megahorn-wide-reverse"))
+    }
+
+    private fun assertFixedChargeFraming(playerName: String, playerId: Int,
                                        opponentName: String, opponentId: Int, label: String) {
         val idle = idleScene().copy(
             player = ReplayCombatant(playerName, playerId, 0L),
@@ -94,29 +177,27 @@ class ReplayChargeFocusDeviceTest {
             val focusedOpponent = spriteBounds(opponentName)
             val focusedPlayerArt = warmArtBounds(focused, player = true, bounds = focusedPlayer)
             val focusedOpponentArt = warmArtBounds(focused, player = false, bounds = focusedOpponent)
-            assertEquals("The player's focus shift uses physical pixels", 20f,
-                focusedPlayer.center.x - restingPlayer.center.x, 1f)
-            assertEquals("The opponent's focus shift uses physical pixels", -10f,
-                focusedOpponent.center.x - restingOpponent.center.x, 1f)
-            assertTrue("The opponent actually shrinks", focusedOpponent.width < restingOpponent.width * .9f)
-            assertTrue("The player actually grows", focusedPlayer.width > restingPlayer.width * 1.1f)
+            assertEquals(restingPlayer.center.x, focusedPlayer.center.x, 1f)
+            assertEquals(restingOpponent.center.x, focusedOpponent.center.x, 1f)
+            assertEquals(restingPlayer.width, focusedPlayer.width, 1f)
+            assertEquals(restingOpponent.width, focusedOpponent.width, 1f)
             val action = scene.chargedMoveActions.single()
             val playerRise = if (side == "PLAYER") ReplayChargePose.at(action, true).risePixels else 0f
             val opponentRise = if (side == "OPPONENT") ReplayChargePose.at(action, false).risePixels else 0f
-            assertEquals("Growing $playerName keeps its visible head anchored beyond the existing attack motion",
+            assertEquals("$playerName moves vertically only by its attack pose",
                 restingPlayerArt.top + playerRise, focusedPlayerArt.top, 2f)
-            assertEquals("Shrinking $opponentName keeps its visible head anchored beyond the existing attack motion",
+            assertEquals("$opponentName moves vertically only by its attack pose",
                 restingOpponentArt.top + opponentRise, focusedOpponentArt.top, 2f)
-            assertTrue("$playerName grows downward from its head", focusedPlayerArt.height > restingPlayerArt.height * 1.1f)
-            assertTrue("$opponentName shrinks upward from its feet", focusedOpponentArt.height < restingOpponentArt.height * .9f)
+            assertEquals(restingPlayer.height, focusedPlayer.height, 1f)
+            assertEquals(restingOpponent.height, focusedOpponent.height, 1f)
             assertSamePixels("Paused charge framing is stable", focused, frame("$label-${side.lowercase()}-paused"))
             compose.runOnIdle {
                 scene = scene.copy(chargedMoveActions = listOf(action.copy(
                     phase = ReplayChargePhase.STRIKING, progress = .8f)))
             }
             compose.waitForIdle()
-            assertEquals("Release retains the player's enlarged frame", focusedPlayer.width, spriteBounds(playerName).width, 1f)
-            assertEquals("Release retains the opponent's smaller frame", focusedOpponent.width, spriteBounds(opponentName).width, 1f)
+            assertEquals("Release retains the player's fixed scale", focusedPlayer.width, spriteBounds(playerName).width, 1f)
+            assertEquals("Release retains the opponent's fixed scale", focusedOpponent.width, spriteBounds(opponentName).width, 1f)
 
         }
         compose.runOnIdle { scene = idle }
@@ -210,7 +291,12 @@ class ReplayChargeFocusDeviceTest {
             }
             mask.recycle()
             assertTrue("$label overlaps actual opaque opponent artwork ($opaqueOverlap pixels)", opaqueOverlap > 15)
-            assertTrue("$label visibly paints its blue type glyph over opponent artwork ($blueOverOpaque pixels)", blueOverOpaque > 15)
+            if (label == "opponent-charge-origin") {
+                assertEquals("The opponent's move type stays hidden until announced", 0, blueOverOpaque)
+            } else {
+                assertTrue("$label visibly paints its blue type glyph over opponent artwork ($blueOverOpaque pixels)",
+                    blueOverOpaque > 15)
+            }
             assertSamePixels("Paused $label is stable", rendered, frame("$reference-$label-paused"))
         }
         compose.runOnIdle { scene = idle }
@@ -285,8 +371,15 @@ class ReplayChargeFocusDeviceTest {
                         // pair had four such pixels, each in one channel; no glyph
                         // color was visible. Larger changes remain forbidden.
                         if (difference > 1) changedProtectedPixels++
-                    } else if (resting.getPixel(x, y) == FIELD && moving.getPixel(x, y) != FIELD) {
-                        visibleOutsidePixels++
+                    } else {
+                        // The arena is no longer a single flat color. Count new
+                        // water-glyph pixels against the resting frame at this point.
+                        val before = resting.getPixel(x, y)
+                        val after = moving.getPixel(x, y)
+                        if (before != after && android.graphics.Color.blue(after) >
+                            maxOf(android.graphics.Color.red(after), android.graphics.Color.green(after)) + 25) {
+                            visibleOutsidePixels++
+                        }
                     }
                 }
             }
@@ -402,6 +495,5 @@ class ReplayChargeFocusDeviceTest {
 
     private companion object {
         const val STAGE = "charge-focus-stage"
-        val FIELD = android.graphics.Color.rgb(0x16, 0x37, 0x21)
     }
 }

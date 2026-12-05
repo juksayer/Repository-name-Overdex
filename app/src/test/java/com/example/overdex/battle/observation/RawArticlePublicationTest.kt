@@ -59,6 +59,35 @@ class RawArticlePublicationTest {
         assertEquals(0, receipt.pendingCount)
     }
 
+    @Test fun `species crop timings follow the receipt without changing the Article`() = runBlocking {
+        val timeline = InMemoryRealityTimeline()
+        val receipt = RawArticlePublication(timeline::articleForSequence)
+        val stamps = SpeciesCropPublicationTiming(2_000_000, 3_000_000, 8_000_000, 12_000_000)
+        assertEquals("submitReturnToCollectorMs=-1 collectorToAppendMs=1 timelineAppendMs=5 " +
+            "appendToReceiptDispatchMs=4 receiptDispatchToAckMs=2",
+            stamps.fields(3_000_000, 14_000_000))
+        val first = article(1)
+        val waiter = async(start = CoroutineStart.UNDISPATCHED) {
+            val raw = receipt.await(1)
+            assertEquals(stamps, receipt.speciesCropTiming(1))
+            raw
+        }
+        timeline.append(first)
+        assertNull(receipt.speciesCropTiming(1))
+        assertFalse(waiter.isCompleted)
+        receipt.published(first, stamps)
+        assertSame(first, waiter.await())
+        for (i in 2L..9L) {
+            val next = article(i)
+            timeline.append(next); receipt.published(next, stamps.copy(collectorStartedAtNanos = i))
+        }
+        assertNull(receipt.speciesCropTiming(1))
+        assertSame(first, receipt.await(1))
+        assertEquals(9L, receipt.speciesCropTiming(9)?.collectorStartedAtNanos)
+        receipt.close()
+        assertNull(receipt.speciesCropTiming(9))
+    }
+
     @Test fun `release cancels registered and capacity waiting callers`() = runBlocking {
         val receipt = RawArticlePublication { null }
         val jobs = (1L..300L).map { async(start = CoroutineStart.UNDISPATCHED) { receipt.await(it) } }

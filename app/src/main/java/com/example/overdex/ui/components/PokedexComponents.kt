@@ -461,6 +461,7 @@ fun StatusIndicator(
     color: Color,
     cycleDurationMillis: Int = 4000,
     labelColor: Color = Color.White.copy(alpha = 0.4f),
+    steady: Boolean? = null,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -474,7 +475,7 @@ fun StatusIndicator(
             fontFamily = FontFamily.Monospace
         )
         Spacer(modifier = Modifier.height(6.dp))
-        BreathingLED(color = color, cycleDurationMillis = cycleDurationMillis)
+        BreathingLED(color = color, cycleDurationMillis = cycleDurationMillis, steady = steady)
     }
 }
 
@@ -729,21 +730,26 @@ fun SettingSlider(label: String, value: Float, min: Float, max: Float, selected:
 fun BreathingLED(
     color: Color,
     modifier: Modifier = Modifier,
-    cycleDurationMillis: Int = 4000
+    cycleDurationMillis: Int = 4000,
+    steady: Boolean? = null,
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "breathing_led")
-    val progress by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(cycleDurationMillis, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "led_progress"
-    )
+    val alpha = if (steady != null) {
+        if (steady) 1f else .12f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "breathing_led")
+        val progress by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(cycleDurationMillis, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "led_progress"
+        )
 
-    // Smooth sinusoidal curve (0.3 to 1.0 range) for natural physics.
-    val alpha = 0.3f + 0.7f * ((1f - cos(progress * 2 * PI).toFloat()) / 2f)
+        // Smooth sinusoidal curve (0.3 to 1.0 range) for natural physics.
+        0.3f + 0.7f * ((1f - cos(progress * 2 * PI).toFloat()) / 2f)
+    }
 
     Box(
         modifier = modifier

@@ -48,6 +48,27 @@ internal class LiveBattlefieldHpTracker(
     private var cachedAt: Long? = null
     private var cachedSize: Pair<Int, Int>? = null
     private var cached = HpBarFrameDiagnostics(emptyMap(), emptyMap())
+    private var recoveryEpoch = 0L
+    private var recoveryInFlight = false
+
+    internal class RecoveryRequest(
+        val at: Long,
+        val size: Pair<Int, Int>,
+        val epoch: Long,
+        val regions: Map<ActivePokemonSide, BattleCropBounds>,
+        val missing: Set<ActivePokemonSide>,
+        val assignment: BattlefieldHpTracker,
+        val boundaries: Map<ActivePokemonSide, Long>,
+    ) {
+        val bounds = BattleCropBounds(0, regions.values.minOf { it.top }, size.first, regions.values.maxOf { it.bottom })
+    }
+
+    internal data class LiveLocation(val local: HpBarFrameDiagnostics, val recovery: RecoveryRequest?)
+
+    @Synchronized fun invalidateRecovery() {
+        recoveryEpoch++
+        lastWideScanAt = null
+    }
 
     /** Capture-space territory for the receiving side; no pixels or cached measurement. */
     fun hpTerritory(side: ActivePokemonSide, width: Int, height: Int): BattleCropBounds? {
@@ -62,7 +83,7 @@ internal class LiveBattlefieldHpTracker(
         tracker.reset(side)
         species.remove(side)
         cachedAt = null
-        lastWideScanAt = null
+        invalidateRecovery()
     }
 
     /** A new visit by the SAME species is also a new geometry/identity interval. */
@@ -76,9 +97,7 @@ internal class LiveBattlefieldHpTracker(
         val previous = species[side]
         if (previous != null && at < previous.second) return
         if (previous?.first != name) {
-            tracker.reset(side)
-            cachedAt = null
-            lastWideScanAt = null
+            reset(side)
         }
         species[side] = name to at
     }
@@ -88,38 +107,108 @@ internal class LiveBattlefieldHpTracker(
     fun measureFrame(frame: CapturedVisualFrame): Map<ActivePokemonSide, ActiveHpBarMeasurement> =
         measureFrameWithDiagnostics(frame).measurements
 
-    fun measureFrameWithDiagnostics(frame: CapturedVisualFrame): HpBarFrameDiagnostics = withTiming { timing ->
+    fun measureFrameWithDiagnostics(frame: CapturedVisualFrame): HpBarFrameDiagnostics =
+        locateFrame(frame, null)
+
+    fun locateLiveFrame(frame: CapturedVisualFrame): LiveLocation {
+        var recovery: RecoveryRequest? = null
+        val result = locateFrame(frame) { recovery = it }
+        return LiveLocation(result, recovery)
+    }
+
+    private fun locateFrame(
+        frame: CapturedVisualFrame,
+        deferRecovery: ((RecoveryRequest) -> Unit)?,
+    ): HpBarFrameDiagnostics = withTiming { timing ->
         val bitmap = frame.bitmap
         measureFrameLocked(
             width = bitmap.width,
             height = bitmap.height,
             at = frame.capturedAtMonotonicTimeNanos,
             resolveRegions = {
-                mapOf(
-                    ActivePokemonSide.PLAYER to BattleCropContracts.playerHpEvidence,
-                    ActivePokemonSide.OPPONENT to BattleCropContracts.opponentHpEvidence,
-                ).mapNotNull { (owner, contract) ->
-                    contract.resolveRect(calibration, bitmap.width, bitmap.height)?.let {
-                        owner to BattleCropBounds(it.left, it.top, it.right, it.bottom)
-                    }
+                ActivePokemonSide.entries.mapNotNull { side ->
+                    hpTerritory(side, bitmap.width, bitmap.height)?.let { side to it }
                 }.toMap()
             },
-            scan = { bounds ->
-                val w = bounds.right - bounds.left
-                val h = bounds.bottom - bounds.top
-                val pixels = timing.measure(HpBarLocatorStage.PIXEL_EXTRACTION) {
-                    IntArray(w * h).also { bitmap.getPixels(it, 0, w, bounds.left, bounds.top, w, h) }
-                }
-                timing.measure(HpBarLocatorStage.GEOMETRY_DETECTION) {
-                    ActiveHpBarMeasurer.measureAll(w, h, bitmap.width * 2 / 7, pixels)
-                }.map {
-                    it.copy(left = it.left + bounds.left, right = it.right + bounds.left,
-                        top = it.top + bounds.top, bottom = it.bottom + bounds.top)
-                }
-            },
-            canObserve = { frame.canObserve(BattleCropBounds(it.left, it.top, it.right, it.bottom)) },
+            scan = { scanFrame(frame, it, timing) },
+            canObserve = { observable(frame, it) },
             timing = timing,
+            deferRecovery = deferRecovery,
         )
+    }
+
+    private fun observable(frame: CapturedVisualFrame, bar: ActiveHpBarMeasurement) =
+        frame.canObserve(BattleCropBounds(bar.left, bar.top, bar.right, bar.bottom))
+
+    private fun scanFrame(
+        frame: CapturedVisualFrame, bounds: BattleCropBounds, timing: HpBarLocatorTimingProbe,
+    ): List<ActiveHpBarMeasurement> {
+        val bitmap = frame.bitmap
+        val w = bounds.right - bounds.left
+        val h = bounds.bottom - bounds.top
+        val pixels = timing.measure(HpBarLocatorStage.PIXEL_EXTRACTION) {
+            IntArray(w * h).also { bitmap.getPixels(it, 0, w, bounds.left, bounds.top, w, h) }
+        }
+        return timing.measure(HpBarLocatorStage.GEOMETRY_DETECTION) {
+            ActiveHpBarMeasurer.measureAll(w, h, bitmap.width * 2 / 7, pixels)
+        }.map {
+            it.copy(left = it.left + bounds.left, right = it.right + bounds.left,
+                top = it.top + bounds.top, bottom = it.bottom + bounds.top)
+        }
+    }
+
+    fun recoverLiveFrame(frame: CapturedVisualFrame, request: RecoveryRequest): HpBarFrameDiagnostics? =
+        recoverLiveFrame(request) { bounds, timing ->
+            scanFrame(frame, bounds, timing).filter { observable(frame, it) }
+        }
+
+    /**
+     * Only one wide scan can run. Pixel extraction and detection run outside
+     * the locator monitor. Use the source frame's assignment context, not
+     * a later frame's camera, and never overwrite a newer per-side reading.
+     */
+    internal fun recoverLiveFrame(
+        request: RecoveryRequest,
+        scan: (BattleCropBounds, HpBarLocatorTimingProbe) -> List<ActiveHpBarMeasurement>,
+    ): HpBarFrameDiagnostics? {
+        val requestedAt = elapsedTimeNanos()
+        val cpuStarted = threadCpuTimeNanos()
+        val timing = synchronized(this) {
+            val started = elapsedTimeNanos()
+            if (recoveryInFlight || latestFrameAt != request.at || !isCurrent(request, started) ||
+                !recoveryAllowed(request.at)) return null
+            recoveryInFlight = true
+            lastWideScanAt = request.at
+            HpBarLocatorTimingProbe(elapsedTimeNanos, threadCpuTimeNanos, cpuStarted, started - requestedAt)
+        }
+        try {
+            val bars = timing.measure(HpBarLocatorStage.RECOVERY_SEARCH) { scan(request.bounds, timing) }
+            val measurements = timing.measure(HpBarLocatorStage.ASSIGNMENT) {
+                val assigned = request.assignment.assign(request.size.first, request.at, request.regions, bars,
+                    appearanceBoundaries = request.boundaries, commit = false)
+                synchronized(this) {
+                    if (!isCurrent(request, elapsedTimeNanos())) emptyMap() else assigned.filter { (side, bar) ->
+                        side in request.missing && tracker.acceptRecovery(side, bar, request.at)
+                    }
+                }
+            }
+            // Recovery results do not replay frame-level departure/forecast
+            // state transitions. Only their original source-side readings pass on.
+            return HpBarFrameDiagnostics(measurements, emptyMap(), timing.finish())
+        } finally {
+            synchronized(this) { recoveryInFlight = false }
+        }
+    }
+
+    private fun isCurrent(request: RecoveryRequest, now: Long) =
+        recoveryEpoch == request.epoch && cachedSize == request.size &&
+            now - request.at in 0L..MAX_RECOVERY_AGE_NANOS
+
+    private fun recoveryAllowed(at: Long) = lastWideScanAt?.let { at - it >= RECOVERY_INTERVAL_NANOS } ?: true
+
+    private companion object {
+        const val RECOVERY_INTERVAL_NANOS = 250_000_000L
+        const val MAX_RECOVERY_AGE_NANOS = 500_000_000L
     }
 
     /** Pure scan seam: live pixels and recorded/test candidates use the same cache and search policy. */
@@ -132,6 +221,18 @@ internal class LiveBattlefieldHpTracker(
         canObserve: (ActiveHpBarMeasurement) -> Boolean,
     ): HpBarFrameDiagnostics = withTiming { timing ->
         measureFrameLocked(width, height, at, resolveRegions, scan, canObserve, timing)
+    }
+
+    internal fun locateLiveFrame(
+        width: Int, height: Int, at: Long,
+        regions: Map<ActivePokemonSide, BattleCropBounds>,
+        scan: (BattleCropBounds) -> List<ActiveHpBarMeasurement>,
+    ): LiveLocation {
+        var recovery: RecoveryRequest? = null
+        val local = withTiming { timing ->
+            measureFrameLocked(width, height, at, { regions }, scan, { true }, timing) { recovery = it }
+        }
+        return LiveLocation(local, recovery)
     }
 
     private fun withTiming(work: (HpBarLocatorTimingProbe) -> HpBarFrameDiagnostics): HpBarFrameDiagnostics {
@@ -153,18 +254,18 @@ internal class LiveBattlefieldHpTracker(
         scan: (BattleCropBounds) -> List<ActiveHpBarMeasurement>,
         canObserve: (ActiveHpBarMeasurement) -> Boolean,
         timing: HpBarLocatorTimingProbe,
+        deferRecovery: ((RecoveryRequest) -> Unit)? = null,
     ): HpBarFrameDiagnostics {
         val size = width to height
+        if (latestFrameAt?.let { at < it } == true) {
+            return HpBarFrameDiagnostics.unavailable(HpBarLocatorOutcome.OUT_OF_ORDER_FRAME)
+        }
         if (cachedSize != null && cachedSize != size) {
             ActivePokemonSide.entries.forEach(tracker::reset)
             cachedAt = null
-            lastWideScanAt = null
+            invalidateRecovery()
         }
         if (cachedAt != at) {
-            // Older subscribers may arrive late. Do not rewind either tracker.
-            if (latestFrameAt?.let { at < it } == true) {
-                return HpBarFrameDiagnostics.unavailable(HpBarLocatorOutcome.OUT_OF_ORDER_FRAME)
-            }
             latestFrameAt = at
             val regions = resolveRegions()
             if (regions.size != 2) return HpBarFrameDiagnostics.unavailable(HpBarLocatorOutcome.INVALID_CALIBRATION)
@@ -187,15 +288,23 @@ internal class LiveBattlefieldHpTracker(
             val local = if (windows.isEmpty()) emptyList() else timing.measure(HpBarLocatorStage.LOCAL_SEARCH) {
                 scanWindows(windows)
             }
-            val recoveryAllowed = lastWideScanAt?.let { at - it < 250_000_000L } != true
+            val recoveryAllowed = recoveryAllowed(at)
             var measurements = timing.measure(HpBarLocatorStage.ASSIGNMENT) {
                 // A partial narrow result is provisional when this frame will
                 // also search the full band. Do not let its home-size lock
                 // reject the real bar found by that final recovery pass.
-                tracker.assign(width, at, regions, local, commitPartial = !recoveryAllowed, appearanceBoundaries = appearanceBoundaries)
+                if (deferRecovery == null) {
+                    tracker.assign(width, at, regions, local, commitPartial = !recoveryAllowed, appearanceBoundaries = appearanceBoundaries)
+                } else {
+                    tracker.refreshLocal(width, at, regions, local, appearanceBoundaries)
+                }
             }
             var wideScanPerformed = false
-            if (measurements.size < 2 && recoveryAllowed) {
+            if (measurements.size < 2 && recoveryAllowed && deferRecovery != null) {
+                deferRecovery(RecoveryRequest(at, size, recoveryEpoch, regions,
+                    ActivePokemonSide.entries.toSet() - measurements.keys, tracker.snapshot(), appearanceBoundaries.toMap()))
+            }
+            if (measurements.size < 2 && recoveryAllowed && deferRecovery == null) {
                 val bounds = BattleCropBounds(0, regions.values.minOf { it.top }, width, regions.values.maxOf { it.bottom })
                 val recovered = timing.measure(HpBarLocatorStage.RECOVERY_SEARCH) { scanWindows(listOf(bounds)) }
                 measurements = timing.measure(HpBarLocatorStage.ASSIGNMENT) { tracker.assign(width, at, regions, recovered, appearanceBoundaries = appearanceBoundaries) }
@@ -304,6 +413,30 @@ internal class BattlefieldHpTracker {
         return assign(width, at, regions, candidates)
     }
 
+    fun snapshot() = BattlefieldHpTracker().also { it.tracks.putAll(tracks) }
+
+    fun acceptRecovery(side: ActivePokemonSide, bar: ActiveHpBarMeasurement, at: Long): Boolean {
+        val old = tracks[side]
+        if (old != null && at <= old.at) return false
+        tracks[side] = Track(old?.home ?: bar, bar, at)
+        return true
+    }
+
+    fun refreshLocal(
+        width: Int, at: Long, regions: Map<ActivePokemonSide, BattleCropBounds>,
+        candidates: List<ActiveHpBarMeasurement>, appearanceBoundaries: Map<ActivePokemonSide, Long>,
+    ): Map<ActivePokemonSide, ActiveHpBarMeasurement> {
+        val assigned = assign(width, at, regions, candidates, appearanceBoundaries = appearanceBoundaries, commit = false)
+        // A lone midpoint candidate is not acquisition proof. Only an already
+        // confirmed, recent outline can advance without a second side or wide scan.
+        val confirmed = if (assigned.size == 2) assigned else assigned.filter { (side, bar) ->
+            val old = tracks[side] ?: return@filter false
+            at - old.at in 0..CONTINUITY_NANOS && sameOutline(old.latest, bar)
+        }
+        confirmed.forEach { (side, bar) -> acceptRecovery(side, bar, at) }
+        return confirmed
+    }
+
     internal fun assign(
         width: Int,
         at: Long,
@@ -311,6 +444,7 @@ internal class BattlefieldHpTracker {
         measurements: List<ActiveHpBarMeasurement>,
         commitPartial: Boolean = true,
         appearanceBoundaries: Map<ActivePokemonSide, Long> = emptyMap(),
+        commit: Boolean = true,
     ): Map<ActivePokemonSide, ActiveHpBarMeasurement> {
         // A thick outline, or a white sprite behind it, can generate several
         // nested row pairs for one bar. Keep the strongest rectangle when the
@@ -359,7 +493,7 @@ internal class BattlefieldHpTracker {
             }
             possible.singleOrNull()?.let { selected[it] = bar }
         }
-        if (commitPartial || selected.size == ActivePokemonSide.entries.size) {
+        if (commit && (commitPartial || selected.size == ActivePokemonSide.entries.size)) {
             selected.forEach { (side, bar) -> tracks[side] = Track(tracks[side]?.home ?: bar, bar, at) }
         }
         return selected

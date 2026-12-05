@@ -13,10 +13,12 @@ import com.example.overdex.model.Pokemon
 import com.example.overdex.model.observation.CapturedVisualFrame
 import com.example.overdex.model.observation.ObservationInput
 import com.example.overdex.model.observation.SessionSource
+import com.example.overdex.model.observation.VisualFramePublication
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collect
@@ -49,11 +51,17 @@ class LiveChargedImpactHpWitnessDeviceTest {
     }
 
     @Test fun aRecipientOutsideTheCalibratedBoxCannotUseTheFormerFixedSearch() = runBlocking {
-        val fixture = Fixture(chargedRegion = AnchorRegion(.3f, .16f, .4f, .17f))
+        // Keep the boxes disjoint: a touching impact and recipient box may
+        // legitimately widen the search under HP-09.
+        val fixture = Fixture(chargedRegion = AnchorRegion(.03f, .16f, .32f, .17f))
         try {
             fixture.start()
             fixture.deliver(0, normal())
             fixture.deliver(1, normal())
+            assertTrue(fixture.timeline.getArticles().any {
+                val hp = it.payload as? ActiveHpBarMeasured
+                hp?.side == ActivePokemonSide.OPPONENT && hp.filledFraction > 0f
+            })
             fixture.prepare()
             fixture.deliver(100, centered(empty = true))
             fixture.deliver(101, missing())
@@ -93,6 +101,31 @@ class LiveChargedImpactHpWitnessDeviceTest {
             assertEquals(empty.sourceId.id, archived.sourceId)
             assertEquals(empty.evidenceReferences, archived.evidenceReferences)
             assertEquals("EMPTY", (archived.payload as ArchivedActiveHpBarMeasured).fillColor)
+        } finally { fixture.close() }
+    }
+
+    @Test fun liveWideRecoverySuppliesTheReferenceForAnIndependentChargedEmptyFrame() = runBlocking {
+        val fixture = Fixture(livePublication = true)
+        try {
+            fixture.start()
+            // These normal bars are outside this fixture's midpoint bands.
+            // Let the wide worker publish its actual reference before the cue.
+            fixture.deliver(0, normal())
+            withTimeout(5_000) {
+                while (fixture.timeline.getArticles().filter {
+                    it.monotonicTimeNanos == fixture.at(0) && it.payload is ActiveHpBarMeasured
+                }.map { (it.payload as ActiveHpBarMeasured).side }.toSet().size != 2) delay(10)
+            }
+            val cue = fixture.prepare()
+            fixture.deliver(100, centered(empty = true))
+            fixture.deliver(101, missing())
+            val empty = fixture.timeline.getArticles().single {
+                (it.payload as? ActiveHpBarMeasured)?.filledFraction == 0f
+            }
+            assertEquals(fixture.at(100), empty.monotonicTimeNanos)
+            assertEquals(ChargedImpactHpSource.id(ActivePokemonSide.OPPONENT), empty.sourceId.id)
+            assertTrue(empty.evidenceReferences.orEmpty().contains(cue))
+            fixture.assertNoInventedHits()
         } finally { fixture.close() }
     }
 
@@ -151,6 +184,7 @@ class LiveChargedImpactHpWitnessDeviceTest {
 
     private class Fixture(
         chargedRegion: AnchorRegion = BattleCalibration().chargedImpactHpRegion,
+        private val livePublication: Boolean = false,
         clock: () -> Long = System::nanoTime,
     ) {
         val timeline = InMemoryRealityTimeline()
@@ -164,9 +198,11 @@ class LiveChargedImpactHpWitnessDeviceTest {
             })
         private val playerHub = LiveActiveHpBarFrameHub()
         private val opponentHub = LiveActiveHpBarFrameHub()
+        private val sourceClock = AtomicLong()
         private val witness = LiveActiveHpBarWitness(input, LiveBattlefieldHpTracker(BattleCalibration(
             trainerHpRegion = AnchorRegion(0f, .1f, .5f, .7f),
-            opponentHpRegion = AnchorRegion(.5f, .1f, .5f, .7f)), elapsedTimeNanos = clock),
+            opponentHpRegion = AnchorRegion(.5f, .1f, .5f, .7f)),
+            elapsedTimeNanos = if (livePublication) sourceClock::get else clock),
             { true }, playerHub, opponentHub, chargedImpactHpRegion = chargedRegion)
         private val derived = listOf(LiveActiveHpBarDamageTickWitness.opponent(opponentHub),
             LiveActiveHpBarBorderPulseWitness.opponent(opponentHub),
@@ -193,7 +229,11 @@ class LiveChargedImpactHpWitnessDeviceTest {
         suspend fun deliver(index: Int, bitmap: Bitmap) { withTimeout(5_000) { enqueue(index, bitmap).await() }; drain() }
         suspend fun enqueue(index: Int, bitmap: Bitmap): CompletableDeferred<Unit> {
             bitmaps += bitmap
-            val delivery = Input.Delivery(CapturedVisualFrame(bitmap, wall(index), at(index)))
+            val publication = if (livePublication) {
+                sourceClock.set(at(index))
+                VisualFramePublication(1L, index + 1L, at(index))
+            } else null
+            val delivery = Input.Delivery(CapturedVisualFrame(bitmap, wall(index), at(index), publication = publication))
             input.frames.emit(delivery)
             return delivery.done
         }

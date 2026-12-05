@@ -32,7 +32,13 @@ internal data class PreservedSpeciesCrop(
     val cropEvidenceId: String,
     val speciesCheckWindowId: Long,
     val capturedAtWallTimeMillis: Long,
-    val capturedAtMonotonicTimeNanos: Long
+    val capturedAtMonotonicTimeNanos: Long,
+    val cropWorkerStartedAtNanos: Long,
+    val pngPreservedAtNanos: Long,
+    val rawPublicationAcknowledgedAtNanos: Long,
+    val custodySubmitStartedAtNanos: Long,
+    val custodySubmitReturnedAtNanos: Long,
+    val publicationTiming: SpeciesCropPublicationTiming?,
 )
 
 /** A private bitmap copy made immediately while the published live frame is current. */
@@ -203,11 +209,14 @@ internal class LiveOverlaySpeciesPipeline(
             }
             pipelineScope.launch {
                 for (sample in liveCrops) {
+                    val cropWorkerStartedAtNanos = System.nanoTime()
                     var handedToOcr = false
                     try {
                         val artifact = artifactStore.preservePng(sample.resolved.bitmap)
                             ?: continue
+                        val pngPreservedAtNanos = System.nanoTime()
                         val crop = CropCaptured(artifact, sample.resolved.provenance, sample.overlayBounds, sample.nativeBadgePresent)
+                        val custodySubmitStartedAtNanos = System.nanoTime()
                         val accepted = match.custody.submitTestimony(
                             sourceId = cropSourceId,
                             payload = crop,
@@ -216,7 +225,9 @@ internal class LiveOverlaySpeciesPipeline(
                             evidenceReferences = emptyList(),
                             monotonicTimeNanos = sample.capturedAtMonotonicTimeNanos
                         )
+                        val custodySubmitReturnedAtNanos = System.nanoTime()
                         val cropArticle = match.awaitRawArticlePublished(accepted.sequenceNumber)
+                        val rawPublicationAcknowledgedAtNanos = System.nanoTime()
                         // The immutable raw crop is already on the Timeline.
                         // OCR does not wait for downstream inference consumers.
                         handedToOcr = crops.trySend(
@@ -226,7 +237,13 @@ internal class LiveOverlaySpeciesPipeline(
                                 cropEvidenceId = cropArticle.id.value,
                                 speciesCheckWindowId = sample.speciesCheckWindowId,
                                 capturedAtWallTimeMillis = sample.capturedAtWallTimeMillis,
-                                capturedAtMonotonicTimeNanos = sample.capturedAtMonotonicTimeNanos
+                                capturedAtMonotonicTimeNanos = sample.capturedAtMonotonicTimeNanos,
+                                cropWorkerStartedAtNanos = cropWorkerStartedAtNanos,
+                                pngPreservedAtNanos = pngPreservedAtNanos,
+                                rawPublicationAcknowledgedAtNanos = rawPublicationAcknowledgedAtNanos,
+                                custodySubmitStartedAtNanos = custodySubmitStartedAtNanos,
+                                custodySubmitReturnedAtNanos = custodySubmitReturnedAtNanos,
+                                publicationTiming = match.speciesCropPublicationTiming(accepted.sequenceNumber),
                             )
                         ).isSuccess
                     } catch (cancelled: CancellationException) {
@@ -312,13 +329,23 @@ internal class LiveOverlaySpeciesPipeline(
                     val sourceContext = OcrSourceContext(sample.crop.cropProvenance.sourceWidth, sample.crop.overlayBounds)
                     // Record where time was spent. These are diagnostics, not
                     // additional species votes or a replacement source timestamp.
+                    // Upstream timings follow the selected crop, including after replacement.
+                    // queueMs belongs to the OCR request, not necessarily that crop.
+                    val publicationFields = sample.publicationTiming?.fields(
+                        sample.custodySubmitReturnedAtNanos, sample.rawPublicationAcknowledgedAtNanos,
+                    ) ?: "speciesCropPublicationTiming=missing"
                     match.custody.submitTestimony(
                         sourceId = SourceId("${observerId.id}_LATENCY"),
                         payload = RawTestimony("side=$side queueMs=${(admittedAt - queuedAt) / 1_000_000} " +
                             "captureToAdmissionMs=${(admittedAt - sample.capturedAtMonotonicTimeNanos) / 1_000_000} " +
                             "nativeReadMs=${nativeReadNanos / 1_000_000} processingMs=${(completedAt - admittedAt) / 1_000_000} " +
                             "totalMs=${(completedAt - sample.capturedAtMonotonicTimeNanos) / 1_000_000} " +
-                            "passes=$passes replacedCrops=$replacedCrops"),
+                            "passes=$passes replacedCrops=$replacedCrops " +
+                            "captureToCropWorkerMs=${(sample.cropWorkerStartedAtNanos - sample.capturedAtMonotonicTimeNanos) / 1_000_000} " +
+                            "pngPreservationMs=${(sample.pngPreservedAtNanos - sample.cropWorkerStartedAtNanos) / 1_000_000} " +
+                            "pngToRawPublicationAckMs=${(sample.rawPublicationAcknowledgedAtNanos - sample.pngPreservedAtNanos) / 1_000_000} " +
+                            "custodySubmitMs=${(sample.custodySubmitReturnedAtNanos - sample.custodySubmitStartedAtNanos) / 1_000_000} " +
+                            publicationFields),
                         timestamp = sample.capturedAtWallTimeMillis,
                         confidence = null,
                         evidenceReferences = listOf(sample.cropEvidenceId),

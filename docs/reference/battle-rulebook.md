@@ -606,6 +606,15 @@ frame, an exact intermediate damage trace, or an unobserved Fast Move.
 | HP-09 | During a source-timed, recipient-owned charged-impact window, the recipient’s ordinary HP region touches or overlaps the charged-impact region. | Read their combined territory from the same captured frame and measure one complete outline and interior; retain the recipient, phase cues and source time. | An empty portion is not zero HP. Do not add crop percentages, stitch different capture times, include the other side’s territory, bridge disjoint boxes, extend the watch, or infer a faint from missing/clipped pixels. |
 | HP-10 — completed Replay | Independent verified red-to-empty proof and a later resolved count loss identify the same side, species and appearance. | Present one fall at the earlier verified HP time with both evidence chains. Keep the count's existing presentation time separate. | Another visit by the same species, ambiguous proof, or another actor/side cannot backdate the fall. Earlier HP proof creates neither an extra count decrease nor a finishing move. Covered by original Sealeo and controlled ownership/resource tests. |
 
+**HP-14 — independent live bar refresh.** If the native frame reconfirms a
+recent, uniquely assigned outline on the same appearance, the visible side
+may publish before the other side completes wide recovery. An unconfirmed
+single local outline cannot set the home size. A recovery result cannot
+replace a newer measurement or cross an appearance, geometry, or lifecycle
+boundary. A local miss provides no new HP or faint proof. See the
+[wide-recovery split](../verification/2026-12-03-live-hp-wide-recovery.md);
+Moondrop performance acceptance is pending.
+
 **HP-13 — proposed charged-phase search coverage.** If a charged-move or shield
 sequence begins, retain the relevant ordinary HP territory as well as the
 expected impact territory until a complete, source-timed observation supports
@@ -1826,11 +1835,12 @@ the later callout or count clock. Do not expand the unsided-text-only window.
 The December 2 Fearow match tests two blocked Brutal Swings and a third
 unshielded swing.
 
-**Replay block attribution and Protect Shield accounting (design rule, not
-yet implemented).** Track the blocked hit and the shield expenditure separately.
-A supported `BLOCKED!` callout establishes a block, not its cause. Only a
-verified decrease in the defending side's shield count changes that side's
-balance. A count read after a switch still belongs to the team, but link the
+**Replay block attribution and Protect Shield accounting.** A supported
+block, a witnessed Protect Shield graphic, and a confirmed shield spend
+are separate claims with separate evidence. A supported `BLOCKED!` callout
+does not by itself draw a Protect Shield or decrement a balance. A graphic
+can animate without a spend. Only a verified decrease in the defending side's
+shield count changes that side's balance. A count read after a switch still belongs to the team, but link the
 spend to an earlier charge only when the evidence identifies that exchange
 without a competing hit. A reliable drop still counts when an exception
 species is active.
@@ -1842,9 +1852,11 @@ Attack Mimikyu takes in a battle. Require evidence of that trigger, such as
 a matched block while the count remains unchanged and Disguise is still
 intact, or a verified Disguised-to-Busted transition tied to the impact.
 Do not reset it on a switch or infer the trigger just from the species name.
-With a supported block but no reliable cause, show **Blocked · cause
-unknown**, preserve the last observed shield count, and link the LCD
-evidence. No other species exception is assumed.
+If both participants are established but neither equipped move is singled
+out, show **[Defender] blocked one of [Attacker]’s Charged Attacks.** If the
+move is established, name it; if the participants are not established,
+do not invent them. Preserve the last observed shield count and link the
+LCD evidence. No other species exception is assumed.
 
 The Dec. 2 1:00 p.m. Moondrop match is the regression example: the impact
 crop shows `BLOCKED!` after Turtonator's Brutal Swing against Mimikyu,
@@ -1892,3 +1904,27 @@ drop when the intervening level is unsupported; a projected attack alone
 cannot split the damage. A separately supported set of two or three hits may
 divide a single aggregate loss between trustworthy endpoints in the ordinary
 HP path. Neither projection awards energy or finishing-hit credit.
+
+**Replay Protect Shield at impact (December 3 Moondrop fixtures).** A
+recognizable perforated Protect Shield panel, scoped to one completed charged
+exchange with stable participants, can animate on the recipient even if the
+count is missing or late. An isolated effect of similar color is not enough.
+A retained `BLOCKED!` above the charged-impact HP bar can help match a later,
+one-shield decrease when no other opposing charge fits the count interval.
+Without readable text, the late-count fallback requires a stable pairing
+or an impact bar anchoring the earlier recipient, and no other charge cue
+from that attacker or capture interruption. Keep the original count and its timestamp;
+it is not the impact clock.
+Mimikyu can genuinely use a Protect Shield, but Disguise's `BLOCKED!` alone
+must not draw one or consume a shield. A uniquely linked native
+“Mimikyu's disguise is busted!” callout distinguishes Disguise even when
+the active-species read arrives later. Keep the blocked hit separate from
+shield accounting and from finishing-hit credit. Trainer Corrections are
+separate from recognition. The December 2 7:00, 7:09 and 7:13 p.m. Central
+archives cover missed/late count reads, true shields on either side, a
+similarly colored Foul Play effect, and Disguise without a Protect Shield.
+
+### Replay continuity during identity rechecks (2026-12-03)
+
+- Keep both Team Info panels present throughout Replay, including identity gaps and the ending evidence check. Counts follow their own evidence; missing values are not filled with defaults.
+- For an HP-only identity recheck bracketed by the same already established, living appearance with an unchanged positive team count, Replay may hold the sprite as a presentation-only bridge. A faint in the interval, a new appearance, a count change, or an unclosed verification interval is not permission to carry the sprite forward. This does not supply HP, energy, attack ownership, or KO credit across the gap and does not modify the archive.

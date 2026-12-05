@@ -1884,6 +1884,11 @@ fun PokedexApp(
                             lcdLine2 = lcdLine2,
                         ) {
                             if (archive == null) {
+                                com.example.overdex.ui.ODXFi.PublishReplayInstrumentStatus(
+                                    com.example.overdex.ui.ODXFi.ReplayInstrumentStatus.forPlayback(
+                                        complete = openError != null, hasScene = false,
+                                    ),
+                                )
                                 TerminalScreen {
                                     TerminalText(openError?.let {
                                         "Unable to read the selected match: $it"

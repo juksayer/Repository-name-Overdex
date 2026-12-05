@@ -140,14 +140,34 @@ class ReplayFinishingAttributionTest {
         }
     }
 
+    @Test fun unnamedChargeCanBeBlockedWithoutGuessingItsMoveOrShield() {
+        val blockedAt = 5*S
+        val archive = match(listOf(
+            row("incoming", 3*S, ArchivedAttackIncoming),
+            row("use", 4*S, ArchivedChargeMoveUsedAnnounced),
+            row("blocked", blockedAt, ArchivedRawText("BLOCKED!"), "ANNOUNCEMENT_WITNESS"),
+        ))
+        val model = MatchReplayModel(archive)
+        val scene = model.sceneAt(blockedAt)
+        assertEquals("Camerupt blocked one of Sealeo’s Charged Attacks.", scene.announcement)
+        assertNull(scene.protectShield)
+        assertNull(scene.playerResources.shields)
+        assertTrue(model.eventMarkers.none { it.kind == ReplayEventMarkerKind.SHIELD })
+        val charge = model.eventMarkers.single { it.kind == ReplayEventMarkerKind.CHARGED_MOVE }
+        assertTrue("blocked" in charge.sourceArticleIds)
+        assertTrue(charge.inferenceExplanation.orEmpty().contains("one of Sealeo’s Charged Attacks"))
+    }
+
     @Test fun blockedSurfThenIncinerateKeepsItsOwnLandingAndFaintCredit() {
         val used = row("surf", 4*S, ArchivedChargedMoveEnergySpent("OPPONENT", "Sealeo", "Surf", 40, "ANNOUNCEMENT"))
         val blockedAt = HIT - S/4
         val block = row("blocked", blockedAt, ArchivedRawText("BLOCKED!"), "MATCH_OUTCOME_TEXT_WITNESS")
         val replay = MatchReplayModel(match(fastRows() + listOf(used, block, faint)))
         val blocked = replay.sceneAt(blockedAt)
-        assertEquals(ReplayProtectShield("PLAYER", 0), blocked.protectShield)
-        val surf = blocked.chargedMoveActions.single { it.hitsProtectShield }
+        assertNull(blocked.protectShield)
+        assertEquals("Camerupt blocked Sealeo’s Surf.", blocked.announcement)
+        val surf = blocked.chargedMoveActions.single { it.moveName == "Surf" }
+        assertFalse(surf.hitsProtectShield)
         assertEquals("Surf", surf.moveName)
         assertEquals(1f, surf.progress, 0f)
         assertNull(surf.finishingAssociation)

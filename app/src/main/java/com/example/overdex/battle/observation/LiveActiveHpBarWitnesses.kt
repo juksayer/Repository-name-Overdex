@@ -30,6 +30,7 @@ import com.example.overdex.model.observation.CapturedVisualFrame
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
@@ -132,6 +133,15 @@ internal class LiveActiveHpBarWitness(
 
     private var scope: CoroutineScope? = null
     private var activeMatch: Match? = null
+
+    private data class RecoveryFrame(val frame: CapturedVisualFrame, val request: LiveBattlefieldHpTracker.RecoveryRequest,
+        val ownership: ReadingOwnership)
+
+    private data class ReadingOwnership(
+        val terminal: Map<ActivePokemonSide, Long>,
+        val reference: Map<ActivePokemonSide, Long>,
+        val complete: Map<ActivePokemonSide, Long>,
+    )
     private var lastEnabled: Boolean? = null
     private val lastSpeciesNames = mutableMapOf<ActivePokemonSide, String>()
     private val lastSpeciesAt = mutableMapOf<ActivePokemonSide, Long>()
@@ -179,6 +189,7 @@ internal class LiveActiveHpBarWitness(
         measurement: ActiveHpBarMeasurement, generation: Long, terminal: Boolean,
         chargedImpactCueIds: List<String>? = null,
         fillColor: HpBarFillColor? = null,
+        ordinaryPath: HpOrdinaryReadPath? = null,
     ) = synchronized(stateLock) {
         val at = frame.capturedAtMonotonicTimeNanos
         if (ended || !isEnabled() || !terminalWatch.isCurrentGeneration(side, generation) ||
@@ -200,7 +211,7 @@ internal class LiveActiveHpBarWitness(
                 samplingCpuFinished - samplingCpuStarted else null,
         )
         lastPublishedAt[side] = at
-        match.hpObservationDiagnostics.onSubmission(side, at, System.nanoTime())
+        match.hpObservationDiagnostics.onSubmission(side, at, System.nanoTime(), ordinaryPath)
         match.custody.submitTestimony(
             sourceId = if (phaseCueIds == null) sources.getValue(side) else SourceId(ChargedImpactHpSource.id(side)),
             payload = ActiveHpBarMeasured(
@@ -550,6 +561,7 @@ internal class LiveActiveHpBarWitness(
                             if (changed) tracker.appearanceBoundary(payload.side, article.monotonicTimeNanos ?: System.nanoTime())
                         }
                         is MatchEnded -> {
+                            tracker.invalidateRecovery()
                             synchronized(stateLock) {
                                 ended = true
                                 terminalWatch.resetAll(article.monotonicTimeNanos)
@@ -593,11 +605,13 @@ internal class LiveActiveHpBarWitness(
                             }
                         }
                         ObservationRestartedByUser -> article.monotonicTimeNanos?.let { at ->
+                            tracker.invalidateRecovery()
                             synchronized(stateLock) {
                                 departureChecks.begin(at); recipientWatch.reset(at); chargedImpactWatch.resetAll(at); completeTrack.resetAll(at)
                             }
                         }
                         ScreenIgnoredByUser, ObservationSessionStoppedByUser -> article.monotonicTimeNanos?.let { at ->
+                            tracker.invalidateRecovery()
                             synchronized(stateLock) {
                                 departureChecks.stop(at); recipientWatch.reset(at); chargedImpactWatch.resetAll(at); completeTrack.resetAll(at)
                             }
@@ -610,6 +624,22 @@ internal class LiveActiveHpBarWitness(
                 // It never enters the full locator's monitor or retains frames.
                 input.supplyFrames { checkTerminalFrame(match, it) }
             }
+            // A single in-flight wide scan and at most one pending source frame.
+            // Keep the synchronous path for one-shot and finite recorded inputs.
+            val recoveryFrames = if (input.supportsIndependentFrameCollectors) Channel<RecoveryFrame>(Channel.CONFLATED)
+                else null
+            if (recoveryFrames != null) witnessScope.launch {
+                try {
+                    for ((frame, request, ownership) in recoveryFrames) {
+                        if (!synchronized(stateLock) { !ended && activeMatch === match && isEnabled() }) continue
+                        val recovered = tracker.recoverLiveFrame(frame, request) ?: continue
+                        recovered.timings?.let(match.hpObservationDiagnostics::onRecoveryCompleted)
+                        publishOrdinary(match, frame, ownership, recovered.measurements, HpOrdinaryReadPath.RECOVERY)
+                    }
+                } finally {
+                    recoveryFrames.cancel()
+                }
+            }
             witnessScope.launch {
                 try {
                     // One acquisition collector owns the shared two-side locator.
@@ -620,7 +650,10 @@ internal class LiveActiveHpBarWitness(
                         match.hpObservationDiagnostics.onFrameReceived(
                             frame.capturedAtMonotonicTimeNanos, receivedAtNanos, frame.publication, enabled,
                         )
-                        if (lastEnabled != enabled) availability(match, enabled, frame.capturedAtWallTimeMillis)
+                        if (lastEnabled != enabled) {
+                            if (!enabled) tracker.invalidateRecovery()
+                            availability(match, enabled, frame.capturedAtWallTimeMillis)
+                        }
                         if (!enabled) {
                             synchronized(stateLock) { departureChecks.resetAll(frame.capturedAtMonotonicTimeNanos); recipientWatch.reset(frame.capturedAtMonotonicTimeNanos) }
                             if (!input.supportsIndependentFrameCollectors) checkTerminalFrame(match, frame)
@@ -628,14 +661,21 @@ internal class LiveActiveHpBarWitness(
                             return@supplyFrames
                         }
                         if (!input.supportsIndependentFrameCollectors) checkTerminalFrame(match, frame)
-                        val (generations, referenceEpochs) = synchronized(stateLock) {
+                        val ownership = synchronized(stateLock) {
                             if (ended) return@supplyFrames
-                            ActivePokemonSide.entries.associateWith(terminalWatch::snapshotGeneration) to
-                                ActivePokemonSide.entries.associateWith(chargedImpactWatch::snapshotReferenceEpoch)
+                            ReadingOwnership(
+                                ActivePokemonSide.entries.associateWith(terminalWatch::snapshotGeneration),
+                                ActivePokemonSide.entries.associateWith(chargedImpactWatch::snapshotReferenceEpoch),
+                                ActivePokemonSide.entries.associateWith(completeTrack::generation),
+                            )
                         }
-                        val completeGenerations = ActivePokemonSide.entries.associateWith(completeTrack::generation)
                         val locateStartedAtNanos = System.nanoTime()
-                        val located = tracker.measureFrameWithDiagnostics(frame)
+                        // Publication metadata distinguishes a current capture feed
+                        // from archived frames with historical source timestamps.
+                        // Do not apply a live wall-clock budget to the latter.
+                        val liveLocation = if (recoveryFrames != null && frame.publication != null)
+                            tracker.locateLiveFrame(frame) else null
+                        val located = liveLocation?.local ?: tracker.measureFrameWithDiagnostics(frame)
                         match.hpObservationDiagnostics.onLocationCompleted(
                             frame.capturedAtMonotonicTimeNanos, locateStartedAtNanos, System.nanoTime(),
                             located.outcomes.mapValues { it.value.name },
@@ -662,33 +702,46 @@ internal class LiveActiveHpBarWitness(
                         }
                         match.observeForecastBattlefield(frame.capturedAtMonotonicTimeNanos,
                             measurements.keys.containsAll(ActivePokemonSide.entries))
-                        measurements.forEach { (side, measurement) ->
-                            val completeBounds = TrackedTerminalHpBarMeasurer.searchBounds(frame.bitmap.width, frame.bitmap.height, measurement)
-                            val complete = if (completeBounds != null && frame.canObserve(completeBounds))
-                                measureCompleteFrame(frame, measurement) else null
-                            if (complete != null) recordComplete(match, frame, side, complete, completeGenerations.getValue(side),
-                                chargedImpactWatch.cameraCueIds(side, measurement, frame.capturedAtMonotonicTimeNanos).orEmpty())
-                            synchronized(stateLock) {
-                                if (ended || !isEnabled()) return@forEach
-                                // A source-older identity may arrive during the locator's
-                                // scan. Keep its newer measured geometry for charged HP,
-                                // while ordinary publication still obeys terminal ownership.
-                                chargedImpactWatch.seedIfCurrent(side, measurement, frame.bitmap.width, frame.bitmap.height,
-                                    frame.capturedAtMonotonicTimeNanos, referenceEpochs.getValue(side))
-                                if (!terminalWatch.isCurrentGeneration(side, generations.getValue(side))) return@forEach
-                                terminalWatch.seed(side, measurement, frame.bitmap.width, frame.bitmap.height,
-                                    frame.capturedAtMonotonicTimeNanos)
-                                // Freshness limits the next terminal probe, not
-                                // preservation of these actually captured pixels.
-                                if (!terminalWatch.canPublishOrdinary(side, frame.capturedAtMonotonicTimeNanos)) return@forEach
-                                publishMeasurement(match, frame, side, measurement,
-                                    terminalWatch.snapshotGeneration(side), false)
-                            }
+                        val path = if (located.timings?.stages?.containsKey(HpBarLocatorStage.RECOVERY_SEARCH) == true)
+                            HpOrdinaryReadPath.RECOVERY else HpOrdinaryReadPath.LOCAL
+                        publishOrdinary(match, frame, ownership, measurements, path)
+                        liveLocation?.recovery?.let { request ->
+                            recoveryFrames?.trySend(RecoveryFrame(frame, request, ownership))
                         }
                     }
                 } finally {
+                    recoveryFrames?.cancel()
                     if (lastEnabled == true) availability(match, false, System.currentTimeMillis())
                 }
+            }
+        }
+    }
+
+    private fun publishOrdinary(
+        match: Match, frame: CapturedVisualFrame, ownership: ReadingOwnership,
+        measurements: Map<ActivePokemonSide, ActiveHpBarMeasurement>, path: HpOrdinaryReadPath,
+    ) {
+        measurements.forEach { (side, measurement) ->
+            val completeBounds = TrackedTerminalHpBarMeasurer.searchBounds(frame.bitmap.width, frame.bitmap.height, measurement)
+            val complete = if (completeBounds != null && frame.canObserve(completeBounds))
+                measureCompleteFrame(frame, measurement) else null
+            if (complete != null) recordComplete(match, frame, side, complete, ownership.complete.getValue(side),
+                chargedImpactWatch.cameraCueIds(side, measurement, frame.capturedAtMonotonicTimeNanos).orEmpty())
+            synchronized(stateLock) {
+                if (ended || activeMatch !== match || !isEnabled()) return@forEach
+                // A source-older identity may arrive during the locator's
+                // scan. Keep its newer measured geometry for charged HP,
+                // while ordinary publication still obeys terminal ownership.
+                chargedImpactWatch.seedIfCurrent(side, measurement, frame.bitmap.width, frame.bitmap.height,
+                    frame.capturedAtMonotonicTimeNanos, ownership.reference.getValue(side))
+                if (!terminalWatch.isCurrentGeneration(side, ownership.terminal.getValue(side))) return@forEach
+                terminalWatch.seed(side, measurement, frame.bitmap.width, frame.bitmap.height,
+                    frame.capturedAtMonotonicTimeNanos)
+                // Freshness limits the next terminal probe, not
+                // preservation of these actually captured pixels.
+                if (!terminalWatch.canPublishOrdinary(side, frame.capturedAtMonotonicTimeNanos)) return@forEach
+                publishMeasurement(match, frame, side, measurement,
+                    terminalWatch.snapshotGeneration(side), false, ordinaryPath = path)
             }
         }
     }

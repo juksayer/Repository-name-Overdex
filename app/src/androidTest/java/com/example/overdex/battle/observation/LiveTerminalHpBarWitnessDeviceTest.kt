@@ -29,6 +29,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +82,41 @@ class LiveTerminalHpBarWitnessDeviceTest {
         } finally {
             fixture.close()
         }
+    }
+
+    @Test fun localPlayerKeepsPublishingWhileWideRecoveryReacquiresMovedOpponent() = runBlocking {
+        val sourceClock = AtomicLong()
+        val fixture = PipelineFixture(elapsedTimeNanos = sourceClock::get)
+        try {
+            fixture.start()
+            sourceClock.set(fixture.sourceAt(0))
+            fixture.deliver(0, Bar.GREEN, Bar.GREEN)
+            for (index in 1..8) {
+                sourceClock.set(fixture.sourceAt(index))
+                fixture.deliver(index, Bar.GREEN, Bar.MISSING)
+            }
+            sourceClock.set(fixture.sourceAt(17))
+            fixture.deliver(17, Bar.GREEN, Bar.GREEN, opponentTop = 220)
+            withTimeout(5_000) {
+                while (fixture.hpArticles().none { article ->
+                    val hp = article.payload as ActiveHpBarMeasured
+                    hp.side == ActivePokemonSide.OPPONENT && hp.barTop in 219..221 &&
+                        article.monotonicTimeNanos == fixture.sourceAt(17)
+                }) delay(10)
+            }
+            val articles = fixture.hpArticles()
+            for (index in (1..8).toList() + 17) {
+                assertTrue("Player reading must survive at source frame $index", articles.any {
+                    (it.payload as ActiveHpBarMeasured).side == ActivePokemonSide.PLAYER &&
+                        it.monotonicTimeNanos == fixture.sourceAt(index)
+                })
+            }
+            assertFalse(articles.any {
+                (it.payload as ActiveHpBarMeasured).side == ActivePokemonSide.OPPONENT &&
+                    it.monotonicTimeNanos in fixture.sourceAt(1)..fixture.sourceAt(8)
+            })
+            assertSourceTimeNeverRewinds(articles)
+        } finally { fixture.close() }
     }
 
     @Test fun independentReaderCapturesOneEmptyFrameWhileTheOrdinaryLocatorIsBlocked() = runBlocking {
@@ -195,8 +231,9 @@ class LiveTerminalHpBarWitnessDeviceTest {
             fixture.deliver(1, Bar.RED, Bar.RED)
             fixture.deliver(2, Bar.MISSING, Bar.MISSING)
             fixture.deliver(3, Bar.MISSING, Bar.MISSING)
-            // Reappearing outlines more than 500 ms after the last verified red bar cannot reuse it.
-            fixture.deliver(25, Bar.EMPTY, Bar.EMPTY)
+            // Frame 1 confirms red and arms the fixed three-second burst;
+            // the shorter 500 ms deadline only applies before it is armed.
+            fixture.deliver(100, Bar.EMPTY, Bar.EMPTY)
             fixture.drain()
 
             val articles = fixture.hpArticles()
@@ -204,7 +241,7 @@ class LiveTerminalHpBarWitnessDeviceTest {
             assertTrue(articles.none { (it.payload as ActiveHpBarMeasured).filledFraction == 0f })
             assertTrue(articles.none { it.monotonicTimeNanos == fixture.sourceAt(2) ||
                 it.monotonicTimeNanos == fixture.sourceAt(3) ||
-                it.monotonicTimeNanos == fixture.sourceAt(25) })
+                it.monotonicTimeNanos == fixture.sourceAt(100) })
             assertSourceTimeNeverRewinds(articles)
             assertNoInventedBattleEvents(fixture)
         } finally {
@@ -280,8 +317,8 @@ class LiveTerminalHpBarWitnessDeviceTest {
         }
         fun sourceAt(index: Int) = sourceBase + index * FRAME_INTERVAL_NANOS
         fun wallAt(index: Int) = 1_700_000_000_000L + index * 33L
-        suspend fun deliver(index: Int, player: Bar, opponent: Bar) {
-            val bitmap = bitmapWithBars(player, opponent).also(bitmaps::add)
+        suspend fun deliver(index: Int, player: Bar, opponent: Bar, opponentTop: Int = BAR_TOP) {
+            val bitmap = bitmapWithBars(player, opponent, opponentTop).also(bitmaps::add)
             input.deliver(CapturedVisualFrame(bitmap, wallAt(index), sourceAt(index)))
             drain()
         }
@@ -355,16 +392,16 @@ class LiveTerminalHpBarWitnessDeviceTest {
         const val BAR_TOP = 136
         const val FRAME_INTERVAL_NANOS = 33_000_000L
 
-        fun bitmapWithBars(player: Bar, opponent: Bar): Bitmap {
+        fun bitmapWithBars(player: Bar, opponent: Bar, opponentTop: Int = BAR_TOP): Bitmap {
             val pixels = IntArray(WIDTH * HEIGHT) { 0xff182825.toInt() }
-            fun bar(left: Int, state: Bar) {
+            fun bar(left: Int, state: Bar, top: Int) {
                 if (state == Bar.MISSING) return
                 val right = left + 220
                 for (x in left until right) {
-                    pixels[BAR_TOP * WIDTH + x] = 0xffeeeeee.toInt()
-                    pixels[(BAR_TOP + 22) * WIDTH + x] = 0xffeeeeee.toInt()
+                    pixels[top * WIDTH + x] = 0xffeeeeee.toInt()
+                    pixels[(top + 22) * WIDTH + x] = 0xffeeeeee.toInt()
                 }
-                for (y in BAR_TOP..BAR_TOP + 22) {
+                for (y in top..top + 22) {
                     pixels[y * WIDTH + left] = 0xffeeeeee.toInt()
                     pixels[y * WIDTH + right - 1] = 0xffeeeeee.toInt()
                 }
@@ -376,11 +413,11 @@ class LiveTerminalHpBarWitnessDeviceTest {
                 }
                 val fillColor = if (state == Bar.RED || state == Bar.LOW_RED) 0xffee3540.toInt() else 0xff1effbc.toInt()
                 for (x in left + 3 until left + fillWidth) {
-                    for (y in BAR_TOP + 5 until BAR_TOP + 18) pixels[y * WIDTH + x] = fillColor
+                    for (y in top + 5 until top + 18) pixels[y * WIDTH + x] = fillColor
                 }
             }
-            bar(20, player)
-            bar(460, opponent)
+            bar(20, player, BAR_TOP)
+            bar(460, opponent, opponentTop)
             return Bitmap.createBitmap(pixels, WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         }
 

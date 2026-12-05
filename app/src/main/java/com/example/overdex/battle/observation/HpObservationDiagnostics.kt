@@ -10,6 +10,8 @@ import com.example.overdex.battle.custody.HpPipelineStageTimingStatistics
 import com.example.overdex.model.observation.VisualFramePublication
 import kotlin.math.ceil
 
+enum class HpOrdinaryReadPath { LOCAL, RECOVERY }
+
 enum class HpDiagnosticSummaryReason { PERIODIC, MATCH_END, SESSION_STOP }
 
 /**
@@ -136,6 +138,12 @@ class HpObservationDiagnostics(
         }
     }
 
+    /** Count recovery CPU even when the result was superseded; it is not a second frame receipt. */
+    @Synchronized
+    fun onRecoveryCompleted(timing: HpBarLocatorTimings) {
+        both { (locatorBreakdown ?: LocatorStatistics().also { locatorBreakdown = it }).add(timing) }
+    }
+
     /** Appearance/effect-grid sampling after location; independent of geometry custody timing. */
     @Synchronized
     fun onPostLocatorSampling(
@@ -151,9 +159,21 @@ class HpObservationDiagnostics(
 
     /** Called before entering Custody, so even synchronous recording finds its matching submission. */
     @Synchronized
-    fun onSubmission(side: ActivePokemonSide, sourceNanos: Long, submittedAtNanos: Long) {
+    fun onSubmission(
+        side: ActivePokemonSide, sourceNanos: Long, submittedAtNanos: Long,
+        path: HpOrdinaryReadPath? = null,
+    ) {
         startAt(submittedAtNanos)
-        sides(side) { submitted++; sourceToSubmission.add(submittedAtNanos - sourceNanos) }
+        sides(side) {
+            val age = submittedAtNanos - sourceNanos
+            submitted++
+            sourceToSubmission.add(age)
+            when (path) {
+                HpOrdinaryReadPath.LOCAL -> (localSourceToSubmission ?: Distribution().also { localSourceToSubmission = it }).add(age)
+                HpOrdinaryReadPath.RECOVERY -> (recoverySourceToSubmission ?: Distribution().also { recoverySourceToSubmission = it }).add(age)
+                null -> Unit
+            }
+        }
         val key = Key(side, sourceNanos)
         if (pending.containsKey(key)) {
             sides(side) { duplicateSubmissions++ }
@@ -345,6 +365,8 @@ class HpObservationDiagnostics(
         val acceptedIntervals = Distribution(); val sourceToSubmission = Distribution()
         val submissionToTimeline = Distribution(); val sourceToTimeline = Distribution()
         var postLocatorSampling: StageStatistics? = null
+        var localSourceToSubmission: Distribution? = null
+        var recoverySourceToSubmission: Distribution? = null
         fun snapshot() = HpPipelineSideStatistics(
             locationAttempts, found, misses.toMap(), submitted, recorded,
             recordedWithoutSubmission, pendingEvicted, duplicateSubmissions,
@@ -352,6 +374,7 @@ class HpObservationDiagnostics(
             acceptedIntervals.snapshot(), sourceToSubmission.snapshot(),
             submissionToTimeline.snapshot(), sourceToTimeline.snapshot(),
             postLocatorSampling?.snapshot(),
+            localSourceToSubmission?.snapshot(), recoverySourceToSubmission?.snapshot(),
         )
     }
 

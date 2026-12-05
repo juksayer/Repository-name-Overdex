@@ -226,6 +226,9 @@ class Match(
     /** Raw article is on the Timeline and broadcast; inline derivations may still be running. */
     suspend fun awaitRawArticlePublished(sequence: Long): RealityArticle = rawArticlePublication.await(sequence)
 
+    internal fun speciesCropPublicationTiming(sequence: Long): SpeciesCropPublicationTiming? =
+        rawArticlePublication.speciesCropTiming(sequence)
+
     internal val articleListenerDiagnostics = processingDiagnostics?.let { ArticleListenerDiagnostics() }
     /** Accepted Timeline articles for downstream recognizers; the Timeline remains authoritative. */
     val articles = articleListenerDiagnostics?.wrap(_articles.asSharedFlow()) ?: _articles.asSharedFlow()
@@ -664,6 +667,10 @@ class Match(
         matchScope.launch {
             var matchStartRecorded = false
             custody.testimonyFlow.collect { testimony ->
+                val speciesCropCollectedAtNanos = if (testimony.payload is CropCaptured &&
+                    (testimony.sourceId.id == BattleWitnessContracts.playerActiveSpeciesTextCapture.witnessId ||
+                        testimony.sourceId.id == BattleWitnessContracts.opponentActiveSpeciesTextCapture.witnessId)
+                ) System.nanoTime() else null
                 val processingSpan = processingDiagnostics?.begin(testimony.sequenceNumber, testimony.payload.javaClass.simpleName)
                 if (testimony.payload is AttackIncoming) {
                     Log.d("ATTACK_SLICE", "Match received TestimonyRecord: type=${testimony.payload::class.simpleName}, job=${sourceJobLabel(testimony.sourceId.id)}, confidence=${testimony.confidence}, sequence=${testimony.sequenceNumber}, refs=${testimony.evidenceReferences}")
@@ -760,7 +767,9 @@ class Match(
                 }
 
                 processingSpan?.next("raw_publication.timeline_append")
+                val speciesCropAppendStartedAtNanos = speciesCropCollectedAtNanos?.let { System.nanoTime() }
                 if (!outcomePublished) realityTimeline.append(article)
+                val speciesCropAppendFinishedAtNanos = speciesCropCollectedAtNanos?.let { System.nanoTime() }
                 if (article.payload == com.example.overdex.battle.custody.MatchRecordStarted && recordedEnd == null)
                     appendMoveGate(article, "WAITING_FOR_RESULT")
                 processingSpan?.next("raw_publication.hp_timing")
@@ -782,7 +791,10 @@ class Match(
                 processingSpan?.next("raw_publication.article_broadcast")
                 publishToArticleStreams(article)
                 processingSpan?.next("raw_publication.receipt_notification")
-                rawArticlePublication.published(article)
+                rawArticlePublication.published(article, speciesCropCollectedAtNanos?.let {
+                    SpeciesCropPublicationTiming(it, requireNotNull(speciesCropAppendStartedAtNanos),
+                        requireNotNull(speciesCropAppendFinishedAtNanos), System.nanoTime())
+                })
                 processingSpan?.next("identity_projection")
                 appendPlayerIdentityDerivations(article)
                 processingSpan?.next("crop_delivery")

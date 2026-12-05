@@ -452,6 +452,8 @@ data class HpPipelineSideStatistics(
     val sourceToTimeline: HpPipelineTimingStatistics = HpPipelineTimingStatistics(),
     /** Null in older archives which did not measure this stage. */
     val postLocatorSampling: HpPipelineStageTimingStatistics? = null,
+    val localSourceToSubmission: HpPipelineTimingStatistics? = null,
+    val recoverySourceToSubmission: HpPipelineTimingStatistics? = null,
 )
 
 @kotlinx.serialization.Serializable

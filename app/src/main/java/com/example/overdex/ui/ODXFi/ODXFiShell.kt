@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -382,6 +383,7 @@ fun ODXFiShell(
     val currentDeploymentState = deploymentState ?: sessionControl?.deploymentState ?: observedDeploymentState
     val startAction: () -> Unit = onStart ?: sessionControl?.toggle ?: { viewModel?.toggleObservation() }
 
+    val replayInstrumentStatus = remember { mutableStateOf<ReplayInstrumentStatus?>(null) }
     val shellTrackball = remember { DesktopPointerController() }
     val lcdPointer = lcdDesktopPointer ?: shellTrackball
     var trackballTravel by remember { mutableStateOf(Offset.Zero) }
@@ -654,12 +656,21 @@ fun ODXFiShell(
                     modifier = Modifier.padding(top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    StatusIndicator(label = "PWR", color = Color.Red, cycleDurationMillis = 5000,
-                        labelColor = odxFiLabelColor(caseColor).copy(alpha = .7f))
-                    StatusIndicator(label = "OBS", color = Color(0xFFFFA500), cycleDurationMillis = 3000,
-                        labelColor = odxFiLabelColor(caseColor).copy(alpha = .7f))
-                    StatusIndicator(label = "LINK", color = Color.Green, cycleDurationMillis = 4000,
-                        labelColor = odxFiLabelColor(caseColor).copy(alpha = .7f))
+                    val replayStatus = replayInstrumentStatus.value
+                    val labelColor = odxFiLabelColor(caseColor).copy(alpha = .7f)
+                    StatusIndicator(label = when (replayStatus) {
+                        null -> "PWR"
+                        ReplayInstrumentStatus.Unavailable -> "ERROR"
+                        else -> "WAIT"
+                    }, color = Color.Red, cycleDurationMillis = 5000, labelColor = labelColor,
+                        steady = replayStatus?.let { it == ReplayInstrumentStatus.Preparing || it == ReplayInstrumentStatus.Unavailable })
+                    StatusIndicator(label = if (replayStatus == null) "OBS" else "REVIEW",
+                        color = if (replayStatus == null) Color(0xFFFFA500) else Color(0xFFFFD447),
+                        cycleDurationMillis = 3000, labelColor = labelColor,
+                        steady = replayStatus?.let { it == ReplayInstrumentStatus.NeedsReview })
+                    StatusIndicator(label = if (replayStatus == null) "LINK" else "READY",
+                        color = Color.Green, cycleDurationMillis = 4000, labelColor = labelColor,
+                        steady = replayStatus?.let { it == ReplayInstrumentStatus.Ready })
                 }
             }
 
@@ -733,7 +744,11 @@ fun ODXFiShell(
                                             .padding(horizontal = 8.dp, vertical = 4.dp),
                                     )
                                 }
-                                Box(Modifier.weight(1f).fillMaxWidth()) { content(battleMemory) }
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    CompositionLocalProvider(LocalReplayInstrumentStatus provides replayInstrumentStatus) {
+                                        content(battleMemory)
+                                    }
+                                }
                             }
                         }
 
