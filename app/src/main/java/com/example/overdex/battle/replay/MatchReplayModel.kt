@@ -687,6 +687,41 @@ class MatchReplayModel(
             !MatchEndAttackCredit.ready(archive, requireMarker = true)
     }
 
+    /** Readiness only: require the projected final KO to cite a decision already on disk.
+     * Optional Replay readers can add context, but a recovered or guessed finish never opens this gate. */
+    internal fun hasPlayableSavedFinish(savedArchive: MatchArchive): Boolean {
+        if (savedArchive.matchId != archive.matchId || creditPublicationPending || playerConcession != null) return false
+        val saved = savedArchive.articles.filter { it.matchId == archive.matchId }
+        val result = matchResult ?: return false
+        if (saved.singleOrNull { it.payload is ArchivedMatchEnded } != result) return false
+        val winning = when ((result.payload as ArchivedMatchEnded).result) {
+            "WIN" -> "PLAYER"
+            "LOSS" -> "OPPONENT"
+            else -> return false
+        }
+        val end = result.monotonicTimeNanos ?: return false
+        val losing = oppositeSide(winning)
+        val ko = presentedKnockouts.singleOrNull {
+            it.side == losing && it.replacementAtNanos == null && it.recordedAtNanos <= end
+        } ?: return false
+        val link = finishingAttributions.singleOrNull {
+            it.attackingSide == winning && it.recipientSide == losing &&
+                it.recipientAppearanceAtNanos == ko.appearanceAtNanos && !it.moveName.isNullOrBlank()
+        } ?: return false
+        // Replay uses the last revision in ledger order, including withdrawals.
+        val latest = saved.filter { it.sourceId == "FINISHING_HIT_INTERPRETER" && it.payload is ArchivedFinishingHitCredited }
+            .associateBy { (it.payload as ArchivedFinishingHitCredited).faintArticleId }
+        return link.faintArticleIds.any { faintId ->
+            val decision = latest[faintId] ?: return@any false
+            val hit = decision.payload as ArchivedFinishingHitCredited
+            hit.valid && hit.basis != MatchEndAttackCredit.BASIS && hit.moveKind in setOf("CHARGED", "FAST") &&
+                decision.articleId in link.corroboratingArticleIds && hit.moveArticleId in link.moveArticleIds &&
+                saved.any { it.articleId == hit.moveArticleId } &&
+                saved.any { it.articleId == faintId && it.payload is ArchivedActivePokemonFaintedWitnessed &&
+                    it.monotonicTimeNanos == ko.recordedAtNanos }
+        }
+    }
+
     private val finishingSelection by lazy {
         if (creditPublicationPending) return@lazy ReplayFinishingAttributions.evaluate(emptyList()) { null }
         val charges = finishingChargeCandidates

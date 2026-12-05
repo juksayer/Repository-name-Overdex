@@ -271,6 +271,7 @@ fun MatchReplayScreen(
     val fastMovesBySpecies = reviewed.fastMoves
     val chargedMovesBySpecies = reviewed.chargedMoves
     val reviewComplete = preparation.complete
+    val savedFinishPlayable = reviewed.savedFinishPlayable
     val replayArchive = reviewed.archive
     val typeSpeciesNames = remember(replayArchive, archivedCropIdentities) {
         (MatchReplayModel.referencedSpeciesNames(replayArchive) + archivedCropIdentities.map { it.speciesName }).distinct()
@@ -364,7 +365,7 @@ fun MatchReplayScreen(
     }
     // Keep the requested seek position while the ending is under review. Render
     // only the last preview frame rather than computing a provisional KO scene.
-    val pendingFinishStart = if (!reviewComplete && replayArchive.mediaIncluded && impactArchiveUri != null)
+    val pendingFinishStart = if (!reviewComplete && !savedFinishPlayable && replayArchive.mediaIncluded && impactArchiveUri != null)
         model.matchEndNanos?.let { (it - 20_000_000_000L).coerceAtLeast(model.matchStartNanos ?: model.startNanos) }
             ?.takeIf { it <= playbackEnd }?.coerceAtLeast(playbackStart)
     else null
@@ -922,6 +923,7 @@ fun MatchReplayScreen(
     }
 
     PublishReplayInstrumentStatus(ReplayInstrumentStatus.forPlayback(reviewComplete, hasScene = true,
+        savedFinishPlayable = savedFinishPlayable,
         reviewPrompt = lcdView == ReplayLcdView.Events && !viewChooserOpen && moveReview))
     PublishMatchLcd(onLcdContentUpdate) {
         LaunchedEffect(lcdView, section, viewChooserOpen, eventScrollRevision) { lcdScroll.scrollTo(0) }
@@ -979,7 +981,7 @@ fun MatchReplayScreen(
                 when (lcdView) {
                     ReplayLcdView.Playback -> {
                         playbackLabel?.let { ReplayLcdText(it) }
-                        if (!reviewComplete) ReplayLcdText("Preview · " + cropProgress.stage +
+                        if (!reviewComplete) ReplayLcdText((if (savedFinishPlayable) "Playable · " else "Preview · ") + cropProgress.stage +
                             if (cropProgress.total > 0) " ${cropProgress.completed}/${cropProgress.total}" else "")
                         else if (cropError != null) ReplayLcdText("Playable · ${cropError}")
                         ReplayLcdTimeline(cursor, playbackStart, duration, playing, eventMarkers, matchStartFraction,

@@ -82,6 +82,56 @@ class ReplayFinishingAttributionTest {
         assertEquals(before, MatchArchiveSerializer.serialize(archive))
     }
 
+    @Test fun archivedFinishIsPlayableBeforeOptionalReview() {
+        val decision = row("credit", 7*S, ArchivedFinishingHitCredited("faint", "PLAYER", "Camerupt",
+            "OPPONENT", "Sealeo", "Earth Power", "CHARGED", "spent",
+            com.example.overdex.battle.inference.LiveFinishingHitResolver.TERMINAL_CHARGE, 4*S, HIT),
+            "FINISHING_HIT_INTERPRETER", listOf("faint", "spent", "empty"))
+        val result = row("result", 8*S, ArchivedMatchEnded("WIN"))
+        val archive = match(chargeRows() + listOf(faint, result, decision))
+        val model = MatchReplayModel(archive)
+        assertTrue(model.finishingAttributions.toString(), model.hasPlayableSavedFinish(archive))
+
+        val notSaved = archive.copy(articles = archive.articles - decision)
+        assertFalse(model.hasPlayableSavedFinish(notSaved))
+        assertFalse(MatchReplayModel(notSaved).hasPlayableSavedFinish(notSaved))
+        val fallback = decision.copy(payload = (decision.payload as ArchivedFinishingHitCredited)
+            .copy(basis = MatchEndAttackCredit.BASIS))
+        val lastAttackOnly = notSaved.copy(articles = notSaved.articles + fallback)
+        assertFalse(MatchReplayModel(lastAttackOnly).hasPlayableSavedFinish(lastAttackOnly))
+        val revoked = decision.copy(articleId = "withdrawn",
+            payload = (decision.payload as ArchivedFinishingHitCredited).copy(valid = false))
+        val afterWithdrawal = archive.copy(articles = archive.articles + revoked)
+        assertFalse(MatchReplayModel(afterWithdrawal).hasPlayableSavedFinish(afterWithdrawal))
+        val pending = row("pending", 8*S, ArchivedRawText("PENDING"),
+            com.example.overdex.battle.archive.MatchEndAttackCredit.GATE_SOURCE)
+        val incomplete = archive.copy(articles = archive.articles + pending)
+        assertFalse(MatchReplayModel(incomplete).hasPlayableSavedFinish(incomplete))
+        val switched = archive.copy(articles = archive.articles + row("replacement", 7*S + S/2,
+            ArchivedActivePokemonSpeciesWitnessed("OPPONENT", "Cradily", 346)))
+        assertFalse(MatchReplayModel(switched).hasPlayableSavedFinish(switched))
+    }
+
+    @Test fun savedCradilyFinishPlaysWithoutRecoveredAudio() {
+        val input = System.getenv("OVERDEX_CRADILY_REPLAY_FIXTURE")?.let(::File)
+        assumeTrue("Set OVERDEX_CRADILY_REPLAY_FIXTURE to a local saved match", input?.isFile == true)
+        val archive = input!!.inputStream().use(MatchArchivePackageReader::read)
+        val model = MatchReplayModel(archive)
+        assertTrue(model.finishingChargeAssociations.toString(), model.hasPlayableSavedFinish(archive))
+        val link = model.finishingChargeAssociations.single {
+            it.recipientSpeciesName == "Cradily" && it.attackerSpeciesName == "Camerupt"
+        }
+        assertEquals("Rock Tomb", link.moveName)
+        val marker = model.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT && it.finishingAttribution == link }
+        assertEquals(174.06, (marker.sourceAtNanos - model.matchStartNanos!!) / S.toDouble(), 0.01)
+        assertEquals("Cradily", model.sceneAt(marker.atNanos + S / 2).opponent?.speciesName)
+        assertTrue(model.sceneAt(marker.atNanos + S / 2).opponent!!.isFainted)
+        val stripped = archive.copy(articles = archive.articles.filterNot {
+            (it.payload as? ArchivedFinishingHitCredited)?.faintArticleId in link.faintArticleIds
+        })
+        assertFalse(MatchReplayModel(stripped).hasPlayableSavedFinish(stripped))
+    }
+
     @Test fun fastHitLandsAfterPerformerSwitches() = assertLandingAcrossSwitch(fastRows(), "Incinerate")
 
     @Test fun chargedHitLandsAfterPerformerSwitches() = assertLandingAcrossSwitch(chargeRows(), "Earth Power")

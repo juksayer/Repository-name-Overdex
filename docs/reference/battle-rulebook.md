@@ -1342,6 +1342,17 @@ removing source Articles, changing capture timestamps, or dropping listener work
 Status: requested playback behavior; current implementation coverage not audited
 in this listener investigation.
 
+### REPLAY-WINDOW-02 — An already credited finish need not wait for optional review
+
+If the original saved match has an agreeing result, a final faint, and a valid
+named finishing-hit credit that ordinary Replay accepts for that same appearance,
+the saved ending is playable while optional audio and image checks continue. Green
+means the ending can be played, not that all review work has finished. Keep the
+existing hold for unresolved endings, pending move publication, withdrawn credit,
+last-attack fallback credit, and finishes reconstructed only during Replay. Do not write any review findings
+back to the saved Timeline. The Cradily/Rock Tomb finish at GO + 2:54 in
+`b471f38f` is the confirming fixture; its saved finish predates the lengthy audio pass.
+
 ### Cry sequence and KO credit — proposed rules, recorded pilot November 12
 
 Trainer proposals: “the fast or charge move performed immediately preceding a
