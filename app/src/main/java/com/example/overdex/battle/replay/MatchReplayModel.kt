@@ -3727,6 +3727,13 @@ private class ReplayIdentityTrack private constructor(
 
         private fun unresolvedIntervals(side: String, articles: List<ArchivedRealityArticle>,
             observations: List<ReplayIdentityObservation>, reviewedCameraHp: Set<String>): List<ReplayIdentityGap> {
+            val cameraHp = if (side == "PLAYER") {
+                val changes = observations.zipWithNext().mapNotNull { (before, after) ->
+                    after.atNanos.takeIf { normalize(before.speciesName) != normalize(after.speciesName) ||
+                        (before.playerTeamSlot != null && after.playerTeamSlot != null && before.playerTeamSlot != after.playerTeamSlot) }
+                }
+                reviewedCameraHp + incomingChargeCameraHpIds(articles, changes)
+            } else reviewedCameraHp
             val projectedLosses = articles.filter { row ->
                 val faint = row.payload as? ArchivedActivePokemonFaintedWitnessed
                 faint?.side == side && (faint.basis == ReplayTeamLossProjection.BASIS ||
@@ -3741,7 +3748,7 @@ private class ReplayIdentityTrack private constructor(
                 val check = row.payload as? ArchivedSpeciesCheckMeasured ?: return@mapNotNull null
                 if (check.side != side || check.status != "OPENED" ||
                     check.reason !in com.example.overdex.battle.observation.SpeciesCheckCoordinator.VERIFICATION_REASONS) return@mapNotNull null
-                if (check.reason == "HP_CONTRADICTION" && row.evidenceReferences.orEmpty().singleOrNull() in reviewedCameraHp)
+                if (check.reason == "HP_CONTRADICTION" && row.evidenceReferences.orEmpty().singleOrNull() in cameraHp)
                     return@mapNotNull null
                 // The count can catch up after the replacement has entered. Keep its
                 // verified appearance when this exact drop was assigned to the outgoing Pokémon.
@@ -3788,7 +3795,7 @@ private class ReplayIdentityTrack private constructor(
                     species = seen.speciesName
                 }
                 val p = row.payload as? ArchivedCompleteHpBarObserved ?: continue
-                if (row.articleId in reviewedCameraHp) continue
+                if (row.articleId in cameraHp) continue
                 if (species != null && since == null && p.side == side && row.evidenceReferences.isNullOrEmpty() &&
                     row.sourceId == "COMPLETE_${side}_HP_BAR_FRAME_WITNESS" &&
                     hp.contradicts(now, p.status, p.interiorColumns, p.liveColumns, p.damageColumns, p.unmaskedUncertainColumns)) {

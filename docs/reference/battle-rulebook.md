@@ -660,6 +660,18 @@ state are unchanged. Keep the evidence cadence independent of presentation.
 A pending trail, an older appearance, unexplained HP, or a rejected crop
 cannot refresh the display. One supported live column remains at least 1%.
 
+**HP-17 — observed Pokédex bar travel.** An archived native-frame bar with a
+recent, unambiguous source-time species assignment can describe the bar's
+center for that side, evidenced variant and capture setup. Keep the original
+Article IDs for the highest/lowest points and for the greatest vertical span
+within one appearance. Do not apply a player roster to an opponent or label an
+unverified variant as standard. Keep charged-impact readings separate from
+unclassified phase, and do not pool setups without recorded geometry.
+A clipped, missing or contradictory read is not an endpoint. Observed extrema
+are not a physical maximum, a complete animation path or a live search prior.
+Pokédex indexing uses saved Match evidence; real-device coverage remains to be
+checked independently.
+
 **HP-13 — proposed charged-phase search coverage.** If a charged-move or shield
 sequence begins, retain the relevant ordinary HP territory as well as the
 expected impact territory until a complete, source-timed observation supports
@@ -1984,6 +1996,7 @@ similarly colored Foul Play effect, and Disguise without a Protect Shield.
 
 - Keep both Team Info panels present throughout Replay, including identity gaps and the ending evidence check. Counts follow their own evidence; missing values are not filled with defaults.
 - For an HP-only identity recheck bracketed by the same already established, living appearance with an unchanged positive team count, Replay may hold the sprite as a presentation-only bridge. A faint in the interval, a new appearance, a count change, or an unclosed verification interval is not permission to carry the sprite forward. This does not supply HP, energy, attack ownership, or KO credit across the gap and does not modify the archive.
+- Keep the established player appearance when an HP-only recheck cites a partly obscured live bar between a witnessed incoming-charge cue and its named opponent release within twelve seconds. A witnessed handoff, departure, faint, restart, or competing phase still requires its own identity decision. Settled HP and samples outside that interval still qualify for the ordinary HP recheck. Retain the original profile, recheck and timestamps. The saved shield pixels and finishing decision supply the block and KO credit separately.
 - A delayed ball-count check can close without blanking the new sprite when the exact count is already assigned to the outgoing Pokémon, the cited replacement entry precedes the count, and the count-triggered badge independently confirms the same replacement without a conflicting identity. The later badge alone does not backdate an entry or award a KO. Recorded check: Carbink entered at GO+25.67 s; the GO+28.67 s count was Forretress's loss.
 - Treat fast-move rhythm and HP loss as separate evidence. A pulse alone does not authorize drawing an HP drop or splitting a cluster of measurements. For example, the same archive records a player-bar drop at GO+7.574 s and a separate pulse at GO+8.724 s with the bar still at the prior post-drop level. Do not move the earlier damage to that pulse without independent evidence tying them together.
 

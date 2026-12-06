@@ -12,14 +12,69 @@ import com.example.overdex.battle.archive.ArchivedActivePokemonFaintedWitnessed
 import com.example.overdex.battle.archive.ArchivedChargeMoveUsedAnnounced
 import com.example.overdex.battle.archive.ArchivedGetReadyWitnessed
 import com.example.overdex.battle.archive.ArchivedAttackIncoming
+import com.example.overdex.battle.archive.ArchivedChargedMoveEnergySpent
 import com.example.overdex.battle.archive.ArchivedMatchStarted
 import com.example.overdex.battle.archive.ArchivedMatchEnded
+import com.example.overdex.battle.archive.ArchivedObservationRestartedByUser
+import com.example.overdex.battle.archive.ArchivedObservationSessionStoppedByUser
 import com.example.overdex.battle.archive.ArchivedSpeciesCheckMeasured
+import com.example.overdex.battle.archive.ArchivedScreenIgnoredByUser
 import com.example.overdex.battle.archive.ArchivedPlayerPokeBallCountMeasured
 import com.example.overdex.battle.archive.ArchivedOpponentBattleResourceCountMeasured
 import com.example.overdex.battle.inference.TeamLossResolver
 import com.example.overdex.battle.observation.ActiveHpBarGeometry
 import com.example.overdex.battle.observation.ChargedImpactHpSource
+
+private const val INCOMING_PREPARATION_NANOS = 12_000_000_000L
+private val IDENTITY_HANDOFF_REASONS = setOf("BALL_DECREASE", "DEPARTURE", "SWITCH", "FAINT")
+
+/** Exclude partly obscured player profiles from Replay's identity budget during
+ * a witnessed incoming charge. The profiles remain available as HP evidence. */
+internal fun incomingChargeCameraHpIds(rows: List<ArchivedRealityArticle>, playerChanges: List<Long>): Set<String> {
+    val profiles = rows.filter { row ->
+        val hp = row.payload as? ArchivedCompleteHpBarObserved ?: return@filter false
+        row.sourceId == "COMPLETE_PLAYER_HP_BAR_FRAME_WITNESS" && row.monotonicTimeNanos != null &&
+            hp.side == "PLAYER" && hp.status == "LIVE_COLOR" && hp.liveColumns > 0 &&
+            hp.unmaskedUncertainColumns?.let { it in 1..hp.interiorColumns } == true
+    }
+    if (profiles.isEmpty()) return emptySet()
+    val timed = rows.filter { it.monotonicTimeNanos != null }.sortedBy { it.monotonicTimeNanos }
+    val handoffs = timed.mapNotNull { row ->
+        val check = row.payload as? ArchivedSpeciesCheckMeasured ?: return@mapNotNull null
+        (row.matchId to check.triggerMonotonicNanos).takeIf {
+            check.status == "OPENED" && check.reason in IDENTITY_HANDOFF_REASONS
+        }
+    }.groupBy({ it.first }, { it.second })
+    return buildSet {
+        for (release in timed) {
+            val move = release.payload as? ArchivedChargedMoveEnergySpent ?: continue
+            if (release.sourceId != "CHARGED_MOVE_ANNOUNCEMENT_INTERPRETER" || move.side != "OPPONENT" ||
+                move.speciesName.isBlank() || move.moveName.isBlank()) continue
+            val end = requireNotNull(release.monotonicTimeNanos)
+            val recent = timed.filter { it.matchId == release.matchId &&
+                it.monotonicTimeNanos!! in (end - INCOMING_PREPARATION_NANOS)..end }
+            val previousRelease = recent.lastOrNull { it.monotonicTimeNanos!! < end &&
+                (it.payload is ArchivedChargeMoveUsedAnnounced || it.payload is ArchivedChargedMoveEnergySpent) }
+                ?.monotonicTimeNanos ?: Long.MIN_VALUE
+            val cue = recent.firstOrNull { it.monotonicTimeNanos!! > previousRelease &&
+                it.monotonicTimeNanos < end && isReplayAttackIncomingCue(it) } ?: continue
+            val start = requireNotNull(cue.monotonicTimeNanos)
+            if (playerChanges.any { it in start..end } || handoffs[release.matchId].orEmpty().any { it in start..end }) continue
+            val interrupted = recent.any { row ->
+                row.monotonicTimeNanos!! in start..end &&
+                    (isReplayPlayerChargeCue(row) || isReplayConnectionInterruption(row) || when (row.payload) {
+                        is ArchivedActivePokemonFaintedWitnessed, is ArchivedMatchEnded, ArchivedMatchStarted,
+                        ArchivedObservationRestartedByUser, ArchivedObservationSessionStoppedByUser, ArchivedScreenIgnoredByUser -> true
+                        is ArchivedChargedMoveEnergySpent -> row.payload != move
+                        else -> false
+                    })
+            }
+            if (interrupted) continue
+            profiles.filter { it.matchId == release.matchId && it.monotonicTimeNanos!! in start until end }
+                .mapTo(this) { it.articleId }
+        }
+    }
+}
 
 /** Reject a pulse when its own captured frame proves the tracker left the active bar. */
 internal class ReplayHpEvidence(
