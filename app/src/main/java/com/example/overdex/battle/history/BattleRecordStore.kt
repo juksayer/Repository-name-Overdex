@@ -18,9 +18,12 @@ import kotlin.coroutines.coroutineContext
 
 @Serializable
 data class IndexedBattleRecord(val record: BattleRecord, val archiveUri: String,
-    val archiveBytes: Long, val archiveModifiedAt: Long, val indexVersion: Int = 1)
+    val archiveBytes: Long, val archiveModifiedAt: Long, val indexVersion: Int = 1,
+    val hpTravel: List<HpTravelProfile>? = null)
 
 data class BattleRecordLibrary(val records: List<IndexedBattleRecord>, val failures: List<String>)
+
+internal data class HpTravelLookup(val profiles: List<HpTravelProfile>, val unreadableArchives: Int)
 
 /** Small, rebuildable JSON indexes. Reading history never decodes or retains PNGs. */
 class BattleRecordStore(private val context: Context) {
@@ -29,7 +32,7 @@ class BattleRecordStore(private val context: Context) {
 
     fun save(archive: MatchArchive, entry: ArchiveDirectoryManager.ArchiveEntry): IndexedBattleRecord = synchronized(writeLock) {
         write(IndexedBattleRecord(BattleRecordProjector.project(archive), entry.uri.toString(),
-            entry.byteCount, entry.lastModified, INDEX_VERSION))
+            entry.byteCount, entry.lastModified, INDEX_VERSION, HpTravelProjector.project(archive)))
     }
 
     private fun write(indexed: IndexedBattleRecord): IndexedBattleRecord {
@@ -54,8 +57,11 @@ class BattleRecordStore(private val context: Context) {
         previous: IndexedBattleRecord?): IndexedBattleRecord = synchronized(writeLock) {
         when {
             previous == null || archive.articles.size >= previous.record.articleCount -> save(archive, entry)
-            previous.indexVersion < MODE_INDEX_VERSION -> write(previous.copy(
-                record = previous.record.copy(mode = battleRecordMode(archive)), indexVersion = MODE_INDEX_VERSION,
+            previous.indexVersion < MODE_INDEX_VERSION || previous.hpTravel == null -> write(previous.copy(
+                record = if (previous.indexVersion < MODE_INDEX_VERSION)
+                    previous.record.copy(mode = battleRecordMode(archive)) else previous.record,
+                indexVersion = maxOf(previous.indexVersion, MODE_INDEX_VERSION),
+                hpTravel = previous.hpTravel ?: HpTravelProjector.project(archive),
             ))
             else -> previous
         }
@@ -76,7 +82,58 @@ class BattleRecordStore(private val context: Context) {
             runCatching { json.decodeFromString<IndexedBattleRecord>(AtomicFile(it).readFully().toString(Charsets.UTF_8)) }.getOrNull()
         }
 
-    suspend fun refresh(onProgress: (Int, Int) -> Unit = { _, _ -> }): BattleRecordLibrary = withContext(Dispatchers.IO) {
+    suspend fun refresh(onProgress: (Int, Int) -> Unit = { _, _ -> }): BattleRecordLibrary =
+        refreshIndex(includeHpBackfill = false, onProgress = onProgress)
+
+    internal suspend fun hpTravelFor(speciesId: Int, name: String): HpTravelLookup {
+        val library = refreshIndex(includeHpBackfill = true)
+        val species = HpTravelProjector.nameKey(name.substringBefore(" ("))
+        val profiles = library.records.flatMap { it.hpTravel.orEmpty() }.filter {
+            it.key.speciesId == speciesId ||
+                (it.key.speciesId == null && HpTravelProjector.nameKey(it.key.species) == species)
+        }
+        return HpTravelLookup(mergeHpTravel(profiles), library.failures.size)
+    }
+
+    /** Only app-owned, still-present archives are candidates. An index is not proof of an available file. */
+    internal suspend fun openHpTravelSource(anchor: HpTravelReplayAnchor): HpTravelReplaySource =
+        withContext(Dispatchers.IO) {
+            val indexedUri = runCatching {
+                json.decodeFromString<IndexedBattleRecord>(
+                    AtomicFile(indexFile(anchor.matchId)).readFully().toString(Charsets.UTF_8),
+                ).archiveUri
+            }.getOrNull()
+            val candidates = ArchiveDirectoryManager(context).listArchives().filter {
+                !it.name.startsWith("active-") &&
+                    (anchor.isNamedArchive(it.name) || it.uri.toString() == indexedUri)
+            }
+            var unreadable = false
+            var matchingArchive = false
+            for (entry in candidates) {
+                coroutineContext.ensureActive()
+                val candidate = try {
+                    readArchive(entry.uri)
+                } catch (error: kotlinx.coroutines.CancellationException) {
+                    throw error
+                } catch (_: java.io.FileNotFoundException) {
+                    continue // Retired between listing and reading.
+                } catch (_: Exception) {
+                    unreadable = true
+                    continue
+                }
+                if (candidate.matchId != anchor.matchId) continue
+                matchingArchive = true
+                if (anchor.isPresentIn(candidate)) return@withContext HpTravelReplaySource.Found(candidate, entry.uri)
+            }
+            when {
+                matchingArchive -> HpTravelReplaySource.ReadingNotInCopy
+                unreadable -> HpTravelReplaySource.Unreadable
+                else -> HpTravelReplaySource.NotOnDevice
+            }
+        }
+
+    private suspend fun refreshIndex(includeHpBackfill: Boolean, onProgress: (Int, Int) -> Unit = { _, _ -> }):
+        BattleRecordLibrary = withContext(Dispatchers.IO) {
         val cached = readCachedRecords().toList()
         val byUri = cached.associateBy { it.archiveUri }
         val records = cached.associateBy { it.record.matchId }.toMutableMap()
@@ -87,7 +144,8 @@ class BattleRecordStore(private val context: Context) {
             onProgress(index, entries.size)
             val previous = byUri[entry.uri.toString()]
             if (previous == null || previous.archiveBytes != entry.byteCount ||
-                previous.archiveModifiedAt != entry.lastModified || previous.indexVersion != INDEX_VERSION
+                previous.archiveModifiedAt != entry.lastModified || previous.indexVersion != INDEX_VERSION ||
+                (includeHpBackfill && previous.hpTravel == null)
             ) {
                 try {
                     val archive = readArchive(entry.uri)

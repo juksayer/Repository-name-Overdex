@@ -669,8 +669,11 @@ unverified variant as standard. Keep charged-impact readings separate from
 unclassified phase, and do not pool setups without recorded geometry.
 A clipped, missing or contradictory read is not an endpoint. Observed extrema
 are not a physical maximum, a complete animation path or a live search prior.
-Pokédex indexing uses saved Match evidence; real-device coverage remains to be
-checked independently.
+Pokédex links open Replay paused at the cited HP Article's original source
+time only when the matching archive and reading are present on this device.
+A missing local copy retains the Match ID and timestamp for lookup; it does not
+prove the source was deleted. Jumping to a reading does not prove that its
+motion was normal-field travel. Real-device coverage remains to be checked.
 
 **HP-13 — proposed charged-phase search coverage.** If a charged-move or shield
 sequence begins, retain the relevant ordinary HP territory as well as the

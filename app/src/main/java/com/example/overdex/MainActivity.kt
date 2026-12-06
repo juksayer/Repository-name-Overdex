@@ -52,6 +52,8 @@ import com.example.overdex.battle.archive.ArchiveDirectoryManager
 import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.battle.archive.MatchArchiveExportMode
 import com.example.overdex.battle.history.BattleRecordStore
+import com.example.overdex.battle.history.HpTravelReplayAnchor
+import com.example.overdex.battle.history.HpTravelReplaySource
 import com.example.overdex.battle.observation.CountdownBurstRecorder
 import com.example.overdex.battle.observation.CountdownGlyphMatcher
 import com.example.overdex.battle.observation.CountdownSampleRecorder
@@ -1315,6 +1317,10 @@ fun PokedexApp(
                         onLaunchProbe = launchAccessibilityProbe,
                         onLaunchObservatory = { navController.navigate("timeline_viewer") },
                         isBinderMode = binderMode,
+                        onOpenHpTravelSource = { point ->
+                            navController.navigate("match_hp_evidence/${Uri.encode(point.matchId)}/" +
+                                "${Uri.encode(point.hpArticleId)}/${point.sourceNanos}") { launchSingleTop = true }
+                        },
                         viewModel = viewModel
                     )
                 }
@@ -1814,10 +1820,26 @@ fun PokedexApp(
                     }
                 }
             }
-            listOf("match_archive_viewer", "shared_replay", "match_replay?archiveUri={archiveUri}").forEach { viewerRoute ->
-                composable(viewerRoute, arguments = if (viewerRoute != "match_replay?archiveUri={archiveUri}") emptyList() else listOf(
-                    navArgument("archiveUri") { type = NavType.StringType }
-                )) { entry ->
+            val savedReplayRoute = "match_replay?archiveUri={archiveUri}"
+            val hpEvidenceRoute = "match_hp_evidence/{matchId}/{articleId}/{sourceNanos}"
+            listOf("match_archive_viewer", "shared_replay", savedReplayRoute, hpEvidenceRoute).forEach { viewerRoute ->
+                composable(viewerRoute, arguments = when (viewerRoute) {
+                    savedReplayRoute -> listOf(navArgument("archiveUri") { type = NavType.StringType })
+                    hpEvidenceRoute -> listOf(
+                        navArgument("matchId") { type = NavType.StringType },
+                        navArgument("articleId") { type = NavType.StringType },
+                        navArgument("sourceNanos") { type = NavType.LongType },
+                    )
+                    else -> emptyList()
+                }) { entry ->
+                    val hpAnchor = if (viewerRoute == hpEvidenceRoute) entry.arguments?.let { args ->
+                        HpTravelReplayAnchor(args.getString("matchId").orEmpty(), args.getString("articleId").orEmpty(),
+                            args.getLong("sourceNanos"))
+                    } else null
+                    val hpReplay by produceState<HpTravelReplaySource?>(null, hpAnchor) {
+                        if (hpAnchor != null) value = BattleRecordStore(context).openHpTravelSource(hpAnchor)
+                    }
+                    val hpMatch = hpReplay as? HpTravelReplaySource.Found
                     var matchLcdContent by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
                     val replayUri = entry.arguments?.getString("archiveUri")?.let(Uri::parse)
                     val loadedReplay by produceState<Result<MatchArchive>?>(null, replayUri) {
@@ -1838,13 +1860,20 @@ fun PokedexApp(
                     } else null
                     val archive = when {
                         sharedRoute -> sharedReplay?.archive
+                        hpAnchor != null -> hpMatch?.archive
                         replayUri != null -> loadedReplay?.getOrNull()
                         else -> openedArchive.value
                     }
-                    val sourceUri = if (sharedRoute) null else replayUri ?: openedArchiveUri.value
-                    val startInReplay = replayUri != null || sharedRoute
-                    val openError = if (sharedRoute && sharedReplay == null) "Reopen the code in Trainer Comms."
-                        else loadedReplay?.exceptionOrNull()?.let { it.message ?: "Recording unavailable." }
+                    val sourceUri = if (sharedRoute) null else if (hpAnchor != null) hpMatch?.uri
+                        else replayUri ?: openedArchiveUri.value
+                    val startInReplay = replayUri != null || sharedRoute || hpAnchor != null
+                    val openError = when (hpReplay) {
+                        HpTravelReplaySource.NotOnDevice -> "Source not on this device"
+                        HpTravelReplaySource.Unreadable -> "Could not read this saved match"
+                        HpTravelReplaySource.ReadingNotInCopy -> "This copy does not contain the exact reading"
+                        else -> if (sharedRoute && sharedReplay == null) "Reopen the code in Trainer Comms."
+                            else loadedReplay?.exceptionOrNull()?.let { it.message ?: "Recording unavailable." }
+                    }
                     if (archive != null || startInReplay) {
                         var upHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                         var downHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1891,12 +1920,17 @@ fun PokedexApp(
                                 )
                                 TerminalScreen {
                                     TerminalText(openError?.let {
-                                        "Unable to read the selected match: $it"
+                                        if (hpAnchor != null) it else "Unable to read the selected match: $it"
                                     } ?: "READING SAVED MATCH…")
+                                    if (hpAnchor != null && openError != null) {
+                                        TerminalText("Match ID: ${hpAnchor.matchId}")
+                                        TerminalText("Source timestamp: ${hpAnchor.sourceNanos} ns")
+                                    }
                                 }
                             } else com.example.overdex.ui.screens.observatory.MatchArchiveViewerScreen(
                                 archive = archive,
                                 startInReplay = startInReplay,
+                                initialCursorNanos = hpAnchor?.sourceNanos,
                                 sharedReplay = sharedReplay,
                                 onOpenEditor = if (sharedRoute) null else ({ navController.navigate("replay_editor") }),
                                 onLcdContentUpdate = { matchLcdContent = it },

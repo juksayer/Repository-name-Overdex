@@ -79,6 +79,7 @@ fun MatchArchiveViewerScreen(
     onOpenEditor: (() -> Unit)? = null,
     startInReplay: Boolean = false,
     sharedReplay: com.example.overdex.battle.replay.SharedReplay? = null,
+    initialCursorNanos: Long? = null,
 ) {
     val context = LocalContext.current
     var selectedIndex by remember { mutableIntStateOf(0) }
@@ -153,6 +154,7 @@ fun MatchArchiveViewerScreen(
         MatchReplayScreen(
             archive = archive,
             entryPoint = replayEntryPoint,
+            initialCursorNanos = initialCursorNanos,
             sharedReplay = sharedReplay,
             allowClipSave = sharedReplay == null,
             playbackLabel = if (sharedReplay != null) "Shared Replay" else null,

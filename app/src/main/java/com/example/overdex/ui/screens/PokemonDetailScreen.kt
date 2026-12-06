@@ -24,6 +24,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.example.overdex.battle.history.HpTravelKey
+import com.example.overdex.battle.history.HpTravelLookup
+import com.example.overdex.battle.history.HpTravelPoint
 import com.example.overdex.data.DroidballDexEntry
 import com.example.overdex.data.LocalSpriteProvider
 import com.example.overdex.model.BiographyReference
@@ -48,6 +51,10 @@ sealed interface PokemonDetailNavItem {
     data object Back : PokemonDetailNavItem
     data object Audio : PokemonDetailNavItem
     data object Artwork : PokemonDetailNavItem
+    data object HpBarTravel : PokemonDetailNavItem
+    data class HpBarTravelEndpoint(val key: HpTravelKey, val highest: Boolean, val point: HpTravelPoint) : PokemonDetailNavItem {
+        val returnId: String get() = "${point.matchId}:${point.hpArticleId}:$highest"
+    }
     data object Biography : PokemonDetailNavItem
     data class BiographyTopic(val index: Int) : PokemonDetailNavItem
     data object BiographyGallery : PokemonDetailNavItem
@@ -79,12 +86,37 @@ fun PokemonDetailScreen(
     onLaunchObservatory: () -> Unit = {},
     isBinderMode: Boolean = false,
     viewModel: PokedexViewModel,
+    onOpenHpTravelSource: (HpTravelPoint) -> Unit = {},
 ) {
     val fieldNotes by remember(pokemon.id) { viewModel.getFieldNotes(pokemon.id) }.collectAsState(initial = emptyList())
     var biography by remember(pokemon.id) { mutableStateOf<PokemonBiography?>(null) }
     var biographyExpanded by rememberSaveable(pokemon.id) { mutableStateOf(false) }
     var galleryOpen by rememberSaveable(pokemon.id) { mutableStateOf(false) }
-    val assets = LocalContext.current.assets
+    var hpTravelExpanded by rememberSaveable(pokemon.id) { mutableStateOf(false) }
+    var hpTravel by remember(pokemon.id) { mutableStateOf<HpTravelLookup?>(null) }
+    var hpTravelFailed by remember(pokemon.id) { mutableStateOf(false) }
+    var hpTravelReturnId by rememberSaveable(pokemon.id) { mutableStateOf<String?>(null) }
+    fun openHpTravelEndpoint(endpoint: PokemonDetailNavItem.HpBarTravelEndpoint) {
+        hpTravelReturnId = endpoint.returnId
+        onOpenHpTravelSource(endpoint.point)
+    }
+    val context = LocalContext.current
+    LaunchedEffect(pokemon.id, pokemon.name, hpTravelExpanded) {
+        if (hpTravelExpanded && pokemon.id != DroidballDexEntry.ID) {
+            hpTravel = null
+            hpTravelFailed = false
+            try {
+                hpTravel = com.example.overdex.battle.history.BattleRecordStore(context.applicationContext)
+                    .hpTravelFor(pokemon.id, pokemon.name)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                hpTravelFailed = true
+                android.util.Log.w("POKEDEX_HP_TRAVEL", "Unable to read HP-bar travel", error)
+            }
+        }
+    }
+    val assets = context.assets
     val uriHandler = LocalUriHandler.current
     LaunchedEffect(viewModel, pokemon.id) { biography = viewModel.getBiography(pokemon.id) }
     val sections = biography?.sections.orEmpty()
@@ -101,7 +133,7 @@ fun PokemonDetailScreen(
     }
     val hasCry = pokemon.cryUrl.isNotBlank()
 
-    val navItems = remember(pokemon, fieldNotes, sections, biographyExpanded, gallery, biographySources) {
+    val navItems = remember(pokemon, fieldNotes, sections, biographyExpanded, gallery, biographySources, hpTravelExpanded, hpTravel) {
         val header = buildList {
             add(PokemonDetailNavItem.Back)
             if (hasCry) add(PokemonDetailNavItem.Audio)
@@ -136,6 +168,13 @@ fun PokemonDetailScreen(
                     biographySources.forEach { add(PokemonDetailNavItem.BiographySource(it)) }
                 }
             }
+            if (!isDroidball) {
+                add(PokemonDetailNavItem.HpBarTravel)
+                if (hpTravelExpanded) hpTravel?.profiles.orEmpty().sortedBy { it.key.side != "PLAYER" }.forEach {
+                    add(PokemonDetailNavItem.HpBarTravelEndpoint(it.key, true, it.high))
+                    add(PokemonDetailNavItem.HpBarTravelEndpoint(it.key, false, it.low))
+                }
+            }
             fieldNotes.forEach { add(PokemonDetailNavItem.FieldNoteItem(it)) }
         }
         
@@ -149,6 +188,8 @@ fun PokemonDetailScreen(
             when (val item = navItems.getOrNull(index)) {
                 PokemonDetailNavItem.Back -> onBackClick()
                 PokemonDetailNavItem.Artwork -> if (hasCry) onPlayCry(pokemon.cryUrl)
+                PokemonDetailNavItem.HpBarTravel -> hpTravelExpanded = !hpTravelExpanded
+                is PokemonDetailNavItem.HpBarTravelEndpoint -> openHpTravelEndpoint(item)
                 PokemonDetailNavItem.Biography -> biographyExpanded = !biographyExpanded
                 is PokemonDetailNavItem.BiographyTopic -> Unit
                 PokemonDetailNavItem.BiographyGallery -> galleryOpen = true
@@ -166,22 +207,35 @@ fun PokemonDetailScreen(
         }
     )
 
-    val biographyAction = when (navItems.getOrNull(nav.selectedIndex)) {
+    val detailAction = when (val item = navItems.getOrNull(nav.selectedIndex)) {
+        PokemonDetailNavItem.HpBarTravel -> if (hpTravelExpanded) "Close HP bar travel" else "Open HP bar travel"
+        is PokemonDetailNavItem.HpBarTravelEndpoint -> if (item.highest) "Replay highest" else "Replay lowest"
         PokemonDetailNavItem.Biography -> if (biographyExpanded) "Close biography" else "Open biography"
         PokemonDetailNavItem.BiographyGallery -> "View sprites"
         is PokemonDetailNavItem.BiographySource -> "Open source"
         else -> null
     }
-    val biographyLcd: (@Composable () -> Unit)? = if (biographyAction == null) null else {
+    val detailLcd: (@Composable () -> Unit)? = if (detailAction == null) null else {
         {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                TextButton(onClick = { nav.activate() }) { Text(biographyAction, color = TerminalGreen) }
+                TextButton(onClick = { nav.activate() }) { Text(detailAction, color = TerminalGreen) }
             }
         }
     }
 
     val requesters = remember(navItems) {
         navItems.associateWith { BringIntoViewRequester() }
+    }
+    LaunchedEffect(hpTravel, hpTravelFailed, navItems) {
+        val returnId = hpTravelReturnId ?: return@LaunchedEffect
+        if (hpTravel == null && !hpTravelFailed) return@LaunchedEffect
+        val target = navItems.indexOfFirst { (it as? PokemonDetailNavItem.HpBarTravelEndpoint)?.returnId == returnId }
+            .takeIf { it >= 0 } ?: navItems.indexOf(PokemonDetailNavItem.HpBarTravel)
+        if (target >= 0) {
+            nav.setIndex(target)
+            requesters[navItems[target]]?.bringIntoView()
+        }
+        hpTravelReturnId = null
     }
     val openedBiographyRequester = remember { BringIntoViewRequester() }
     LaunchedEffect(hasBiography, biographyExpanded) {
@@ -207,7 +261,7 @@ fun PokemonDetailScreen(
         onLaunchProbe = onLaunchProbe,
         onLaunchObservatory = onLaunchObservatory,
         isBinderMode = isBinderMode,
-        lcdContent = biographyLcd,
+        lcdContent = detailLcd,
         viewModel = viewModel
     ) { _ ->
         Column(
@@ -550,6 +604,21 @@ fun PokemonDetailScreen(
                                 modifier = Modifier.bringIntoViewRequester(requesters.getValue(source)))
                         }
                     }
+                }
+            }
+
+            if (!isDroidball) {
+                val item = PokemonDetailNavItem.HpBarTravel
+                Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BiographyRow("HP bar travel", navItems.getOrNull(nav.selectedIndex) == item,
+                        onClick = { hpTravelExpanded = !hpTravelExpanded },
+                        modifier = Modifier.bringIntoViewRequester(requesters.getValue(item)), expanded = hpTravelExpanded)
+                    if (hpTravelExpanded) PokemonHpTravelSection(
+                        hpTravel, hpTravelFailed,
+                        selectedEndpoint = navItems.getOrNull(nav.selectedIndex) as? PokemonDetailNavItem.HpBarTravelEndpoint,
+                        focus = { Modifier.bringIntoViewRequester(requesters.getValue(it)) },
+                        onOpen = ::openHpTravelEndpoint,
+                    )
                 }
             }
 
