@@ -508,6 +508,51 @@ class TeamResourceSnapshotGateTest {
         assertTrue(crops.none(gate::isEnabled))
     }
 
+    @Test fun `accepted incoming cue wakes only defender before typed delivery and impact independently rearms it`() {
+        val gate = gate()
+        gate.observe(article(MatchStarted, now))
+        resolveAll(gate)
+
+        val captured = now + SECOND
+        now = captured + 4_411_000_000L // Dec 5: OCR had finished well before typed receipt.
+        val accepted = AcceptedChargeCaptureCue(AcceptedChargeCaptureCueKind.ATTACK_INCOMING, "cue", captured, now, 0L)
+        gate.acceptChargePreparation(accepted)
+        assertTrue(gate.acceptsFrame(playerShields, now))
+        assertFalse(gate.acceptsFrame(playerShields, now - 1))
+        assertFalse(gate.isEnabled(opponentShields))
+        assertFalse(gate.isEnabled(playerBalls))
+        assertFalse(gate.isEnabled(opponentBalls))
+
+        // A pre-choice reading may close the first window. The duplicate typed
+        // warning must not create a second one; the independent impact still can.
+        now += 200_000_000L
+        gate.measured(playerShields, now)
+        gate.observe(article(AttackIncoming, captured))
+        assertFalse(gate.isEnabled(playerShields))
+        now = captured + 8 * SECOND
+        gate.observe(article(ChargeMoveUsedAnnounced, now))
+        assertTrue(gate.isEnabled(playerShields))
+        assertFalse(gate.isEnabled(opponentShields))
+        now += SECOND
+        gate.observeMatchEnded(now)
+        gate.acceptChargePreparation(accepted.copy(capturedAtNanos = now, recognizedAtNanos = now))
+        assertTrue(crops.none(gate::isEnabled))
+    }
+
+    @Test fun `accepted Get Ready schedules an opponent shield crop but a grade schedules none`() {
+        val gate = gate()
+        gate.observe(article(MatchStarted, now))
+        resolveAll(gate)
+        now += SECOND
+        val ready = AcceptedChargeCaptureCue(AcceptedChargeCaptureCueKind.GET_READY, "cue", now, now, 0L)
+        gate.acceptChargePreparation(ready.copy(kind = AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS))
+        assertTrue(crops.none(gate::isEnabled))
+        gate.acceptChargePreparation(ready)
+        assertTrue(gate.isEnabled(opponentShields))
+        assertFalse(gate.isEnabled(playerShields))
+        assertFalse(gate.isEnabled(opponentBalls))
+    }
+
     @Test fun `recorded long and near deadline charge delays receive full windows for fresh confirmation frames`() {
         for (lag in listOf(5_301_000_000L, 6 * SECOND, 10 * SECOND, 2_429_000_000L, 2_926_000_000L)) {
             now = 10 * SECOND

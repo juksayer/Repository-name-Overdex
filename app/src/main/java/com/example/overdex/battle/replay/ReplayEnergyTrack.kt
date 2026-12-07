@@ -95,6 +95,11 @@ internal class ReplayEnergyTrack(
         }
     }.sortedBy { it.at }
 
+    /** History must not turn an empty energy ledger into an observed zero. */
+    fun supportedStateAt(side: String, species: String, cursor: Long): ReplayEnergyState? =
+        if (entries.any { it.at <= cursor && it.side == side && key(it.species) == key(species) &&
+                !it.faint && (it.gain > 0 || it.spend > 0) }) stateAt(side, species, cursor) else null
+
     /** Null means the evidence cannot narrow the balance beyond 0–100. */
     fun stateAt(side: String, species: String, cursor: Long): ReplayEnergyState? {
         var minimum = 0

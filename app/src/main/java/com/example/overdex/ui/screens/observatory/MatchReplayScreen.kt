@@ -1264,7 +1264,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val opponentSlotInset = maxWidth / 4 - opponentX
                 val spriteSize = minOf(149.5.dp, maxWidth * .40f)
                 val playerSpriteSize = spriteSize * 1.27f
-                val opponentSpriteSize = spriteSize * .90f
+                val opponentSpriteSize = spriteSize * (.90f * .925f)
                 val healthBarWidth = maxWidth * .33f
                 if (arena != null) ReplayArenaBackdrop(arena, Modifier.fillMaxSize())
                 else ReplayArenaGround(Modifier.fillMaxSize(), maxWidth, maxHeight, travelHalfWidth, playerSpriteSize, opponentSpriteSize)
@@ -1694,7 +1694,10 @@ internal fun ReplayCombatantSlot(
             }
             var visibleTop by remember(spriteUrl) { mutableFloatStateOf(0f) }
             val spriteRequest = remember(context, spriteUrl) {
-                ImageRequest.Builder(context).data(spriteUrl).allowHardware(false).build()
+                ImageRequest.Builder(context).data(spriteUrl).allowHardware(false)
+                    .size(coil.size.Size.ORIGINAL)
+                    .transformations(ReplaySpriteSmoothing)
+                    .build()
             }
             AsyncImage(
                 model = spriteRequest,

@@ -364,6 +364,7 @@ class AcceptedChargeCapturePreparationTest {
         }
         handoff.attach(AcceptedChargeCaptureConsumer.HUD) { calls += AcceptedChargeCaptureConsumer.HUD }
         handoff.attach(AcceptedChargeCaptureConsumer.QTE_GLYPH) { calls += AcceptedChargeCaptureConsumer.QTE_GLYPH }
+        handoff.attach(AcceptedChargeCaptureConsumer.TEAM_RESOURCES) { calls += AcceptedChargeCaptureConsumer.TEAM_RESOURCES }
         val thrown = runCatching { offer(handoff, crop("ready", 10), "Get Ready") }.exceptionOrNull()
         assertEquals(AcceptedChargeCaptureConsumer.entries.toList(), calls)
         assertSame(first, thrown)

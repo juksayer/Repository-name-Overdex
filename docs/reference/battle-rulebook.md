@@ -382,6 +382,17 @@ bounded confirmation tail; cue identity/order remains source-timed. Replacement-
 timer assignments have source-time hard deadlines. None of these scheduling
 choices changes when the underlying battle event happened.
 
+### Player bench HP ownership
+
+If two source-timed images in the same bench-card assignment show a native card
+with the same exact CP and that CP uniquely matches a member of the selected
+three-card roster, record the HP under that owned Pokémon and cite both images
+and the roster entry. The screen row records where the card appeared. Legacy
+row-only observations and cards with unresolved ownership cannot establish that
+a particular Pokémon survived. A verified positive bench reading after a 3-to-2
+ball drop can exclude its owner from that loss when the team still has two balls.
+It supplies no active appearance, damage tick, or individual faint time.
+
 ### Trainer-proposed Replay faint-time estimate
 
 When a faint is resolved but its frame is missing, the Replay KO marker shows the interval
@@ -2128,3 +2139,9 @@ survival. The partially unresolved orange reading is support, not a zero-HP
 measurement. The Dec 6 Moondrop 3:46 save separates the Rock Tomb release,
 orange trace, Hakamo-o's cry, and the clearing burst. Mimikyu's earlier living
 Disguise cry does not meet the departure rule.
+
+### Shield checks: cue, panel, and count (December 7)
+
+- Accepted charge-warning text may wake a bounded crop for the defending side before its typed report reaches the Timeline. A scheduling cue is not a block or a spend. Do not wake Poké Ball readers for that cue. Coalesce its later typed duplicate, but preserve the separate impact-triggered check. Two readable, independent badge frames still confirm a count.
+- On December 7's first Altaria Moonblast in the 7:39 Moondrop match, the existing impact region contains a Protect Shield pattern while the badge still reads two; the later badge reads one. The panel-shaped choice preview also matched on an earlier frame. Therefore a panel match without phase and side does not prove the player spent a shield. An unshielded Foul Play and the retained Mimikyu Disguise strips did not supply a qualifying panel in the sampled evidence. The Disguise strips do not establish full-frame detector accuracy.
+- Proposed follow-up: keep a badge observation and an independently supported spend estimate separate. Do not deduct twice for one charge, overwrite the badge count, or deduct for Disguise alone. If accepted required work has not resolved by Match End, keep its source-time reservation open through a bounded search of retained evidence. A finished search with no qualifying evidence can record “not observed”; an unavailable or interrupted reader is not a completed search and must not unlock Replay. The durable reservations and spend-ledger reconciliation are not implemented by the early crop wake.

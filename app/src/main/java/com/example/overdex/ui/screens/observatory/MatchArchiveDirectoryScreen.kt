@@ -9,6 +9,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
@@ -28,6 +31,10 @@ import androidx.compose.ui.unit.sp
 import com.example.overdex.battle.archive.ArchiveDirectoryManager
 import com.example.overdex.battle.archive.summarize
 import com.example.overdex.battle.history.BattleRecordStore
+import com.example.overdex.battle.replay.MatchHistoryFinish
+import com.example.overdex.battle.replay.MatchReplayModel
+import com.example.overdex.model.OwnedPokemon
+import com.example.overdex.model.Pokemon
 import com.example.overdex.ui.components.TerminalHeader
 import com.example.overdex.ui.components.TerminalPathIndicator
 import com.example.overdex.ui.components.TerminalScreen
@@ -60,6 +67,9 @@ fun MatchArchiveDirectoryScreen(
     replaySelection: Boolean = false,
     onLeft: (() -> Unit) -> Unit = {},
     onRight: (() -> Unit) -> Unit = {},
+    ownedPokemon: List<OwnedPokemon> = emptyList(),
+    speciesByName: suspend (String) -> Pokemon? = { null },
+    speciesById: suspend (Int) -> Pokemon? = { null },
 ) {
     val title = if (replaySelection) "MATCH REPLAY" else "MATCH HISTORY"
     val context = LocalContext.current
@@ -71,7 +81,13 @@ fun MatchArchiveDirectoryScreen(
     var initialLoading by remember { mutableStateOf(true) }
     var matches by remember { mutableStateOf(emptyList<MatchHistoryItem>()) }
     val listState = rememberLazyListState()
-    var backFocused by rememberSaveable { mutableStateOf(false) }
+    var action by rememberSaveable { mutableStateOf("open") }
+    var showTrends by rememberSaveable { mutableStateOf(false) }
+    var trendLimit by rememberSaveable { mutableIntStateOf(10) }
+    val trendScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val trendScrollStep = with(LocalDensity.current) { 80.dp.toPx() }
+    val finishes = remember { mutableStateMapOf<MatchHistoryItem, MatchHistoryFinish?>() }
     val latestBack by rememberUpdatedState(onBack)
     val latestOpen by rememberUpdatedState(onOpenArchive)
 
@@ -109,7 +125,7 @@ fun MatchArchiveDirectoryScreen(
                     if (uri in items) continue
                     val item = withContext(Dispatchers.IO) {
                         try {
-                            MatchHistoryItem(uri, entry.name, reader.readArchive(entry.uri).summarize())
+                            MatchHistoryItem(uri, entry.name, reader.readArchive(entry.uri).summarize(), revision = entry.lastModified to entry.byteCount)
                         } catch (error: Exception) {
                             if (error is CancellationException) throw error
                             MatchHistoryItem(uri, entry.name, null, error.message ?: "This recording could not be read.")
@@ -134,6 +150,41 @@ fun MatchArchiveDirectoryScreen(
     val selectedEntry = matches.getOrNull(selectedIndex)
     val busy = isLoading || initialLoading
     val canOpen = !busy && selectedEntry != null && (!replaySelection || selectedEntry.readError == null)
+    val samples = remember(matches, trendLimit) { matches.filter { it.summary != null }.take(trendLimit).asReversed() }
+    val targets = if (showTrends) samples else listOfNotNull(selectedEntry)
+    if (!replaySelection) LaunchedEffect(targets) {
+        if (!showTrends) delay(120L)
+        for (entry in targets) {
+            if (entry in finishes || entry.summary?.result == null) continue
+            finishes[entry] = withContext(Dispatchers.IO) {
+                try { MatchReplayModel(reader.readArchive(Uri.parse(entry.sourceUri))).historyFinish() }
+                catch (error: CancellationException) { throw error }
+                catch (_: Exception) { null }
+            }
+        }
+        if (finishes.size > 80) finishes.keys.toList().filterNot(targets::contains).take(finishes.size - 80)
+            .forEach { finishes.remove(it) }
+    }
+    val observedOpponent = remember(matches, showTrends) {
+        if (showTrends) mostSeenOpponent(matches.mapNotNull { it.summary }) else null
+    }
+    val latestTeam = samples.lastOrNull()?.summary
+    var pivot by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(observedOpponent, latestTeam, ownedPokemon) {
+        pivot = null
+        if (observedOpponent != null && latestTeam != null && ownedPokemon.isNotEmpty()) {
+            pivot = withContext(Dispatchers.IO) {
+                historyPivot(observedOpponent.name, latestTeam.observedLeague, latestTeam.player.species,
+                    ownedPokemon, speciesByName, speciesById)
+            }
+        }
+    }
+    fun toggleTrends() {
+        showTrends = !showTrends
+        action = "open"
+    }
+    fun closeOrBack() { if (showTrends) toggleTrends() else latestBack() }
+    fun changeWindow(by: Int) { trendLimit = (trendLimit + by).coerceIn(5, 25) }
     fun dateLabel(entry: MatchHistoryItem): String = entry.summary?.recordedAt?.let {
         SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(it))
     } ?: "Date unavailable"
@@ -163,7 +214,7 @@ fun MatchArchiveDirectoryScreen(
         onLcdUpdate(selectedEntry?.let(::dateLabel) ?: title,
             errorMessage ?: if (busy) "READING SAVED MATCHES…" else selectedEntry?.resultLabel ?: "NO SAVED MATCHES")
     }
-    BackHandler { latestBack() }
+    BackHandler { closeOrBack() }
     fun moveMatch(delta: Int) {
         if (busy || matches.isEmpty()) return
         val next = matches.getOrNull((selectedIndex + delta).coerceIn(0, matches.lastIndex)) ?: return
@@ -171,28 +222,52 @@ fun MatchArchiveDirectoryScreen(
         selectedUri = next.sourceUri
         selectedMatchId = next.summary?.matchId
         errorMessage = null
-        backFocused = false
+        action = "open"
     }
 
     SideEffect {
-        onUp { moveMatch(-1) }
-        onDown { moveMatch(1) }
-        onLeft { if (canOpen) backFocused = false }
-        onRight { backFocused = true }
-        onA { if (backFocused) latestBack() else openSelected() }
-        onB { latestBack() }
+        onUp { if (showTrends) scope.launch { trendScroll.animateScrollBy(-trendScrollStep) } else moveMatch(-1) }
+        onDown { if (showTrends) scope.launch { trendScroll.animateScrollBy(trendScrollStep) } else moveMatch(1) }
+        onLeft {
+            if (showTrends) changeWindow(-5)
+            else if (action == "back") action = "open"
+            else if (!replaySelection && matches.isNotEmpty()) action = "trends"
+        }
+        onRight {
+            if (showTrends) changeWindow(5)
+            else action = if (action == "trends") "open" else "back"
+        }
+        onA {
+            when {
+                showTrends -> toggleTrends()
+                action == "back" -> latestBack()
+                action == "trends" -> toggleTrends()
+                else -> openSelected()
+            }
+        }
+        onB { closeOrBack() }
     }
 
     PublishMatchLcd(onLcdContentUpdate) {
-        EventRail(
-            entries = listOf(
-                EventRailEntry("open", if (replaySelection) "Play match" else "OPEN SUMMARY",
-                    EventRailMarker.Replay, enabled = canOpen, activate = ::openSelected),
-                EventRailEntry("back", if (replaySelection) "Back" else "BACK",
-                    EventRailMarker.Article, activate = { latestBack() }),
-            ),
-            selection = if (backFocused) "back" else "open".takeIf { canOpen },
-        )
+        if (showTrends) {
+            EventRail(entries = listOf(
+                EventRailEntry("fewer", "−5 matches", EventRailMarker.Article, enabled = trendLimit > 5, activate = { changeWindow(-5) }),
+                EventRailEntry("open", "MATCH LIST", EventRailMarker.Article, activate = ::toggleTrends),
+                EventRailEntry("more", "+5 matches", EventRailMarker.Article, enabled = trendLimit < 25, activate = { changeWindow(5) }),
+            ), selection = "open")
+        } else {
+            EventRail(
+                entries = buildList {
+                    if (!replaySelection && matches.isNotEmpty()) add(
+                        EventRailEntry("trends", "TRENDS", EventRailMarker.Article, activate = ::toggleTrends))
+                    add(EventRailEntry("open", if (replaySelection) "Play match" else "OPEN SUMMARY",
+                        EventRailMarker.Replay, enabled = canOpen, activate = ::openSelected))
+                    add(EventRailEntry("back", if (replaySelection) "Back" else "BACK",
+                        EventRailMarker.Article, activate = { latestBack() }))
+                },
+                selection = action.takeIf { it != "open" || canOpen },
+            )
+        }
     }
 
     TerminalScreen {
@@ -201,7 +276,10 @@ fun MatchArchiveDirectoryScreen(
             TerminalHeader(text = title)
             TerminalText("SAVED MATCHES · NEWEST FIRST", color = TerminalPurple, fontSize = 11.sp)
             Spacer(Modifier.height(6.dp))
-            if (matches.isEmpty()) {
+            if (showTrends) {
+                MatchHistoryTrends(samples.map { finishes[it] }, samples.mapNotNull { it.summary }, observedOpponent, pivot,
+                    samples.any { it.summary?.result != null && it !in finishes }, trendScroll, Modifier.weight(1f).fillMaxWidth())
+            } else if (matches.isEmpty()) {
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (initialLoading) CircularProgressIndicator(color = TerminalGreen)
                     else TerminalText("No saved matches yet.", color = Color.Gray)
@@ -222,6 +300,13 @@ fun MatchArchiveDirectoryScreen(
                             TerminalText(entry.resultLabel, color = TerminalPurple, fontSize = 12.sp)
                             TerminalText("YOU: ${teamLabel(entry.summary?.player?.species)}", fontSize = 12.sp)
                             TerminalText("OPPONENT: ${teamLabel(entry.summary?.opponent?.species)}", fontSize = 12.sp)
+                            if (isSelected && !replaySelection && entry.summary != null) {
+                                val finish = finishes[entry]
+                                TerminalText("ENERGY LEFT · ESTIMATE", color = TerminalPurple, fontSize = 10.sp)
+                                if (finish != null) HistoryEnergyRow(finish)
+                                else TerminalText(if (entry.summary.result != null && entry !in finishes)
+                                    "Reading saved evidence…" else "Not observed", fontSize = 10.sp)
+                            }
                             if (entry.summary == null) TerminalText(entry.archiveName, color = TerminalDimGreen, fontSize = 10.sp)
                         }
                     }
@@ -235,7 +320,7 @@ fun MatchArchiveDirectoryScreen(
             errorMessage?.takeIf { it != selectedEntry?.readError }
                 ?.let { TerminalText(it, color = Color.Red, fontSize = 11.sp) }
             Spacer(Modifier.height(6.dp))
-            TerminalText(if (busy) "READING SAVED MATCHES…" else "↑/↓ MATCH   ←/→ ACTION   A SELECT   B BACK",
+            TerminalText(if (busy) "READING SAVED MATCHES…" else if (showTrends) "↑/↓ SCROLL   ←/→ WINDOW   A/B MATCH LIST" else "↑/↓ MATCH   ←/→ ACTION   A SELECT   B BACK",
                 color = TerminalDimGreen, fontSize = 11.sp)
         }
     }

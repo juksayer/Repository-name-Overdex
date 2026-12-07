@@ -91,6 +91,28 @@ class MatchHistoryNavigationDeviceTest {
         root.deleteRecursively()
     }
 
+    @Test fun trendsWindowAndBackPreserveSelectedMatch() {
+        repeat(6) { index ->
+            val at = 1_700_000_000_000L + index * 86_400_000L
+            save("trends-$index.odxmatch.zip", archive("trends-$index", at, "LOSS", "Bulbasaur", 1), at)
+        }
+        compose.setContent { if (showContent.value) NavigationHarness(competingLiveSource()) }
+        awaitText("DIRECTORY")
+        press { a() }
+        awaitRow("trends-5")
+        press { left() }
+        compose.onNodeWithText("TRENDS").assertIsSelected()
+        press { a() }
+        awaitText("6 RECENT MATCHES · OLD → NEW")
+        press { left() }
+        awaitText("5 RECENT MATCHES · OLD → NEW")
+        press { right() }
+        awaitText("6 RECENT MATCHES · OLD → NEW")
+        press { b() }
+        awaitRow("trends-5")
+        compose.onNodeWithTag("match-history-row-trends-5").assertIsSelected()
+    }
+
     @Test fun olderHistorySelectionOwnsItsSummaryAndReplayAndSurvivesReturning() {
         val old = archive("older-loss", 1_700_000_000_000L, "LOSS", "Bulbasaur", 1)
         val recent = archive("newer-win", 1_700_086_400_000L, "WIN", "Charmander", 4)

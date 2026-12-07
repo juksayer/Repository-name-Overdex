@@ -3,6 +3,7 @@ package com.example.overdex.battle.replay
 import com.example.overdex.battle.inference.DepartureCryFaint
 import com.example.overdex.battle.inference.LegalChargedMoveTextResolver
 import com.example.overdex.battle.inference.isRevisableVisualFaint
+import com.example.overdex.battle.archive.ArchivedPlayerBenchHpMeasured
 import com.example.overdex.battle.archive.ArchivedSpeciesCheckMeasured
 import com.example.overdex.battle.archive.ArchivedCompleteHpBarObserved
 import com.example.overdex.battle.observation.BattleCropContracts
@@ -1615,6 +1616,86 @@ class MatchReplayModel(
         return replayHapticEvents.filter { event ->
             event.atNanos > fromExclusiveNanos && event.atNanos <= toInclusiveNanos
         }
+    }
+
+    /**
+     * A metadata-only estimate. This never opens Replay or runs its media readers.
+     * No result means no terminal snapshot, even if the recording has a last frame.
+     */
+    internal fun historyFinish(): MatchHistoryFinish? {
+        val result = (matchResult?.payload as? ArchivedMatchEnded)?.result
+        if (result !in setOf("WIN", "LOSS", "DRAW")) return null
+        val end = matchEndNanos ?: return null
+        val start = matchStartNanos ?: battlePresentationStartNanos
+        if (end <= start) return null
+        val playerEnd = playerResourceTrack.stateAt(end)
+        val opponentEnd = opponentResourceTrack.stateAt(end)
+        val playerShieldReads = actionArticles.mapNotNull { article ->
+            (article.payload as? com.example.overdex.battle.archive.ArchivedPlayerShieldCountMeasured)
+                ?.takeIf { it.visibleCount in 0..2 }
+                ?.let { article.monotonicTimeNanos!! to it.visibleCount }
+        }
+        val settledShields = playerEnd.shields?.takeIf { count ->
+            val last = playerShieldReads.lastOrNull()
+            last != null && last.second == count && (count == 0 || actionArticles.none {
+                it.monotonicTimeNanos!! > last.first && (it.payload is ArchivedAttackIncoming ||
+                    (it.payload as? ArchivedChargedMoveEnergySpent)?.side == "OPPONENT")
+            })
+        }
+        fun side(side: String, resources: ReplayTeamResources): MatchHistoryFinishSide {
+            val identities = identityTrackFor(side)
+            val track = if (side == "PLAYER") playerHpTrack else opponentHpTrack
+            val faints = presentedKnockouts.filter { it.side == side && it.recordedAtNanos in start..end }
+            fun key(name: String) = name.uppercase(java.util.Locale.ROOT).filter(Char::isLetterOrDigit)
+            val lost = faints.mapTo(hashSetOf()) { key(it.speciesName) }
+            val appearances = identities.appearances().filter { it.atNanos <= end }
+            // A visibly counted ball can outlast a supported last-Pokémon departure.
+            // Reconcile only when three distinct losses are linked, not just because of a win.
+            val remaining = if (lost.size == 3) 0 else resources.pokeBalls
+            val current = identities.combatantAt(end)
+            val benchHp = if (side != "PLAYER") emptyMap() else actionArticles
+                .mapNotNull { article ->
+                    (article.payload as? ArchivedPlayerBenchHpMeasured)?.let { reading ->
+                        key(reading.speciesName) to (article.monotonicTimeNanos!! to reading.filledFraction)
+                    }
+                }.toMap()
+            val rosterIds = if (side != "PLAYER") emptyMap() else actionArticles
+                .mapNotNull { it.payload as? ArchivedPlayerTeamRosterSlotWitnessed }
+                .associate { key(it.speciesName) to it.speciesId }
+            val roster = buildList<Triple<String, Int?, Long?>> {
+                addAll(appearances.map { seen -> Triple(seen.speciesName, seen.speciesId, seen.atNanos) })
+                if (side == "PLAYER") latestArchivedPlayerRoster(actionArticles, end).forEach { seen ->
+                    if (none { key(it.first) == key(seen) }) add(Triple(seen, rosterIds[key(seen)], null))
+                }
+            }
+            val survivors = if (remaining == 0) emptyList() else roster
+                .groupBy { key(it.first) }.values.map { it.last() }
+                .filterNot { key(it.first) in lost }.mapNotNull { (name, id, entrance) ->
+                    val onField = current?.speciesName?.let(::key) == key(name)
+                    val next = entrance?.let(identities::nextAppearanceAfter)
+                    val at = if (onField) end else next?.minus(1)
+                    val measured = at?.let {
+                        track.stateAt(it, identities.hpAppearancesAt(it), false, start)
+                    }
+                    val losingSide = (side == "PLAYER" && result == "LOSS") || (side == "OPPONENT" && result == "WIN")
+                    // A nonzero badge can persist on the last defeated Pokémon. A stale
+                    // pre-hit bar cannot establish that the losing active survived.
+                    if (losingSide && (current == null || onField && measured?.currentHpConfirmed != true)) return@mapNotNull null
+                    val hp = measured?.takeIf { it.currentHpConfirmed }?.filledFraction
+                        ?: benchHp[key(name)]?.takeIf { !onField && it.first >= (next ?: start) }?.second
+                        ?: measured?.lastSeenFraction
+                    MatchHistorySurvivor(name, id, hp?.takeIf { it.isFinite() && it > 0f && it <= 1f },
+                        energyTrack.supportedStateAt(side, name, end))
+                }
+            return MatchHistoryFinishSide(remaining, resources.shields,
+                survivors.takeIf { remaining != null && it.size == remaining }.orEmpty())
+        }
+        val earlyEmpty = settledShields == 0 &&
+            playerResourceTrack.stateAt(start + (end - start) / 2).shields == 0
+        val laterCharge = actionArticles.any { it.payload is ArchivedAttackIncoming &&
+            (it.monotonicTimeNanos ?: 0L) > start + (end - start) / 2 }
+        return MatchHistoryFinish(side("PLAYER", playerEnd.copy(shields = settledShields)), side("OPPONENT", opponentEnd),
+            earlyEmpty && laterCharge)
     }
 
     fun sceneAt(monotonicTimeNanos: Long): ReplayScene {

@@ -12,6 +12,7 @@ data class MatchSummary(
     val opponent: MatchSideSummary,
     val resultMusic: String?,
     val playerInformation: List<ArchivedPlayerBattleInformationChecked> = emptyList(),
+    val observedLeague: String? = null,
 )
 
 data class MatchSideSummary(
@@ -43,7 +44,7 @@ fun MatchArchive.summarize(): MatchSummary {
             (start == null || elapsed(start, it) >= 0) && (end == null || elapsed(it, end) >= 0)
         }.mapNotNull { it.payload as? ArchivedActivePokemonFaintedWitnessed }
     fun side(side: String): MatchSideSummary {
-        val identities = records.mapNotNull { it.payload as? ArchivedActivePokemonSpeciesWitnessed }
+        val identities = (if (side == "OPPONENT") battle else records).mapNotNull { it.payload as? ArchivedActivePokemonSpeciesWitnessed }
             .filter { it.side == side }.distinctBy { it.speciesId?.toString() ?: it.speciesName.lowercase() }
         val uses = battle.mapNotNull { it.payload as? ArchivedFastMoveUseObserved }
             .filter { it.attackingSide == side }.distinctBy { it.useId }
@@ -81,5 +82,6 @@ fun MatchArchive.summarize(): MatchSummary {
             music != null -> "${music.theme.lowercase().replaceFirstChar(Char::uppercase)} music heard; result unconfirmed"
             else -> null
         }, records.mapNotNull { it.payload as? ArchivedPlayerBattleInformationChecked }
-            .associateBy { it.speciesName to it.field }.values.toList())
+            .associateBy { it.speciesName to it.field }.values.toList(),
+        records.mapNotNull { (it.payload as? ArchivedTeamSelectLeagueWitnessed)?.league }.distinct().singleOrNull())
 }

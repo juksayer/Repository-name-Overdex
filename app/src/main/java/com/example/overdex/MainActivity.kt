@@ -1764,6 +1764,10 @@ fun PokedexApp(
             listOf("match_archive_directory", "match_replay_directory").forEach { directoryRoute ->
                 composable(directoryRoute) {
                     val replaySelection = directoryRoute == "match_replay_directory"
+                    val ownedHistoryCards = if (replaySelection) emptyList() else {
+                        val collection: MyCollectionViewModel = viewModel()
+                        collection.ownedPokemon.collectAsState().value
+                    }
                     var upHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                     var downHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
                     var leftHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1804,6 +1808,9 @@ fun PokedexApp(
                                 navController.navigate("$route?archiveUri=$encodedUri") { launchSingleTop = true }
                             },
                             replaySelection = replaySelection,
+                            ownedPokemon = ownedHistoryCards,
+                            speciesByName = viewModel::getPokemonByName,
+                            speciesById = viewModel::getPokemonById,
                             isLoading = archiveLoadInProgress.value,
                             onUp = { upHandler = it },
                             onDown = { downHandler = it },

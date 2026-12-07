@@ -19,7 +19,7 @@ import com.example.overdex.battle.custody.RawTestimony
 import com.example.overdex.battle.custody.VsScreenWitnessed
 import com.example.overdex.battle.custody.GetReadyWitnessed
 import com.example.overdex.battle.custody.ChargeMoveUsedAnnounced
-import com.example.overdex.battle.custody.PlayerInactiveHpBarMeasured
+import com.example.overdex.battle.custody.PlayerBenchHpMeasured
 import com.example.overdex.battle.custody.PlayerInactiveSpeciesSpriteFingerprintMeasured
 import com.example.overdex.data.BattleCalibration
 import com.example.overdex.model.AnchorRegion
@@ -536,7 +536,12 @@ object BattleWitnessContracts {
     val playerInactiveUpperHpBar = BattleWitnessContract(
         witnessId = "PLAYER_INACTIVE_UPPER_HP_BAR_WITNESS",
         crop = BattleCropContracts.playerInactiveUpperHpBar,
-        testimonyType = PlayerInactiveHpBarMeasured::class
+        testimonyType = PlayerBenchHpMeasured::class
+    )
+    val playerInactiveLowerHpBar = BattleWitnessContract(
+        witnessId = "PLAYER_INACTIVE_LOWER_HP_BAR_WITNESS",
+        crop = BattleCropContracts.playerInactiveLowerHpBar,
+        testimonyType = PlayerBenchHpMeasured::class
     )
     val playerInactiveUpperSpeciesSprite = BattleWitnessContract(
         witnessId = "PLAYER_INACTIVE_UPPER_SPECIES_SPRITE_WITNESS",

@@ -78,6 +78,8 @@ class TeamResourceSnapshotGate(
     override val name = "Team Resource Snapshot Gate"
     override val managesAvailability = true
     private var scope: CoroutineScope? = null
+    private var detachPreparation: (() -> Unit)? = null
+    private var preparationGeneration = 0L
     private val assignments = BoundedCaptureAssignments(cropNames, now)
     private var opponentBallCount: Int? = null
     private var chargeDefender: Pair<ActivePokemonSide, Long>? = null
@@ -219,6 +221,25 @@ class TeamResourceSnapshotGate(
         if (afterFraction == 0f) observeActiveHp(damagedSide, afterFraction, observedAt)
     }
 
+    /** The accepted cue wakes capture only. It never supplies a number or a spend. */
+    @Synchronized internal fun acceptChargePreparation(cue: AcceptedChargeCaptureCue) {
+        val defender = when (cue.kind) {
+            AcceptedChargeCaptureCueKind.ATTACK_INCOMING -> ActivePokemonSide.PLAYER
+            AcceptedChargeCaptureCueKind.GET_READY -> ActivePokemonSide.OPPONENT
+            AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS -> return
+        }
+        if (cue.recognizedAtNanos < cue.capturedAtNanos || cue.recognizedAtNanos > now()) return
+        observeChargePreparation(defender, cue.capturedAtNanos)
+    }
+
+    private fun observeChargePreparation(defender: ActivePokemonSide, at: Long) {
+        if (ended || at < attemptFrom || at > now() ||
+            at <= (lastImpactAt ?: Long.MIN_VALUE) ||
+            at <= (chargeDefender?.second ?: Long.MIN_VALUE)) return
+        chargeDefender = defender to at
+        requestSnapshot(setOf(shieldCrop(defender)), at)
+    }
+
     private fun observeChargeImpact(at: Long, namedDefender: ActivePokemonSide? = null) {
         val previous = lastImpactAt
         if (previous != null && (at < previous || (at == previous && namedDefender == null))) return
@@ -249,12 +270,8 @@ class TeamResourceSnapshotGate(
                             requestMissingBaseline(cropNames, at)
                         }
                     }
-                    GetReadyWitnessed, AttackIncoming -> {
-                        if (at <= (lastImpactAt ?: Long.MIN_VALUE)) return
-                        val defender = if (payload == GetReadyWitnessed) ActivePokemonSide.OPPONENT else ActivePokemonSide.PLAYER
-                        if (at >= (chargeDefender?.second ?: Long.MIN_VALUE)) chargeDefender = defender to at
-                        requestSnapshot(setOf(shieldCrop(defender)), at)
-                    }
+                    GetReadyWitnessed, AttackIncoming -> observeChargePreparation(
+                        if (payload == GetReadyWitnessed) ActivePokemonSide.OPPONENT else ActivePokemonSide.PLAYER, at)
                     ChargeMoveUsedAnnounced -> observeChargeImpact(at)
                     is ChargedMoveEnergySpent -> observeChargeImpact(at, when (payload.side) {
                         ActivePokemonSide.PLAYER -> ActivePokemonSide.OPPONENT
@@ -322,14 +339,23 @@ class TeamResourceSnapshotGate(
             }
         }
     }
-    override fun start(match: Match) {
+    @Synchronized override fun start(match: Match) {
         if (scope != null) return
-        synchronized(this) { reset(Long.MIN_VALUE) }
+        reset(Long.MIN_VALUE)
+        val generation = ++preparationGeneration
+        detachPreparation = match.acceptedChargeCapturePreparation.attach(AcceptedChargeCaptureConsumer.TEAM_RESOURCES) { cue ->
+            synchronized(this) {
+                if (generation == preparationGeneration) acceptChargePreparation(cue)
+            }
+        }
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { gateScope ->
             gateScope.launch(start = CoroutineStart.UNDISPATCHED) { match.articles.collect(::observe) }
         }
     }
-    override fun stop() {
+    @Synchronized override fun stop() {
+        preparationGeneration++
+        detachPreparation?.invoke()
+        detachPreparation = null
         scope?.cancel("Resource snapshot gate stopped"); scope = null
         observeMatchEnded()
     }

@@ -8,6 +8,7 @@ internal data class MatchHistoryItem(
     val archiveName: String,
     val summary: MatchSummary?,
     val readError: String? = null,
+    val revision: Pair<Long, Long>? = null,
 ) {
     val resultLabel: String
         get() = if (readError != null) "UNREADABLE RECORDING"
