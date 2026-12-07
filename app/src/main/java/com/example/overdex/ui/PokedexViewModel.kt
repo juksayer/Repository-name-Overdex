@@ -144,6 +144,7 @@ import com.example.overdex.model.observation.ObservationSessionState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Job
@@ -285,6 +286,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
     private val archiveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val archiveMutex = Mutex()
     private var activeCheckpointJob: Job? = null
+    private val retainedMatchCheckpoints = java.util.concurrent.ConcurrentHashMap<MatchId, Job>()
     /** A Match record is retained once, whether it ends by a result or capture stops early. */
     private val retainedMatchIds = Collections.synchronizedSet(mutableSetOf<String>())
     // Accessed on the UI collector; only waiting refresh jobs are cancelled, never a write.
@@ -743,7 +745,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                         listOf(RecentMatchResult(match.matchId, article.perceivedAt, outcome.result)),
                     )
                     retainAndArchiveMatch(match, "result witnessed",
-                        awaitAcceptedEvidence = true, releaseAfterArchive = false)
+                        awaitAcceptedEvidence = true, releaseAfterArchive = false, resultWitnessed = true)
                 }
                 // Result OCR can beat a retained finishing banner/QTE crop or
                 // result music through recognition. Refresh this same ledger
@@ -790,11 +792,11 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         val calibrationManager = CalibrationManager(getApplication())
         val calibration = calibrationManager.load()
         val customCrops = com.example.overdex.data.CustomBattleCropManager.from(getApplication()).load()
-        observationDispatcher.register(FinalHitRecording(input, calibration, cropArtifactStore) {
+        val audioArtifactStore = FileAudioArtifactStore(getApplication<Application>().filesDir)
+        observationDispatcher.register(FinalHitRecording(input, calibration, cropArtifactStore, audioArtifactStore) {
             battleEvidenceLive() && session.phase.value ==
                 com.example.overdex.battle.observation.DroidballSessionPhase.BATTLE_ACTIVE
         })
-        val audioArtifactStore = FileAudioArtifactStore(getApplication<Application>().filesDir)
         // Brief battle phenomena need a dense sampling lane; stable panels use
         // the default five-fps cadence to leave capture capacity for them.
         val transientIntervalNanos = 33_333_333L // 30 fps
@@ -1456,7 +1458,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     contract = contract,
                     artifactStore = cropArtifactStore,
                     isEnabled = { battleEvidenceLive() && inactiveBenchSnapshotGate.isEnabled(contract.crop.cropName) },
-                    captureIntervalNanos = 0L,
+                    captureIntervalNanos = 200_000_000L,
                     captureDispatcher = auxiliaryCaptureDispatcher,
                     observerId = ObserverId(contract.witnessId, ObserverSource.SCREEN_CAPTURE),
                     name = name,
@@ -1497,8 +1499,8 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                 name = "Switch Lockout Timer Capture"
             )
         )
-        observationDispatcher.register(PersistedPlayerInactiveHpBarWitness.upper(cropArtifactStore))
-        observationDispatcher.register(PersistedPlayerInactiveHpBarWitness.lower(cropArtifactStore))
+        observationDispatcher.register(PersistedPlayerInactiveHpBarWitness.upper(cropArtifactStore, inactiveBenchSnapshotGate::acceptsFrame))
+        observationDispatcher.register(PersistedPlayerInactiveHpBarWitness.lower(cropArtifactStore, inactiveBenchSnapshotGate::acceptsFrame))
         observationDispatcher.register(PersistedPlayerInactiveSpeciesSpriteWitness.upper(cropArtifactStore))
         observationDispatcher.register(PersistedPlayerInactiveSpeciesSpriteWitness.lower(cropArtifactStore))
         observationDispatcher.register(PersistedOutOfBattleMenuWitness(cropArtifactStore))
@@ -1793,14 +1795,18 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
     private fun retainAndArchiveMatch(
         match: Match, reason: String, awaitAcceptedEvidence: Boolean = false,
         releaseAfterArchive: Boolean = awaitAcceptedEvidence,
+        resultWitnessed: Boolean = false,
     ) {
+        val source = MatchArchiveSource(MatchId(match.matchId), match.realityTimeline)
         if (!retainedMatchIds.add(match.matchId)) {
+            // An accepted result can finish publishing after Stop took its
+            // initial checkpoint. Give that result the same recovery path.
+            if (resultWitnessed) checkpointRetainedMatch(source)
             if (awaitAcceptedEvidence) {
                 // A result may have saved this Match while the surrounding
                 // session stayed open. Refresh that same archive after draining
                 // the final evidence/stop reason; do not add another ledger entry.
-                archiveCompletedMatch(MatchArchiveSource(MatchId(match.matchId), match.realityTimeline),
-                    reason, match, releaseAfterArchive)
+                archiveCompletedMatch(source, reason, match, releaseAfterArchive)
             }
             return
         }
@@ -1809,7 +1815,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             activeCheckpointJob = null
         }
         match.speciesChecks.stop()
-        val source = MatchArchiveSource(MatchId(match.matchId), match.realityTimeline)
+        checkpointRetainedMatch(source)
         fieldMatchLedger.complete(source)
         summarySources[source.matchId.value] = source
         summaryHandoff.offer(source.matchId.value)
@@ -1822,10 +1828,30 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         archiveCompletedMatch(source, reason, if (awaitAcceptedEvidence) match else null, releaseAfterArchive)
     }
 
+    private fun checkpointRetainedMatch(source: MatchArchiveSource) {
+        // Protect the evidence already on the Timeline while the full archive
+        // waits for ending audio, pending testimony, and media review.
+        val previous = retainedMatchCheckpoints[source.matchId]
+        val checkpoint = archiveScope.launch(start = CoroutineStart.LAZY) {
+            previous?.join()
+            runCatching { archiveDirectoryManager.exportMatchCheckpoint(source.matchId, source.realityTimeline) }
+                .onSuccess { appended ->
+                    if (appended > 0) Log.i("MATCH_ARCHIVE", "Checkpointed retained match ${source.matchId.value}")
+                }
+                .onFailure { error ->
+                    Log.w("MATCH_ARCHIVE", "Unable to checkpoint retained match ${source.matchId.value}", error)
+                }
+        }
+        // Make the latest append visible before it can write to the journal.
+        retainedMatchCheckpoints[source.matchId] = checkpoint
+        checkpoint.start()
+    }
+
     private fun archiveCompletedMatch(
         source: MatchArchiveSource, reason: String, drainingMatch: Match? = null,
         releaseDrainingMatch: Boolean = true,
     ) {
+        val checkpoint = retainedMatchCheckpoints[source.matchId]
         archiveScope.launch {
             runCatching {
                 // Before taking the archive snapshot, let already-accepted
@@ -1838,6 +1864,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     runCatching { saveSummaryInbox(source) }
                         .onFailure { Log.w("MATCH_SUMMARY", "Unable to refresh comparison record", it) }
                 }
+                // The archive cannot retire the checkpoint until its append
+                // has completed and the package includes that Timeline prefix.
+                checkpoint?.join()
                 archiveMutex.withLock {
                     archiveDirectoryManager.exportMatch(
                         source.matchId,
@@ -1853,7 +1882,11 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     // Accepted evidence is drained and durable; close the idle
                     // Match executor instead of keeping it alive after auto-stop.
                     if (releaseDrainingMatch) drainingMatch?.release()
-                    archiveDirectoryManager.deleteMatchCheckpoint(source.matchId)
+                    retainedMatchCheckpoints.computeIfPresent(source.matchId) { _, latest ->
+                        // An older save must leave a newer result checkpoint alone.
+                        if (latest === checkpoint && archiveDirectoryManager.deleteMatchCheckpoint(source.matchId)) null
+                        else latest
+                    }
                     runCatching { replayPreparation.warm(uri) }
                         .onFailure { Log.w("REPLAY_PREPARE", "Match saved; Replay will be prepared on open", it) }
                     runCatching {

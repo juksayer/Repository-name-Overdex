@@ -1,9 +1,71 @@
 package com.example.overdex.battle.audio
 
+import com.example.overdex.battle.custody.ActivePokemonSide
+
 import org.junit.Assert.*
 import org.junit.Test
 
 class CueCenteredPcmCollectorTest {
+    @Test fun finalExchangeKeepsOriginalSamplesThroughAttackAndCryAfterHistoryRolls() {
+        val ring = collector()
+        feed(ring, 0, 5_000)
+        val pending = ring.requestFinalExchange(ActivePokemonSide.OPPONENT, 5_000_000_000L, 0)
+        ring.cue(cue("ordinary", 5_000))
+        val ordinary = feed(ring, 5_000, 20_000).single() as CueCenteredPcmCapture
+        assertArrayEquals(pcm(4_500, 5_700), ordinary.pcm16le)
+        val clip = ring.finishFinalExchange(pending, 18_000_000_000L) as FinalExchangePcm.Clip
+        assertEquals("COMPLETE", clip.status)
+        assertEquals(3_500_000_000L, clip.startNanos)
+        assertEquals(103_500L, clip.wallMillis)
+        assertArrayEquals(pcm(3_500, 7_500), clip.bytes)
+    }
+
+    @Test fun terminalTicketNeverStitchesAnInputGapOrTakesSoundFromAnotherAttempt() {
+        val ring = collector()
+        feed(ring, 0, 5_000)
+        val old = ring.requestFinalExchange(ActivePokemonSide.PLAYER, 4_800_000_000L, 0)
+        val gap = ring.requestFinalExchange(ActivePokemonSide.OPPONENT, 5_400_000_000L, 0)
+        feed(ring, 6_000, 7_000)
+        val clip = ring.finishFinalExchange(old, Long.MAX_VALUE) as FinalExchangePcm.Clip
+        assertEquals("PARTIAL_INPUT_GAP", clip.status)
+        assertArrayEquals(pcm(3_300, 5_000), clip.bytes)
+        assertEquals(FinalExchangePcm.Missing("INPUT_GAP"), ring.finishFinalExchange(gap, Long.MAX_VALUE))
+        val fresh = ring.requestFinalExchange(ActivePokemonSide.PLAYER, 6_600_000_000L, 6_300_000_000L)
+        feed(ring, 7_000, 10_000)
+        val current = ring.finishFinalExchange(fresh, 7_100_000_000L) as FinalExchangePcm.Clip
+        assertEquals("PARTIAL_AT_MATCH_END", current.status)
+        assertEquals(6_300_000_000L, current.startNanos)
+        assertArrayEquals(pcm(6_300, 7_100), current.bytes)
+    }
+
+    @Test fun independentSidesAndMultipleAttemptsKeepTheirOwnTicketsWhenInputStops() {
+        val ring = collector()
+        feed(ring, 0, 5_000)
+        val first = ring.requestFinalExchange(ActivePokemonSide.PLAYER, 4_000_000_000L, 0)
+        val opponent = ring.requestFinalExchange(ActivePokemonSide.OPPONENT, 5_000_000_000L, 0)
+        val next = ring.requestFinalExchange(ActivePokemonSide.PLAYER, 5_100_000_000L, 5_000_000_000L)
+        feed(ring, 5_000, 5_500)
+        ring.closeFinalExchanges("INPUT_STOPPED")
+        val previousClip = ring.finishFinalExchange(first, 4_700_000_000L) as FinalExchangePcm.Clip
+        assertArrayEquals(pcm(2_500, 4_700), previousClip.bytes)
+        val other = ring.finishFinalExchange(opponent, Long.MAX_VALUE) as FinalExchangePcm.Clip
+        assertArrayEquals(pcm(3_500, 5_500), other.bytes)
+        val current = ring.finishFinalExchange(next, Long.MAX_VALUE) as FinalExchangePcm.Clip
+        assertArrayEquals(pcm(5_000, 5_500), current.bytes)
+        assertEquals("PARTIAL_INPUT_STOPPED", current.status)
+        val stale = ring.requestFinalExchange(ActivePokemonSide.PLAYER, 2_000_000_000L, 3_000_000_000L)
+        assertEquals(FinalExchangePcm.Missing("OUTSIDE_MATCH_ATTEMPT"), ring.finishFinalExchange(stale, Long.MAX_VALUE))
+    }
+
+    @Test fun aStopOnTheCueKeepsOnlyThePrecedingAudio() {
+        val ring = collector()
+        feed(ring, 0, 5_000)
+        val ticket = ring.requestFinalExchange(ActivePokemonSide.OPPONENT, 5_000_000_000L, 0)
+        ring.closeFinalExchanges("INPUT_STOPPED")
+        val clip = ring.finishFinalExchange(ticket, 5_000_000_000L) as FinalExchangePcm.Clip
+        assertEquals("PARTIAL_INPUT_STOPPED", clip.status)
+        assertArrayEquals(pcm(3_500, 5_000), clip.bytes)
+    }
     private fun collector() = CueCenteredPcmCollector(
         preRollBytes = 1_000, postRollBytes = 1_400, bytesPerSecond = 2_000,
     ) // 1 kHz PCM-16, the same 500/700 ms window as live capture.

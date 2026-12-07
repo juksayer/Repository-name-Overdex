@@ -21,6 +21,7 @@ import com.example.overdex.battle.custody.MatchRecordStarted
 import com.example.overdex.battle.custody.VsScreenWitnessed
 import com.example.overdex.battle.custody.SupportingMatchStart
 import com.example.overdex.battle.custody.PlayerInactiveHpBarMeasured
+import com.example.overdex.battle.custody.PlayerBenchHpMeasured
 import com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured
 import com.example.overdex.battle.custody.ActiveHpBarMeasured
 import com.example.overdex.battle.custody.ActiveHpBarMotionCadenceMeasured
@@ -234,6 +235,15 @@ object RealityArticleArchiveMapper {
             )
             is PlayerInactiveHpBarMeasured -> ArchivedPlayerInactiveHpBarMeasured(
                 slot = p.slot,
+                filledFraction = p.filledFraction
+            )
+            is PlayerBenchHpMeasured -> ArchivedPlayerBenchHpMeasured(
+                screenSlot = p.screenSlot,
+                teamSlot = p.teamSlot,
+                speciesName = p.speciesName,
+                speciesId = p.speciesId,
+                ownedPokemonId = p.ownedPokemonId,
+                cp = p.cp,
                 filledFraction = p.filledFraction
             )
             is PlayerPokeBallCountMeasured -> ArchivedPlayerPokeBallCountMeasured(

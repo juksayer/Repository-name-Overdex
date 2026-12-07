@@ -191,7 +191,7 @@ internal object OpponentBattleResourceCounter {
             if (minOf(r, g, b) >= 180 && maxOf(r, g, b) - minOf(r, g, b) <= 50) badgePixels++
             // Spent shields keep their dark purple silhouette. Require a
             // silhouette in both slots before interpreting absent bright color.
-            if (isShieldColor(c) || (r >= g + 6 && b >= g + 6 && maxOf(r, g, b) in 40..180)) {
+            if (isShieldColor(c) || (r >= g + 6 && b >= g + 6 && maxOf(r, g, b) in 40..MAX_SPENT_SHIELD_CHANNEL)) {
                 glyphPixels[(x * 2 / width).coerceAtMost(1)]++
             }
         }
@@ -355,6 +355,11 @@ internal object OpponentBattleResourceCounter {
         val b = color and 0xff
         val maximum = maxOf(r, g, b)
         val minimum = minOf(r, g, b)
-        return maximum >= 135 && maximum - minimum >= 30 && b >= g + 12 && r >= g + 8
+        return maximum >= MIN_LIT_SHIELD_CHANNEL && maximum - minimum >= 30 && b >= g + 12 && r >= g + 8
     }
+
+    // A charge prompt can tint both spent silhouettes purple. Their dark fill and the
+    // bright pattern of a remaining shield are distinct; intermediate shades prove neither.
+    private const val MAX_SPENT_SHIELD_CHANNEL = 160
+    private const val MIN_LIT_SHIELD_CHANNEL = 180
 }

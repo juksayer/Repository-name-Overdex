@@ -101,13 +101,12 @@ class RecordedReplayOpenDeviceTest {
         }
     }
 
-    @Test fun moondropReplayCanSeekWhileEndingEvidenceIsPending() {
+    @Test fun moondropReplayDoesNotDisplayOrSeekUntilEndingEvidenceFinishes() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("recordedMoondropTwoPulses") == "true")
         val context = instrumentation.targetContext
         val file = File(context.filesDir, "match_archives/2026-11-19_12-27-58_457f590b-6d03-4469-b223-b45fcf0ac2b9.odxmatch.zip")
-        val started = android.os.SystemClock.elapsedRealtime()
-        val archive = file.inputStream().use(MatchArchivePackageReader::read)
+        val archive = file.inputStream().use(MatchArchivePackageReader::read).copy(mediaIncluded = false)
         val go = archive.articles.first { it.payload is ArchivedMatchStarted }.monotonicTimeNanos!!
         val repository = PokemonRepository(PokedexDatabase.getDatabase(context).pokemonDao(),
             LocalSpriteProvider(context.assets), GameMasterLoader(context))
@@ -136,24 +135,21 @@ class RecordedReplayOpenDeviceTest {
             }
         }
         try {
-            compose.waitUntil(30_000) { enteredAudio.isCompleted && cursor.get() == go + 65_000_000_000L }
+            compose.waitUntil(30_000) { enteredAudio.isCompleted }
+            compose.onNodeWithContentDescription("Turtonator").assertDoesNotExist()
+            compose.onNodeWithText("PREPARING REPLAY…").assertIsDisplayed()
+            compose.runOnIdle { down() }
+            assertEquals(-1L, cursor.get())
+            releaseAudio.complete(Unit)
+            compose.waitUntil(30_000) { cursor.get() == go + 65_000_000_000L }
             compose.onNodeWithContentDescription("Turtonator").assertIsDisplayed()
             compose.onNodeWithContentDescription("Vaporeon").assertIsDisplayed()
-            android.util.Log.i("ReplayOpenTrial", "Archive read to usable scene: ${android.os.SystemClock.elapsedRealtime() - started} ms")
-            compose.runOnIdle { down() }
-            val sought = compose.runOnIdle { cursor.get() }
-            assertTrue(sought > go + 65_000_000_000L)
-            releaseAudio.complete(Unit)
-            compose.waitUntil(30_000) {
-                compose.onAllNodesWithText("CHECKING ENDING AUDIO").fetchSemanticsNodes().isEmpty()
-            }
-            compose.runOnIdle { assertEquals(sought, cursor.get()) }
         } finally {
             releaseAudio.complete(Unit)
         }
     }
 
-    @Test fun pendingReviewHoldsPlaybackAtTheEndingAndResumesOnce() {
+    @Test fun pendingReviewBlocksAutoplayUntilAllReadersFinish() {
         fun event(id: String, time: Long, payload: ArchivedTestimonyPayload) =
             ArchivedRealityArticle(id, "ending", 0, 0, "TEST", payload, emptyList(), null, null, emptyList(), time)
         val archive = MatchArchive(matchId = "ending", articles = listOf(
@@ -162,7 +158,8 @@ class RecordedReplayOpenDeviceTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val file = File.createTempFile("replay-ending", ".zip", context.cacheDir)
         val release = kotlinx.coroutines.CompletableDeferred<Unit>()
-        val cursor = java.util.concurrent.atomic.AtomicLong()
+        val cursor = java.util.concurrent.atomic.AtomicLong(-1L)
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
         val completed = AtomicInteger()
         try {
             java.util.zip.ZipOutputStream(file.outputStream()).close()
@@ -171,26 +168,57 @@ class RecordedReplayOpenDeviceTest {
                     playbackWindow = com.example.overdex.battle.replay.ReplayWindow(20_900_000_000L, 21_200_000_000L),
                     impactArchiveUri = android.net.Uri.fromFile(file), autoplay = true,
                     resolveArchivedAudio = { _, _, _ ->
+                        entered.complete(Unit)
                         release.await()
                         com.example.overdex.battle.replay.ReplayAudioRecovery()
                     },
                     pairedReplayScene = { scene, at -> cursor.set(at); scene },
                     onPlaybackComplete = { completed.incrementAndGet() })
             }
-            compose.waitUntil(30_000) { cursor.get() == 21_000_000_000L }
-            compose.onNodeWithText("Checking the finish…").assertIsDisplayed()
+            compose.waitUntil(30_000) { entered.isCompleted }
+            compose.onNodeWithText("PREPARING REPLAY…").assertIsDisplayed()
             compose.mainClock.advanceTimeBy(1_000)
-            assertEquals(21_000_000_000L, cursor.get())
+            assertEquals(-1L, cursor.get())
             assertEquals(0, completed.get())
             release.complete(Unit)
             compose.waitUntil(30_000) { completed.get() > 0 && cursor.get() == 21_200_000_000L }
             assertEquals(21_200_000_000L, cursor.get())
             assertEquals(1, completed.get())
-            compose.onNodeWithText("Checking the finish…").assertDoesNotExist()
+            compose.onNodeWithText("PREPARING REPLAY…").assertDoesNotExist()
         } finally {
             release.complete(Unit)
             file.delete()
         }
+    }
+
+    @Test fun failedReaderKeepsReplayLockedUntilSuccessfulRetry() {
+        val archive = MatchArchive(matchId = "gate-retry", mediaIncluded = false, articles = listOf(
+            ArchivedRealityArticle("start", "gate-retry", 0, 0, "TEST", ArchivedMatchStarted,
+                emptyList(), null, null, emptyList(), 1_000_000_000L),
+            ArchivedRealityArticle("end", "gate-retry", 0, 0, "TEST", ArchivedMatchEnded("WIN"),
+                emptyList(), null, null, emptyList(), 41_000_000_000L),
+        ))
+        val canRead = java.util.concurrent.atomic.AtomicBoolean(false)
+        val cursor = java.util.concurrent.atomic.AtomicLong(-1L)
+        var action: () -> Unit = {}
+        compose.setContent {
+            MatchReplayScreen(archive, onBack = {}, onA = { action = it },
+                resolveArchivedAudio = { _, _, _ ->
+                    check(canRead.get()) { "Injected audio read failure" }
+                    com.example.overdex.battle.replay.ReplayAudioRecovery()
+                },
+                pairedReplayScene = { scene, at -> cursor.set(at); scene })
+        }
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithText("REPLAY UNAVAILABLE").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(-1L, cursor.get())
+        compose.runOnIdle {
+            canRead.set(true)
+            action()
+        }
+        compose.waitUntil(30_000) { cursor.get() >= 0L }
+        compose.onNodeWithText("REPLAY UNAVAILABLE").assertDoesNotExist()
     }
 
     @Test fun savedSecondDragonPulseShowsSelectableFaintWithOwnerOnLcd() {
@@ -337,7 +365,7 @@ class RecordedReplayOpenDeviceTest {
         val start = archive.articles.mapNotNull { it.monotonicTimeNanos }.min()
         val referenceReads = AtomicInteger()
         compose.setContent {
-            MatchReplayScreen(archive, onBack = {}, initialCursorNanos = start + 60_000_000_000L,
+            MatchReplayScreen(archive.copy(mediaIncluded = false), onBack = {}, initialCursorNanos = start + 60_000_000_000L,
                 resolveSpeciesId = { name -> repository.getPokemonByName(name)?.id.also { referenceReads.incrementAndGet() } },
                 resolveFastMoves = { name -> repository.getPokemonByName(name)?.fastMoves.orEmpty() },
                 resolveChargedMoves = { name -> repository.getPokemonByName(name)?.chargedMoves.orEmpty() })

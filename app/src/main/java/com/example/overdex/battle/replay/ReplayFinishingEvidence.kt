@@ -152,6 +152,71 @@ internal class ReplayFinishingEvidence(
 
     data class TerminalCharge(val faint: ReplayKnockout, val candidate: ReplayFinishingChargeAssociation)
 
+    /** Departure uses the same appearance as Replay, even if the old badge name lingers. */
+    fun returnedOpponentDeparture(identity: ReplayIdentityObservation): ReplayReturnedOpponentDeparture? {
+        val finish = ReplayReturnedOpponentDeparture.find(articles, identity) ?: return null
+        val cry = finish.cry.atNanos
+        val side = identity.side
+        if (actorAt(side, cry)?.speciesId != identity.speciesId ||
+            appearanceAt(side, cry) != identity.atNanos ||
+            nextAppearance(side, identity.atNanos)?.let { it <= finish.end } == true ||
+            hasLivingHpAfter(side, identity.atNanos, cry, finish.end) ||
+            claims.any { it.kind == "FAST_USE" && it.attackingSide == side && it.atNanos in cry..finish.end }) return null
+        return finish
+    }
+
+    /** The faint does not need a move. A move needs separate release, impact and shield evidence. */
+    fun chargeForReturnedOpponent(finish: ReplayReturnedOpponentDeparture): ReplayFinishingChargeAssociation? {
+        val target = finish.identity
+        val cry = finish.cry.atNanos
+        val cast = charges.singleOrNull { it.completed && it.uniquelyOwned && it.side == "PLAYER" &&
+            it.moveName != null && cry - it.sourceAtNanos in 1..3 * S } ?: return null
+        val from = cast.sourceAtNanos
+        val owner = actorAt(cast.side, from)?.takeUnless { it.isFainted } ?: return null
+        val ownerSince = appearanceAt(cast.side, from)
+        if (ownerSince == Long.MIN_VALUE || actorAt(target.side, from)?.speciesId != target.speciesId ||
+            appearanceAt(target.side, from) != target.atNanos || appearanceAt(cast.side, cry) != ownerSince ||
+            nextAppearance(cast.side, from)?.let { it <= finish.clear.atNanos } == true ||
+            blocked(cast, target.side, finish.clear.atNanos)) return null
+        val proof = chargeEvidence.getValue(cast)
+        val banner = "${owner.speciesName} used ${cast.moveName}"
+        if (proof.mapNotNull(byId::get).none { row ->
+                row.sourceId == "ANNOUNCEMENT_WITNESS" && row.monotonicTimeNanos == from &&
+                    (row.payload as? ArchivedRawText)?.value?.trim()?.trimEnd('!', '.')?.equals(banner, true) == true
+            }) return null
+        val shield = shieldReadings(target.side, maxOf(target.atNanos, from - 8 * S), finish.clear.atNanos)
+        val zero = shield.lastOrNull { it.first <= from && byId[it.third]?.sourceId == "OPPONENT_SHIELDS_WITNESS" }
+            ?.takeIf { it.second == 0 } ?: return null
+        if (shield.any { it.first >= zero.first && it.second != 0 }) return null
+
+        val impact = articles.singleOrNull { row ->
+            val p = row.payload as? ArchivedCompleteHpBarObserved
+            p != null && p.side == target.side && row.sourceId == "COMPLETE_OPPONENT_HP_BAR_FRAME_WITNESS" &&
+                row.monotonicTimeNanos!! in from..cry &&
+                p.unmaskedUncertainColumns?.let { it in 0..p.interiorColumns / 4 } == true &&
+                qualifiedCenteredDamage(p.barLeft, p.barTop, p.barRight, p.barBottom, p.sourceWidth, p.sourceHeight,
+                    p.interiorColumns, p.liveColumns, p.damageColumns, p.status, row.confidence)
+        } ?: return null
+        val p = impact.payload as ArchivedCompleteHpBarObserved
+        val impactAt = impact.monotonicTimeNanos!!
+        val image = articles.firstOrNull { row ->
+            val crop = row.payload as? ArchivedCropCaptured
+            row.sourceId == "CHARGED_IMPACT_HP_CAPTURE" && crop?.cropName == "ChargedImpactHpCrop" &&
+                row.monotonicTimeNanos!! - impactAt in 0..150_000_000L && crop.sourceWidth == p.sourceWidth &&
+                crop.sourceHeight == p.sourceHeight && crop.cropLeft <= p.barLeft && crop.cropRight >= p.barRight &&
+                crop.cropTop <= p.barTop && crop.cropBottom > p.barBottom
+        } ?: return null
+        if (hasLivingHpAfter(target.side, target.atNanos, impactAt, finish.end) ||
+            claims.any { it.kind == "FAST_USE" && it.damagedSide == target.side &&
+                it.atNanos in from..finish.clear.atNanos } ||
+            charges.any { it !== cast && it.completed && it.sourceAtNanos in from..finish.clear.atNanos }) return null
+        return ReplayFinishingChargeAssociation(cast.side, owner.speciesName, ownerSince, target.side,
+            target.speciesName, target.atNanos, cast.moveName, from, cry, cry, null,
+            (cast.articleIds + proof).sorted(), finish.references, listOf(zero.third),
+            ReplayReturnedOpponentDeparture.BASIS, impactSupportArticleIds = listOf(impact.articleId, image.articleId),
+            departedBy = finish.clear)
+    }
+
     /**
      * An archived charged impact can show all of a formerly living fill as orange,
      * while the subsequent departure is sampled too sparsely for the live rule.

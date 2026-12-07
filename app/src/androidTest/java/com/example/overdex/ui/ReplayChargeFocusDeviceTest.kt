@@ -22,6 +22,8 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import coil.Coil
@@ -34,6 +36,7 @@ import com.example.overdex.battle.replay.ReplayChargePose
 import com.example.overdex.battle.replay.ReplayChargePhase
 import com.example.overdex.battle.replay.ReplayChargedMoveAction
 import com.example.overdex.battle.replay.ReplayCombatant
+import com.example.overdex.battle.replay.ReplayCorrectionSide
 import com.example.overdex.battle.replay.ReplayFastMoveAction
 import com.example.overdex.battle.replay.ReplayScene
 import com.example.overdex.model.PokemonType
@@ -51,6 +54,18 @@ import kotlin.math.floor
 /** Tests rendered local art, including its transparent padding, rather than only layout bounds. */
 class ReplayChargeFocusDeviceTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun resultShowsConcessionAndItsInferenceLabelForEitherSide() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var scene by mutableStateOf(idleScene().copy(outcome = "WIN", combatEnded = true,
+            likelyConcession = ReplayCorrectionSide.OPPONENT))
+        compose.setContent { ReplayBattlefield(scene, 0L, context) }
+        compose.onNodeWithText("Win by concession").assertIsDisplayed()
+        compose.onNodeWithText("Likely · saved evidence").assertIsDisplayed()
+        compose.runOnIdle { scene = scene.copy(outcome = "LOSS", likelyConcession = ReplayCorrectionSide.PLAYER) }
+        compose.onNodeWithText("Loss by concession").assertIsDisplayed()
+        compose.onNodeWithText("Likely · saved evidence").assertIsDisplayed()
+    }
 
     @Test fun teamInfoPanelsRemainMountedWhenNeitherFighterIsKnown() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext

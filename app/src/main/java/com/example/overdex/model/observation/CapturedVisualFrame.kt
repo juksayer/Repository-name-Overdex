@@ -16,7 +16,7 @@ data class CapturedVisualFrame(
     val displayHeight: Int? = null,
     /** Normalized captured-screen footprint of our visible presentation, never game identity evidence. */
     val overlayRegion: com.example.overdex.model.AnchorRegion? = null,
-    /** A retained game badge is our own image; these pixels cannot become new testimony. */
+    /** Marks a badge copy in an older or supplied frame. Live capture leaves this unset. */
     val retainedBadgeRegion: com.example.overdex.model.AnchorRegion? = null,
     /** Accepted live-feed publication; absent for screenshot or older/custom inputs. */
     val publication: VisualFramePublication? = null,

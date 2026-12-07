@@ -72,4 +72,36 @@ class ReplayReviewCacheTest {
         val refreshed = open("recording-with-late-evidence")
         assertNull(refreshed.read<ReplayReviewEvidence>(refreshed.key(listOf("prepared-review-v1"))))
     }
+
+    @Test fun `an unchanged recording reuses verified readings without turning missing crops into evidence`() = runBlocking {
+        val archive = MatchArchive(matchId = "match", articles = emptyList())
+        val cache = requireNotNull(ReplayReviewCache.open(temp.root, 1, archive) { "immutable zip".byteInputStream() })
+        val key = cache.key(listOf("prepared-review-v20"))
+        val evidence = ReplayReviewEvidence(
+            endingReview = ReplayEndingReview(announcements = listOf(ReplayEndingAnnouncement("observed", "Go, Hakamo-o!"))),
+        )
+        val review = CachedReplayReview(evidence, ReplayReviewVisualGaps(listOf("missing-banner"), listOf("missing-badge")))
+
+        cache.writePreparedReview(key, review, retryRequired = true)
+        assertNull(cache.read<CachedReplayReview>(key))
+
+        cache.writePreparedReview(key, review, retryRequired = false)
+        val fresh = requireNotNull(ReplayReviewCache.open(temp.root, 1, archive) { "immutable zip".byteInputStream() })
+        val recovered = requireNotNull(fresh.read<CachedReplayReview>(key))
+        assertEquals(review, recovered)
+        assertEquals(listOf("observed"), recovered.evidence.endingReview.announcements.map { it.cropArticleId })
+        assertTrue(recovered.evidence.identities.isEmpty())
+        assertEquals(2, recovered.visualGaps.count)
+        assertTrue(recovered.canReuse(textStillUnavailable = false))
+        val deferred = review.copy(textDeferred = true)
+        cache.writePreparedReview(key, deferred, retryRequired = false)
+        val deferredReopen = requireNotNull(fresh.read<CachedReplayReview>(key))
+        assertEquals(deferred, deferredReopen)
+        assertTrue(deferredReopen.canReuse(textStillUnavailable = true))
+        assertFalse(deferredReopen.canReuse(textStillUnavailable = false))
+
+        val changed = requireNotNull(ReplayReviewCache.open(temp.root, 1, archive) { "replacement zip".byteInputStream() })
+        assertNull(changed.read<CachedReplayReview>(changed.key(listOf("prepared-review-v20"))))
+    }
+
 }

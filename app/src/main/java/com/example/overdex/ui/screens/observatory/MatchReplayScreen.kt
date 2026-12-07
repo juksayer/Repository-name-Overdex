@@ -129,8 +129,10 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.overdex.battle.replay.ReplayExcerptStore
 import com.example.overdex.battle.replay.ReplayWindow
 
@@ -175,19 +177,46 @@ fun MatchReplayScreen(
     onPlaybackSpeedChange: (Float) -> Unit = {},
     pairedReplayScene: ((com.example.overdex.battle.replay.ReplayScene, Long) -> com.example.overdex.battle.replay.ReplayScene)? = null,
     entryPoint: ReplayEntryPoint = ReplayEntryPoint.Playback,
+    findSavedReplayUri: (suspend (String) -> android.net.Uri?)? = null,
 ) {
     val replayContext = LocalContext.current
     var preparation by remember(archive, impactArchiveUri, replayPreparation, sharedReplay) {
         mutableStateOf(ReplayPreparationState())
     }
-    LaunchedEffect(archive, impactArchiveUri, replayPreparation, sharedReplay) {
+    var preparedArchiveUri by remember(archive, impactArchiveUri) { mutableStateOf(impactArchiveUri) }
+    var retryReview by remember(archive, impactArchiveUri, sharedReplay) { mutableIntStateOf(0) }
+    fun retry() {
+        preparation = ReplayPreparationState()
+        retryReview++
+    }
+    LaunchedEffect(archive, impactArchiveUri, replayPreparation, sharedReplay, retryReview) {
         try {
-            if (replayPreparation != null && impactArchiveUri != null && replayPreparation.owns(impactArchiveUri) &&
+            val sourceUri = impactArchiveUri ?: findSavedReplayUri?.let { find ->
+                suspend fun findPublishedArchive() = withContext(Dispatchers.IO) { find(archive.matchId) }
+                findPublishedArchive() ?: if (archive.mediaIncluded) {
+                    preparation = ReplayPreparationState(progress = ReplayCropProgress("WAITING FOR MATCH TO SAVE"))
+                    withTimeoutOrNull(30_000L) {
+                        var saved: android.net.Uri? = null
+                        while (saved == null) {
+                            delay(500)
+                            saved = findPublishedArchive()
+                        }
+                        saved
+                    }
+                } else null
+            }
+            preparedArchiveUri = sourceUri
+            if (replayPreparation != null && sourceUri != null && replayPreparation.owns(sourceUri) &&
                 resolveArchivedAudio == null && resolveArchivedSpeciesCrops == null) {
-                replayPreparation.observe(impactArchiveUri).collect { preparation = it }
+                replayPreparation.observe(sourceUri).collect { state ->
+                    require(state.replay?.archive?.matchId?.let { it == archive.matchId } != false) {
+                        "Recording belongs to a different match."
+                    }
+                    preparation = state
+                }
             } else {
                 preparation = prepareReplay(
-                    replayContext, archive, impactArchiveUri,
+                    replayContext, archive, sourceUri,
                     ReplayReferenceLookup(resolveSpeciesId, resolveSpeciesNames, resolveFastMoves,
                         resolveChargedMoves, resolveFastMoveType, resolveChargedMoveType),
                     { preparation = it }, resolveArchivedAudio, resolveArchivedSpeciesCrops,
@@ -197,81 +226,144 @@ fun MatchReplayScreen(
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Exception) {
-            preparation = preparation.copy(complete = true, error = error.message ?: "Replay preparation failed.")
+            preparation = ReplayPreparationState(complete = true, error = error.message ?: "Replay preparation failed.")
         }
     }
+    val reviewed = preparation.playableReplay
+    if (reviewed == null) {
+        LockedReplayContent(preparation, ::retry, onBack, onUp, onDown, onLeft, onRight, onA, onB,
+            onLcdTap, onLcdDrag, onLcdContentUpdate)
+    } else {
+        androidx.compose.runtime.key(reviewed) {
+            ReadyReplayContent(archive, reviewed, onBack, onUp, onDown, onA, onB, onLcdTap, onLcdDrag,
+                onLcdUpdate, onLcdContentUpdate, resolveSpeciesId, resolveSpeciesTypes, resolveChargedMoveType, preparedArchiveUri,
+                initialCursorNanos, playbackWindow, autoplay, playbackLabel, sharedReplay, onPlaybackComplete,
+                onOpenEditor, allowClipSave, initialPlaybackSpeed, onPlaybackSpeedChange, onLeft, onRight,
+                pairedReplayScene, entryPoint)
+        }
+    }
+}
+
+@Composable
+private fun LockedReplayContent(
+    preparation: ReplayPreparationState,
+    onRetry: () -> Unit,
+    onBack: () -> Unit,
+    onUp: (() -> Unit) -> Unit,
+    onDown: (() -> Unit) -> Unit,
+    onLeft: (() -> Unit) -> Unit,
+    onRight: (() -> Unit) -> Unit,
+    onA: (() -> Unit) -> Unit,
+    onB: (() -> Unit) -> Unit,
+    onLcdTap: (() -> Unit) -> Unit,
+    onLcdDrag: ((Offset) -> Unit) -> Unit,
+    onLcdContentUpdate: ((@Composable () -> Unit)?) -> Unit,
+) {
+    val cropProgress = preparation.progress
+    val cropError = preparation.error
+    PublishReplayInstrumentStatus(ReplayInstrumentStatus.forPlayback(preparation.complete, hasScene = false))
+    val unavailable = preparation.complete
+    BackHandler(onBack = onBack)
+    SideEffect {
+        onUp { }
+        onDown { }
+        onLeft { }
+        onRight { }
+        onA { if (unavailable) onRetry() else onBack() }
+        onB { onBack() }
+        onLcdTap { }
+        onLcdDrag { }
+    }
+    PublishMatchLcd(onLcdContentUpdate) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ReplayLcdText(if (unavailable) "Replay unavailable" else "Preparing Replay…", heading = true)
+            if (!unavailable) ReplayLcdText(
+                cropProgress.stage +
+                    if (cropProgress.total > 0) " ${cropProgress.completed}/${cropProgress.total}" else ""
+            )
+            if (!unavailable && cropProgress.total > 0) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { cropProgress.completed.toFloat() / cropProgress.total },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = TerminalGreen,
+                )
+            } else if (!unavailable) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = TerminalGreen,
+                )
+            }
+            cropError?.let { ReplayLcdText(it) }
+            if (unavailable) {
+                ReplayLcdButton("Retry review", onRetry, focused = true, revealFocus = false, compact = true)
+            }
+            ReplayLcdButton("Exit Replay", onBack, focused = !unavailable, revealFocus = false, compact = true)
+        }
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF163721))
+            .border(1.dp, TerminalGreen),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (unavailable) "REPLAY UNAVAILABLE" else "PREPARING REPLAY…", color = TerminalGreen, fontSize = 24.sp)
+            Text(if (unavailable) cropError ?: "Could not prepare the saved match." else cropProgress.stage,
+                color = TerminalGreen.copy(alpha = 0.7f), fontSize = 12.sp)
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ReadyReplayContent(
+    archive: MatchArchive,
+    reviewed: com.example.overdex.battle.replay.PreparedReplay,
+    onBack: () -> Unit,
+    onUp: (() -> Unit) -> Unit,
+    onDown: (() -> Unit) -> Unit,
+    onA: (() -> Unit) -> Unit,
+    onB: (() -> Unit) -> Unit,
+    onLcdTap: (() -> Unit) -> Unit,
+    onLcdDrag: ((Offset) -> Unit) -> Unit,
+    onLcdUpdate: (String, String) -> Unit,
+    onLcdContentUpdate: ((@Composable () -> Unit)?) -> Unit,
+    resolveSpeciesId: suspend (String) -> Int?,
+    resolveSpeciesTypes: suspend (String) -> List<PokemonType>,
+    resolveChargedMoveType: suspend (String, String) -> PokemonType?,
+    impactArchiveUri: android.net.Uri?,
+    initialCursorNanos: Long?,
+    playbackWindow: ReplayWindow?,
+    autoplay: Boolean,
+    playbackLabel: String?,
+    sharedReplay: com.example.overdex.battle.replay.SharedReplay?,
+    onPlaybackComplete: () -> Unit,
+    onOpenEditor: (() -> Unit)?,
+    allowClipSave: Boolean,
+    initialPlaybackSpeed: Float,
+    onPlaybackSpeedChange: (Float) -> Unit,
+    onLeft: (() -> Unit) -> Unit,
+    onRight: (() -> Unit) -> Unit,
+    pairedReplayScene: ((ReplayScene, Long) -> ReplayScene)?,
+    entryPoint: ReplayEntryPoint,
+) {
+    val replayContext = LocalContext.current
     var pairedEvidence by remember(archive) { mutableStateOf<com.example.overdex.battle.replay.PairedReplayEvidence?>(null) }
-    val baseModel = preparation.replay?.model
+    val baseModel = reviewed.model
     val projectedModel by androidx.compose.runtime.key(baseModel, pairedEvidence) {
         produceState(baseModel) {
             val evidence = pairedEvidence
-            if (baseModel != null && evidence != null) {
+            if (evidence != null) {
                 value = withContext(Dispatchers.Default) { baseModel.pairedWith(evidence) }
             }
         }
     }
-    val model = if (pairedEvidence == null) baseModel else projectedModel ?: baseModel
-    val cropProgress = preparation.progress
-    val cropError = preparation.error
-    if (model == null) {
-        PublishReplayInstrumentStatus(ReplayInstrumentStatus.forPlayback(preparation.complete, hasScene = false))
-        val unavailable = preparation.complete
-        BackHandler(onBack = onBack)
-        SideEffect {
-            onUp { }
-            onDown { }
-            onLeft { }
-            onRight { }
-            onA { onBack() }
-            onB { onBack() }
-            onLcdTap { }
-            onLcdDrag { }
-        }
-        PublishMatchLcd(onLcdContentUpdate) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ReplayLcdText(if (unavailable) "Replay unavailable" else "Preparing Replay…", heading = true)
-                if (!unavailable) ReplayLcdText(
-                    cropProgress.stage +
-                        if (cropProgress.total > 0) " ${cropProgress.completed}/${cropProgress.total}" else ""
-                )
-                if (!unavailable && cropProgress.total > 0) {
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { cropProgress.completed.toFloat() / cropProgress.total },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = TerminalGreen,
-                    )
-                } else if (!unavailable) {
-                    androidx.compose.material3.LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = TerminalGreen,
-                    )
-                }
-                cropError?.let { ReplayLcdText(it) }
-                ReplayLcdButton("Exit Replay", onBack, focused = true, revealFocus = false, compact = true)
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF163721))
-                .border(1.dp, TerminalGreen),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (unavailable) "REPLAY UNAVAILABLE" else "PREPARING REPLAY…", color = TerminalGreen, fontSize = 24.sp)
-                Text(if (unavailable) cropError ?: "Could not prepare the saved match." else cropProgress.stage,
-                    color = TerminalGreen.copy(alpha = 0.7f), fontSize = 12.sp)
-            }
-        }
-        return
-    }
-    val reviewed = requireNotNull(preparation.replay)
+    val model = if (pairedEvidence == null) baseModel else projectedModel
     val archivedCropIdentities = reviewed.identities
     val fastMovesBySpecies = reviewed.fastMoves
     val chargedMovesBySpecies = reviewed.chargedMoves
-    val reviewComplete = preparation.complete
-    val savedFinishPlayable = reviewed.savedFinishPlayable
     val replayArchive = reviewed.archive
     val typeSpeciesNames = remember(replayArchive, archivedCropIdentities) {
         (MatchReplayModel.referencedSpeciesNames(replayArchive) + archivedCropIdentities.map { it.speciesName }).distinct()
@@ -365,17 +457,10 @@ fun MatchReplayScreen(
     }
     // Keep the requested seek position while the ending is under review. Render
     // only the last preview frame rather than computing a provisional KO scene.
-    val pendingFinishStart = if (!reviewComplete && !savedFinishPlayable && replayArchive.mediaIncluded && impactArchiveUri != null)
-        model.matchEndNanos?.let { (it - 20_000_000_000L).coerceAtLeast(model.matchStartNanos ?: model.startNanos) }
-            ?.takeIf { it <= playbackEnd }?.coerceAtLeast(playbackStart)
-    else null
-    val waitingForFinish = pendingFinishStart != null && cursor >= pendingFinishStart
-    val fieldCursor = if (waitingForFinish) (requireNotNull(pendingFinishStart) - 1L)
-        .coerceAtLeast(playbackStart) else cursor
-    val rawScene = remember(model, fieldCursor) { model.sceneAt(fieldCursor) }
-    val primaryScene = trainerProjection?.apply(rawScene, fieldCursor) ?: rawScene
-    val pairedScene = pairedProjection?.apply(primaryScene, fieldCursor) ?: primaryScene
-    val scene = pairedReplayScene?.invoke(pairedScene, fieldCursor) ?: pairedScene
+    val rawScene = remember(model, cursor) { model.sceneAt(cursor) }
+    val primaryScene = trainerProjection?.apply(rawScene, cursor) ?: rawScene
+    val pairedScene = pairedProjection?.apply(primaryScene, cursor) ?: primaryScene
+    val scene = pairedReplayScene?.invoke(pairedScene, cursor) ?: pairedScene
     val attackSoundEvents = remember(model, trainerProjection) {
         trainerProjection?.soundEvents(model.attackSoundEvents, model::sceneAt) ?: model.attackSoundEvents
     }
@@ -709,10 +794,10 @@ fun MatchReplayScreen(
     val eventSourceRows = remember(model, selectedEvent, showEventSources) {
         if (showEventSources) selectedEvent?.let(model::eventSources).orEmpty() else emptyList()
     }
-    val flaggedEnding = remember(replayArchive, reviewComplete) {
-        reviewComplete && com.example.overdex.battle.archive.MatchEndAttackCredit.needsEndingMoveReview(replayArchive)
+    val flaggedEnding = remember(replayArchive) {
+        com.example.overdex.battle.archive.MatchEndAttackCredit.needsEndingMoveReview(replayArchive)
     }
-    val flaggedFaint = reviewComplete && selectedDecision?.let {
+    val flaggedFaint = selectedDecision?.let {
         it.credit?.moveName == null && (it.bestGuess != null || it.lastWitnessedAttack == null || it.lastWitnessedAttack.ownerOnly)
     } == true
     val moveReview = flaggedEnding || flaggedFaint
@@ -725,7 +810,7 @@ fun MatchReplayScreen(
         ReplayLcdAction("event-sources", if (showEventSources) "Hide sources" else "Show sources",
             run = { showEventSources = !showEventSources })
     }
-    val recheckMarker = selectedEvent?.takeIf { it.kind == ReplayEventMarkerKind.FAINT && reviewComplete }
+    val recheckMarker = selectedEvent?.takeIf { it.kind == ReplayEventMarkerKind.FAINT }
     var recheckRequest by remember(model, recheckMarker?.id, impactArchiveUri) { mutableIntStateOf(0) }
     var recheckReport by remember(model, recheckMarker?.id, impactArchiveUri) { mutableStateOf<ReplayRecheckReport?>(null) }
     var rechecking by remember(model, recheckMarker?.id, impactArchiveUri) { mutableStateOf(false) }
@@ -922,8 +1007,7 @@ fun MatchReplayScreen(
         onLcdDrag { delta -> scrubBy((duration * delta.x / LCD_SCRUB_WIDTH_PX).toLong()) }
     }
 
-    PublishReplayInstrumentStatus(ReplayInstrumentStatus.forPlayback(reviewComplete, hasScene = true,
-        savedFinishPlayable = savedFinishPlayable,
+    PublishReplayInstrumentStatus(ReplayInstrumentStatus.forPlayback(complete = true, hasScene = true,
         reviewPrompt = lcdView == ReplayLcdView.Events && !viewChooserOpen && moveReview))
     PublishMatchLcd(onLcdContentUpdate) {
         LaunchedEffect(lcdView, section, viewChooserOpen, eventScrollRevision) { lcdScroll.scrollTo(0) }
@@ -981,11 +1065,7 @@ fun MatchReplayScreen(
                 when (lcdView) {
                     ReplayLcdView.Playback -> {
                         playbackLabel?.let { ReplayLcdText(it) }
-                        if (!reviewComplete) ReplayLcdText((if (savedFinishPlayable) "Playable · " else "Preview · ") + cropProgress.stage +
-                            if (cropProgress.total > 0) " ${cropProgress.completed}/${cropProgress.total}" else "")
-                        else if (cropError != null) ReplayLcdText("Playable · ${cropError}")
                         ReplayLcdTimeline(cursor, playbackStart, duration, playing, eventMarkers, matchStartFraction,
-                            waitingForReview = waitingForFinish,
                             ::scrubBy, transportSounds::endScrub)
                         ReplayLcdActionRow(playbackActions, stackControls) { action, modifier ->
                             Action(action, modifier, alignedStart = stackControls)
@@ -1113,9 +1193,7 @@ fun MatchReplayScreen(
                                 scene.statChanges.filter { it.side == null }.forEach {
                                     ReplayLcdText("${it.label}${it.moveName?.let { move -> " · $move" }.orEmpty()} · Side unconfirmed")
                                 }
-                                ReplayLcdText(if (reviewComplete) "Review complete" else cropProgress.stage +
-                                    if (cropProgress.total > 0) " ${cropProgress.completed}/${cropProgress.total}" else "")
-                                cropError?.let { ReplayLcdText(it) }
+                                ReplayLcdText(if (replayArchive.mediaIncluded) "Review complete" else "Timeline-only Replay")
                             }
                             else -> Unit
                         }
@@ -1125,13 +1203,11 @@ fun MatchReplayScreen(
         }
     }
 
-    LaunchedEffect(playing, playbackSpeed, playbackEnd, pendingFinishStart) {
+    LaunchedEffect(playing, playbackSpeed, playbackEnd) {
         // Cursor is deliberately not an effect key. A frame is a chance to draw,
         // not a fixed amount of Match time; slow frames must not slow the clock.
-        val readyThrough = pendingFinishStart ?: playbackEnd
-        if (pendingFinishStart != null && cursor >= readyThrough) return@LaunchedEffect
-        val clock = ReplayPlaybackClock(cursor, readyThrough, playbackSpeed)
-        while (playing && cursor < readyThrough) {
+        val clock = ReplayPlaybackClock(cursor, playbackEnd, playbackSpeed)
+        while (playing && cursor < playbackEnd) {
             val frameNanos = withFrameNanos { it }
             if (!playing) break
             val previous = cursor
@@ -1146,7 +1222,7 @@ fun MatchReplayScreen(
                 replayHaptics.play(event.pulseCount)
             }
         }
-        if (pendingFinishStart == null && playing && cursor >= playbackEnd) {
+        if (playing && cursor >= playbackEnd) {
             playing = false
             transportSounds.stop()
             completion()
@@ -1161,12 +1237,7 @@ fun MatchReplayScreen(
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         val arena = remember(replayArchive.matchId) { selectReplayArena(replayArchive.matchId) }
-        ReplayBattlefield(scene, fieldCursor, context, speciesTypes, playerTypeReference, arena)
-        if (waitingForFinish) {
-            Text("Checking the finish…", color = TerminalGreen,
-                modifier = Modifier.background(Color(0xED163721), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 14.dp, vertical = 8.dp))
-        }
+        ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena)
     }
 }
 
@@ -1364,7 +1435,8 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             .background(Color(0xCC233545), RoundedCornerShape(8.dp))
                             .padding(horizontal = 12.dp, vertical = 6.dp))
                 }
-                val concession = scene.trainerConcession ?: ReplayCorrectionSide.PLAYER.takeIf { scene.inferredPlayerConcession }
+                val concession = scene.trainerConcession ?: scene.likelyConcession
+                    ?: ReplayCorrectionSide.PLAYER.takeIf { scene.inferredPlayerConcession }
                 val recordedResult = scene.outcome?.let(::replayOutcomeLabel)
                 val resultLabel = concession?.concessionLabel ?: recordedResult
                 resultLabel?.let { label ->
@@ -1380,7 +1452,11 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             Text(label, color = Color.White, fontSize = if (concession == null) 40.sp else 22.sp,
                                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             if (concession != null) {
-                                Text(if (scene.trainerConcession != null) "Trainer entry" else "Inferred from saved evidence",
+                                Text(when {
+                                    scene.trainerConcession != null -> "Trainer entry"
+                                    scene.likelyConcession != null -> "Likely · saved evidence"
+                                    else -> "Inferred from saved evidence"
+                                },
                                     color = Color.White, fontSize = 14.sp)
                                 val expected = if (concession == ReplayCorrectionSide.OPPONENT) "YOU WIN" else "GOOD EFFORT"
                                 if (recordedResult != null && recordedResult != expected) {
@@ -1535,7 +1611,6 @@ private fun ReplayLcdTimeline(
     playing: Boolean,
     markers: List<ReplayEventMarker>,
     goFraction: Float?,
-    waitingForReview: Boolean,
     scrubBy: (Long) -> Unit,
     onScrubFinished: () -> Unit,
 ) {
@@ -1567,11 +1642,7 @@ private fun ReplayLcdTimeline(
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
             ReplayLcdText("${formatReplayTime(elapsed)} / ${formatReplayTime(duration)}", heading = true)
-            ReplayLcdText(when {
-                waitingForReview -> "Reviewing ending…"
-                playing -> "Playing"
-                else -> "Paused"
-            })
+            ReplayLcdText(if (playing) "Playing" else "Paused")
         }
         BoxWithConstraints(Modifier.fillMaxWidth().height(9.dp)) {
             androidx.compose.material3.LinearProgressIndicator(progress = { fraction },

@@ -219,6 +219,20 @@ class TeamResourceSnapshotGate(
         if (afterFraction == 0f) observeActiveHp(damagedSide, afterFraction, observedAt)
     }
 
+    private fun observeChargeImpact(at: Long, namedDefender: ActivePokemonSide? = null) {
+        val previous = lastImpactAt
+        if (previous != null && (at < previous || (at == previous && namedDefender == null))) return
+        val phase = chargeDefender?.takeIf { at - it.second in 0..12_000_000_000L }
+        val defender = namedDefender ?: phase?.first
+        if (defender == null) requestResourceWatch(at) else requestSnapshot(setOf(shieldCrop(defender)), at)
+        if (phase != null) chargeDefender = null
+        // A later generic report for the same pixels cannot restart the shield or adjacent ball check.
+        if (previous != at) {
+            lastImpactAt = at
+            impactCheckFrom = now()
+        }
+    }
+
     @Synchronized internal fun observe(article: RealityArticle) {
         val at = article.monotonicTimeNanos ?: return
         if (at > now()) return
@@ -236,22 +250,16 @@ class TeamResourceSnapshotGate(
                         }
                     }
                     GetReadyWitnessed, AttackIncoming -> {
+                        if (at <= (lastImpactAt ?: Long.MIN_VALUE)) return
                         val defender = if (payload == GetReadyWitnessed) ActivePokemonSide.OPPONENT else ActivePokemonSide.PLAYER
                         if (at >= (chargeDefender?.second ?: Long.MIN_VALUE)) chargeDefender = defender to at
                         requestSnapshot(setOf(shieldCrop(defender)), at)
                     }
-                    ChargeMoveUsedAnnounced -> {
-                        val defender = chargeDefender?.takeIf { at - it.second in 0..12_000_000_000L }?.first
-                        if (defender == null) requestResourceWatch(at) else {
-                            requestSnapshot(setOf(shieldCrop(defender)), at)
-                            chargeDefender = null
-                        }
-                        // A just-landed charge can remove a ball before its cry or entry banner is read.
-                        if (at > (lastImpactAt ?: Long.MIN_VALUE)) {
-                            lastImpactAt = at
-                            impactCheckFrom = now()
-                        }
-                    }
+                    ChargeMoveUsedAnnounced -> observeChargeImpact(at)
+                    is ChargedMoveEnergySpent -> observeChargeImpact(at, when (payload.side) {
+                        ActivePokemonSide.PLAYER -> ActivePokemonSide.OPPONENT
+                        ActivePokemonSide.OPPONENT -> ActivePokemonSide.PLAYER
+                    })
                     is RawTestimony -> if (article.sourceId.id == "ANNOUNCEMENT_WITNESS") {
                         val name = EntryAnnouncementSpeciesTextResolver.entryField(payload.data as? String ?: return)
                             ?: return
@@ -394,6 +402,8 @@ class InactiveBenchSnapshotGate(
                     is SpeciesCheckMeasured -> if (payload.side == ActivePokemonSide.PLAYER && payload.status == "OPENED" &&
                         payload.reason in setOf("SWITCH", "FAINT")) requestSnapshot(payload.triggerMonotonicNanos)
                     is PlayerInactiveHpBarMeasured -> measured(if (payload.slot == 0)
+                        BattleCropContracts.playerInactiveUpperHpBar.cropName else BattleCropContracts.playerInactiveLowerHpBar.cropName, at)
+                    is PlayerBenchHpMeasured -> measured(if (payload.screenSlot == 0)
                         BattleCropContracts.playerInactiveUpperHpBar.cropName else BattleCropContracts.playerInactiveLowerHpBar.cropName, at)
                     is PlayerInactiveSpeciesSpriteFingerprintMeasured -> measured(if (payload.slot == 0)
                         BattleCropContracts.playerInactiveUpperSpeciesSprite.cropName else BattleCropContracts.playerInactiveLowerSpeciesSprite.cropName, at)

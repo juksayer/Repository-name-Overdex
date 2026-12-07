@@ -2,26 +2,30 @@ package com.example.overdex.battle.observation
 
 import android.graphics.Bitmap
 import com.example.overdex.battle.artifact.FileCropArtifactStore
-import com.example.overdex.battle.custody.CropCaptured
-import com.example.overdex.battle.custody.PlayerInactiveHpBarMeasured
-import com.example.overdex.battle.custody.SourceId
+import com.example.overdex.battle.custody.*
+import com.example.overdex.battle.inference.PlayerTeamConfigurationScope
 import com.example.overdex.battle.timeline.observer.ObserverId
+import com.example.overdex.data.observation.SharedLatinTextRecognizer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import com.example.overdex.battle.timeline.observer.ObservationSource as ObserverSource
 
-/** Measures one player-inactive HP bar from verified PlayerInactiveHpBarCrop artifacts. */
+/** Measures a native bench card and verifies its owner from the source-frame CP. */
 class PersistedPlayerInactiveHpBarWitness(
     private val artifactStore: FileCropArtifactStore,
     private val slot: Int,
     private val crop: BattleCropContract,
     override val observerId: ObserverId,
-    override val name: String
+    override val name: String,
+    private val acceptsFrame: (String, Long) -> Boolean,
 ) : Observer {
     private var scope: CoroutineScope? = null
+    private data class CardReading(val cp: Int, val at: Long, val cropId: String, val ownerId: String)
 
     init { require(slot in 0..1) { "Player inactive HP slot must be 0 or 1." } }
 
@@ -29,20 +33,49 @@ class PersistedPlayerInactiveHpBarWitness(
         if (scope != null) return
         val sourceId = SourceId(observerId.id)
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { witnessScope ->
-            witnessScope.launch {
+            witnessScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                val team = PlayerTeamConfigurationScope()
+                var previous: CardReading? = null
                 match.articles.collect { article ->
+                    team.accept(article)
+                    if (article.payload == ObservationRestartedByUser) {
+                        team.clearConfigurations()
+                        previous = null
+                    }
                     val captured = article.payload as? CropCaptured ?: return@collect
                     if (captured.cropProvenance.cropName != crop.cropName) return@collect
+                    val at = article.monotonicTimeNanos ?: return@collect
+                    if (!acceptsFrame(crop.cropName, at)) return@collect
                     val bitmap = artifactStore.loadVerifiedPng(captured.artifact, captured.cropProvenance) ?: return@collect
                     try {
-                        val fill = PlayerInactiveHpBarMeasurer.measure(bitmap) ?: return@collect
+                        val reading = PlayerBenchCardHpMeasurer.measure(bitmap.width, bitmap.height, bitmap::getPixel)
+                            ?: return@collect
+                        val cp = readNativeCp(bitmap, reading.headerBottom) ?: return@collect
+                        if (!acceptsFrame(crop.cropName, at)) return@collect
+                        val owner = PlayerBenchHpOwner.resolve(cp, team.at(at).values)
+                        val member = owner?.payload as? PlayerTeamSlotConfigured
+                        val card = member?.ownedPokemon
+                        val evidence = mutableListOf(article.id.value)
+                        val payload = if (owner != null && member != null && card != null) {
+                            val first = previous
+                            previous = CardReading(cp, at, article.id.value, owner.id.value)
+                            if (first == null || first.cp != cp || first.ownerId != owner.id.value ||
+                                at - first.at !in 1..1_000_000_000L || !acceptsFrame(crop.cropName, first.at)) return@collect
+                            evidence.addAll(listOf(first.cropId, owner.id.value))
+                            PlayerBenchHpMeasured(slot, member.slot, member.speciesName, member.speciesId,
+                                card.ownedPokemonId, cp, reading.filledFraction)
+                        } else {
+                            // A real card was seen, but its roster owner is unresolved.
+                            previous = null
+                            PlayerInactiveHpBarMeasured(slot, reading.filledFraction)
+                        }
                         match.custody.submitTestimony(
                             sourceId = sourceId,
-                            payload = PlayerInactiveHpBarMeasured(slot, fill),
+                            payload = payload,
                             timestamp = article.perceivedAt,
                             confidence = null,
-                            evidenceReferences = listOf(article.id.value),
-                            monotonicTimeNanos = article.monotonicTimeNanos ?: return@collect
+                            evidenceReferences = evidence,
+                            monotonicTimeNanos = at,
                         )
                     } finally {
                         bitmap.recycle()
@@ -54,64 +87,39 @@ class PersistedPlayerInactiveHpBarWitness(
 
     override fun stop() { scope?.cancel("Witness stopped"); scope = null }
 
-    companion object {
-        fun upper(artifactStore: FileCropArtifactStore) = PersistedPlayerInactiveHpBarWitness(
-            artifactStore, 0, BattleCropContracts.playerInactiveUpperHpBar,
-            ObserverId("PLAYER_INACTIVE_UPPER_HP_BAR_WITNESS", ObserverSource.SCREEN_CAPTURE),
-            "Player Inactive Upper HP Bar"
-        )
-
-        fun lower(artifactStore: FileCropArtifactStore) = PersistedPlayerInactiveHpBarWitness(
-            artifactStore, 1, BattleCropContracts.playerInactiveLowerHpBar,
-            ObserverId("PLAYER_INACTIVE_LOWER_HP_BAR_WITNESS", ObserverSource.SCREEN_CAPTURE),
-            "Player Inactive Lower HP Bar"
-        )
-    }
-}
-
-/**
- * The two 160×160 reference cards have HP bands at y=138–150 and y=340–352
- * in the 160×380 Player Inactive Pokémon Region. Measurements scale those
- * established coordinates to each preserved crop's actual dimensions.
- */
-internal object PlayerInactiveHpBarMeasurer {
-    private const val REFERENCE_WIDTH = 160f
-    private const val REFERENCE_HEIGHT = 190f
-    private const val BAR_LEFT = 17f
-    private const val BAR_RIGHT = 144f
-    private const val BAR_TOP = 138f
-    private const val BAR_BOTTOM_OFFSET = 12f
-
-    fun measure(bitmap: Bitmap): Float? {
-        return measure(bitmap.width, bitmap.height, bitmap::getPixel)
-    }
-
-    internal fun measure(
-        width: Int,
-        height: Int,
-        pixelAt: (x: Int, y: Int) -> Int
-    ): Float? {
-        if (width < 16 || height < 38) return null
-        val left = (BAR_LEFT / REFERENCE_WIDTH * width).toInt().coerceAtLeast(0)
-        val right = (BAR_RIGHT / REFERENCE_WIDTH * width).toInt().coerceAtMost(width)
-        val top = (BAR_TOP / REFERENCE_HEIGHT * height).toInt().coerceAtLeast(0)
-        val bottom = ((BAR_TOP + BAR_BOTTOM_OFFSET) / REFERENCE_HEIGHT * height).toInt().coerceAtMost(height)
-        if (right - left < 8 || bottom - top < 3) return null
-
-        val columns = (left until right).map { x ->
-            val filledPixels = (top until bottom).count { y -> isHpFillPixel(pixelAt(x, y)) }
-            filledPixels * 2 >= bottom - top
+    private suspend fun readNativeCp(bitmap: Bitmap, bottom: Int): Int? {
+        val header = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bottom)
+        val enlarged = Bitmap.createScaledBitmap(header, header.width * 2, header.height * 2, true)
+        return try {
+            // Bench snapshots can retry within their existing window. Never
+            // enqueue a bench label ahead of an announcement or result reader.
+            SharedLatinTextRecognizer.readTextIfIdle(enlarged)?.let(PlayerBenchHpOwner::cpFromHeader)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } finally {
+            enlarged.recycle()
+            if (header !== bitmap) header.recycle()
         }
-        val filledColumns = columns.takeWhile { it }.count()
-        return (filledColumns.toFloat() / columns.size).takeIf { it >= 0.02f }
     }
 
-    private fun isHpFillPixel(color: Int): Boolean {
-        val red = color ushr 16 and 0xff
-        val green = color ushr 8 and 0xff
-        val blue = color and 0xff
-        val maximum = maxOf(red, green, blue)
-        val minimum = minOf(red, green, blue)
-        return maximum >= 100 && maximum - minimum >= 45
+    companion object {
+        fun upper(artifactStore: FileCropArtifactStore, acceptsFrame: (String, Long) -> Boolean) =
+            create(artifactStore, 0, BattleWitnessContracts.playerInactiveUpperHpBar, "Player Inactive Upper HP Bar", acceptsFrame)
+
+        fun lower(artifactStore: FileCropArtifactStore, acceptsFrame: (String, Long) -> Boolean) =
+            create(artifactStore, 1, BattleWitnessContracts.playerInactiveLowerHpBar, "Player Inactive Lower HP Bar", acceptsFrame)
+
+        private fun create(
+            artifactStore: FileCropArtifactStore,
+            slot: Int,
+            contract: BattleWitnessContract<PlayerBenchHpMeasured>,
+            name: String,
+            acceptsFrame: (String, Long) -> Boolean,
+        ) = PersistedPlayerInactiveHpBarWitness(
+            artifactStore, slot, contract.crop,
+            ObserverId(contract.witnessId, ObserverSource.SCREEN_CAPTURE), name, acceptsFrame,
+        )
     }
 }

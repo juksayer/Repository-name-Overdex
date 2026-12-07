@@ -45,7 +45,7 @@ data class OpponentMovePossibilities(
     val chargedMoves: List<OverlayMovePossibility>
 )
 
-/** Last witnessed counts, retained while the game's own badge is absent. */
+/** Latest witnessed counts, in source-time order. */
 data class HudOpponentResources(val pokeBalls: Int? = null, val shields: Int? = null)
 
 internal data class HudFinishingCredit(val decision: FinishingHitCredited, val showUntilNanos: Long)
@@ -66,14 +66,6 @@ data class OverlayMovePossibility(
 }
 
 object DroidballOverlayPresentation {
-    private val _opponentBadgeContent = MutableStateFlow(RetainedBadgeContent())
-    internal val opponentBadgeContent = _opponentBadgeContent.asStateFlow()
-
-    private fun invalidateOpponentBadge(at: Long) {
-        val old = _opponentBadgeContent.value
-        _opponentBadgeContent.value = RetainedBadgeContent(old.revision + 1, maxOf(old.changedAtNanos, at))
-    }
-
     private val _opponentResources = MutableStateFlow(HudOpponentResources())
     val opponentResources = _opponentResources.asStateFlow()
     private val resourceTimes = mutableMapOf<OpponentBattleResource, Long>()
@@ -123,7 +115,6 @@ object DroidballOverlayPresentation {
             OpponentBattleResource.POKE_BALLS -> old.copy(pokeBalls = count.visibleCount)
             OpponentBattleResource.SHIELDS -> old.copy(shields = count.visibleCount)
         }
-        if (_opponentResources.value != old) invalidateOpponentBadge(at)
         recordBattleBadgePresent()
     }
     private val _mode = MutableStateFlow(DroidballOverlayMode.PRE_BATTLE)
@@ -306,7 +297,6 @@ object DroidballOverlayPresentation {
     @Synchronized fun clearOpponentSpecies() {
         lastOpponentHpAt = Long.MIN_VALUE
         _finishingCredit.value = null
-        _opponentBadgeContent.value = RetainedBadgeContent(_opponentBadgeContent.value.revision + 1)
         _opponentResources.value = HudOpponentResources()
         resourceTimes.clear()
         _opponentEnergyHud.value = OpponentEnergyHud()
@@ -418,7 +408,6 @@ object DroidballOverlayPresentation {
             }
         }
         if (activeOpponentSpeciesName != speciesName) {
-            invalidateOpponentBadge(observedAtNanos ?: System.nanoTime())
             opponentFastMoveCandidateNames = null
             opponentAudioFavoredMoveName = null
         }
@@ -446,11 +435,10 @@ object DroidballOverlayPresentation {
 
     /**
      * Replace the presentation's complete faint resolution after source-time evidence changes.
-     * The caller serializes current snapshots, including revisions caused by late evidence;
-     * [at] dates badge invalidation, not the freshness of this resolved snapshot. A historical
-     * correction must not select an older active opponent or rewrite witnessed resource counts.
+     * The caller serializes current snapshots, including revisions caused by late evidence.
+     * A historical correction leaves the current active opponent and witnessed resource counts intact.
      */
-    @Synchronized fun reconcileOpponentFaints(speciesNames: Set<String>, at: Long) {
+    @Synchronized fun reconcileOpponentFaints(speciesNames: Set<String>) {
         val resolved = speciesNames.map(TeamLossResolver::speciesKey).filter(String::isNotBlank).toSet()
         if (resolved == faintedSpeciesNames) return
         faintedSpeciesNames.clear()
@@ -459,16 +447,15 @@ object DroidballOverlayPresentation {
             val fainted = TeamLossResolver.speciesKey(observed.speciesName) in resolved
             if (observed.isFainted == fainted) observed else observed.copy(isFainted = fainted)
         }
-        invalidateOpponentBadge(at)
         // Restoring a wrongly dimmed active cell must restore its existing move knowledge,
         // while a correction about an earlier opponent leaves the current actor selected.
         publishMovePossibilities()
     }
 
-    @Synchronized fun markOpponentFainted(speciesName: String? = activeOpponentSpeciesName, at: Long = System.nanoTime()) {
+    @Synchronized fun markOpponentFainted(speciesName: String? = activeOpponentSpeciesName) {
         val target = speciesName ?: return
         val targetKey = TeamLossResolver.speciesKey(target)
-        if (faintedSpeciesNames.add(targetKey)) invalidateOpponentBadge(at)
+        faintedSpeciesNames.add(targetKey)
         _opponentSpecies.value = _opponentSpecies.value.map { observed ->
             if (TeamLossResolver.speciesKey(observed.speciesName) == targetKey) {
                 observed.copy(isFainted = true)
@@ -480,8 +467,7 @@ object DroidballOverlayPresentation {
     }
 
     /** Only a visible, validated badge showing zero remaining balls calls this. */
-    @Synchronized fun markOpponentTeamFainted(at: Long = System.nanoTime()) {
-        if (_opponentSpecies.value.any { !it.isFainted }) invalidateOpponentBadge(at)
+    @Synchronized fun markOpponentTeamFainted() {
         _opponentSpecies.value.forEach { faintedSpeciesNames += TeamLossResolver.speciesKey(it.speciesName) }
         _opponentSpecies.value = _opponentSpecies.value.map { it.copy(isFainted = true) }
         _activeOpponentMovePossibilities.value = null

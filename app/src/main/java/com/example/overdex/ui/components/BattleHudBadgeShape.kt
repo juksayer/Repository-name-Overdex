@@ -29,7 +29,7 @@ internal object BattleHudBadgeStyle {
     fun textShadow(density: Density): Shadow = with(density) {
         Shadow(Color.White, Offset(.5.dp.toPx(), .5.dp.toPx()), .75.dp.toPx())
     }
-    // Approximately 17 capture pixels at 672/1080 scale in the retained GO badge.
+    // Approximately 17 capture pixels at 672/1080 scale in the native GO badge.
     // Scale with badge width, not Android font or density settings.
     fun cornerPx(width: Float): Float = width * 27f / 415f
     fun rosterPadding(widthPx: Float, density: Float) =

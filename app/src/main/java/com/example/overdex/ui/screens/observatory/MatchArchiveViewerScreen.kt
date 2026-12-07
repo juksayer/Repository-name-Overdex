@@ -80,6 +80,7 @@ fun MatchArchiveViewerScreen(
     startInReplay: Boolean = false,
     sharedReplay: com.example.overdex.battle.replay.SharedReplay? = null,
     initialCursorNanos: Long? = null,
+    findSavedReplayUri: (suspend (String) -> android.net.Uri?)? = null,
 ) {
     val context = LocalContext.current
     var selectedIndex by remember { mutableIntStateOf(0) }
@@ -178,7 +179,8 @@ fun MatchArchiveViewerScreen(
             resolveFastMoves = resolveFastMoves,
             impactArchiveUri = impactArchiveUri,
             replayPreparation = replayPreparation,
-            resolveSpeciesNames = resolveSpeciesNames
+            resolveSpeciesNames = resolveSpeciesNames,
+            findSavedReplayUri = findSavedReplayUri,
         )
         return
     }
@@ -434,7 +436,8 @@ private fun ArchiveArticleRow(
             is ArchivedChargeMoveUsedAnnounced -> "CHARGE MOVE USED"
             is ArchivedDeviceMotionPulseMeasured -> "DEVICE MOTION PULSE [${p.durationNanos / 1_000_000} ms, peak=${String.format(Locale.ROOT, "%.3f", p.peakLinearAccelerationMetersPerSecondSquared)} m/s², samples=${p.sampleCount}]"
             is ArchivedChargeMoveQteVibrationPatternInferred -> "CHARGE MOVE QTE VIBRATION [side=${p.side}, pulses=${p.pulseCount}, window=${String.format(Locale.ROOT, "%.2f", p.windowNanos / 1_000_000_000.0)}s]"
-            is ArchivedPlayerInactiveHpBarMeasured -> "INACTIVE HP [slot=${p.slot}, fill=${String.format(Locale.ROOT, "%.1f", p.filledFraction * 100)}%]"
+            is ArchivedPlayerInactiveHpBarMeasured -> "UNASSIGNED INACTIVE HP [screenSlot=${p.slot}, fill=${String.format(Locale.ROOT, "%.1f", p.filledFraction * 100)}%]"
+            is ArchivedPlayerBenchHpMeasured -> "PLAYER BENCH HP [${p.speciesName}, teamSlot=${p.teamSlot}, screenSlot=${p.screenSlot}, fill=${String.format(Locale.ROOT, "%.1f", p.filledFraction * 100)}%]"
             is com.example.overdex.battle.archive.ArchivedPlayerShieldCountMeasured -> "PLAYER SHIELDS [${p.visibleCount}/${p.maximumCount} visible]"
             is ArchivedPlayerPokeBallCountMeasured -> "PLAYER POKÉ BALLS [${p.visibleCount}/${p.maximumCount} visible]"
             is ArchivedOpponentBattleResourceCountMeasured -> "OPPONENT ${p.resource.replace('_', ' ')} [${p.visibleCount}/${p.maximumCount} visible]"
@@ -571,7 +574,8 @@ private fun ArticleDetailsOverlay(
                 is ArchivedChargeMoveUsedAnnounced -> "CHARGE MOVE USED"
                 is ArchivedDeviceMotionPulseMeasured -> "DEVICE MOTION PULSE [duration=${p.durationNanos} ns, peak=${p.peakLinearAccelerationMetersPerSecondSquared} m/s², rms=${p.rmsLinearAccelerationMetersPerSecondSquared} m/s², samples=${p.sampleCount}, sensor=${p.sensorType}]"
                 is ArchivedChargeMoveQteVibrationPatternInferred -> "CHARGE MOVE QTE VIBRATION [side=${p.side}, pulses=${p.pulseCount}, window=${p.windowNanos} ns, basis=${p.basis}]"
-                is ArchivedPlayerInactiveHpBarMeasured -> "INACTIVE HP [slot=${p.slot}, fill=${String.format(Locale.ROOT, "%.1f", p.filledFraction * 100)}%]"
+                is ArchivedPlayerInactiveHpBarMeasured -> "UNASSIGNED INACTIVE HP [screenSlot=${p.slot}, fill=${String.format(Locale.ROOT, "%.1f", p.filledFraction * 100)}%]"
+                is ArchivedPlayerBenchHpMeasured -> "PLAYER BENCH HP [${p.speciesName}, speciesId=${p.speciesId}, ownedPokemonId=${p.ownedPokemonId}, CP=${p.cp}, teamSlot=${p.teamSlot}, screenSlot=${p.screenSlot}, fill=${String.format(Locale.ROOT, "%.1f", p.filledFraction * 100)}%]"
                 is com.example.overdex.battle.archive.ArchivedPlayerShieldCountMeasured -> "PLAYER SHIELDS [${p.visibleCount}/${p.maximumCount} visible]"
                 is ArchivedPlayerPokeBallCountMeasured -> "PLAYER POKÉ BALLS [${p.visibleCount}/${p.maximumCount} visible]"
                 is ArchivedOpponentBattleResourceCountMeasured -> "OPPONENT ${p.resource.replace('_', ' ')} [${p.visibleCount}/${p.maximumCount} visible]"

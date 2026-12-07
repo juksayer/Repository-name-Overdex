@@ -247,7 +247,7 @@ class Match(
     private fun broadcastArticle(article: RealityArticle, alreadyAnnounced: Boolean = false) {
         faintSignals.observe(article)
         if (article.payload is MatchEnded) faintSignals.takeOpponentHudUpdate()?.let { names ->
-            DroidballOverlayPresentation.reconcileOpponentFaints(names, article.monotonicTimeNanos ?: 0L)
+            DroidballOverlayPresentation.reconcileOpponentFaints(names)
         }
         publishToArticleStreams(article, alreadyAnnounced)
     }
@@ -874,10 +874,7 @@ class Match(
                 // arrived. Render the current source-evidence resolution, never
                 // accumulate names from potentially superseded faint conclusions.
                 faintSignals.takeOpponentHudUpdate()?.let { names ->
-                    DroidballOverlayPresentation.reconcileOpponentFaints(
-                        names,
-                        article.monotonicTimeNanos ?: 0L,
-                    )
+                    DroidballOverlayPresentation.reconcileOpponentFaints(names)
                 }
                 processingSpan?.next("hud_resources")
                 (article.payload as? com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured)?.let { measured ->

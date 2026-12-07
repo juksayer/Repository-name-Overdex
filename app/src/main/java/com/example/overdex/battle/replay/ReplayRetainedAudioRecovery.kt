@@ -41,10 +41,15 @@ data class ReplayAudioRecovery(val charges: List<ReplayRecoveredCharge> = emptyL
     val partialCryCandidates: List<ReplayPartialCryCandidate> = emptyList(),
     val terminalWholeCries: List<ReplayRecoveredCry> = emptyList(),
     val cryOverlapEffects: List<ReplayCryOverlapEffect> = emptyList(),
-    val entranceSounds: List<ReplayEntranceSound> = emptyList())
+    val entranceSounds: List<ReplayEntranceSound> = emptyList(),
+    val sourceReadFailed: Boolean = false,
+) {
+    val hasReaderFailure get() = sourceReadFailed || unavailableArtifacts.any { it != ReplayRetainedAudioRecovery.SELECTION_BOUND }
+}
 
 /** Bounded completed-archive study path. No writes, original Article mutations or live submissions. */
 object ReplayRetainedAudioRecovery {
+    internal const val SELECTION_BOUND = "Audio selection may have reached its bound"
     private const val SECOND = 1_000_000_000L
     private const val WHOLE_FIT_TOLERANCE_NANOS = 5_000_000L
     private const val FRAGMENT_SAMPLES = 4800
@@ -128,7 +133,7 @@ object ReplayRetainedAudioRecovery {
             .mapNotNull { it.monotonicTimeNanos }.minOrNull()
         if (end != null && (selected.count { it.monotonicTimeNanos!! < end - 40 * SECOND } >= 64 ||
                     selected.count { it.monotonicTimeNanos!! >= end - 40 * SECOND } >= 64))
-            unavailable += "Audio selection may have reached its bound"
+            unavailable += SELECTION_BOUND
         for (article in selected) {
             checkCancelled()
             val p = article.payload as ArchivedAudioCaptured
@@ -203,7 +208,8 @@ object ReplayRetainedAudioRecovery {
             for (startSample in starts) {
                 checkCancelled()
                 val slice = mono.copyOfRange(startSample, minOf(startSample + window, mono.size))
-                val fits = prepared.mapNotNull { r -> r.matcher.measureMono8k(slice).firstOrNull()?.let { fit ->
+                val query = CryWaveformMatcher.Query(slice)
+                val fits = prepared.mapNotNull { r -> r.matcher.measureMono8k(query).firstOrNull()?.let { fit ->
                     Hit(r.ref, r.duration, ReplayAudioFragment(article.articleId, article.monotonicTimeNanos!!, p.sha256,
                         r.ref.sha256, startSample * SECOND / 8000 + fit.offsetNanos, r.offsets[fit.speciesId - 1] * SECOND / 8000,
                         fit.durationNanos, fit.correlation))

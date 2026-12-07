@@ -55,13 +55,19 @@ object ArchivedSpeciesCropRecognizer {
         onProgress: (ReplayCropProgress) -> Unit,
         cache: ReplayReviewCache?,
         onIncomplete: () -> Unit = {},
+        onUnavailableCrop: (String) -> Unit = {},
+        onOcrUnavailable: () -> Unit = onIncomplete,
     ): List<ReplayIdentityObservation> = withContext(Dispatchers.IO) {
-        if (!archive.mediaIncluded || knownSpeciesNames.isEmpty()) return@withContext emptyList()
+        if (!archive.mediaIncluded) return@withContext emptyList()
         val targets = listOf(
             sampleTargets(archive, "PLAYER", BattleCropContracts.playerActiveSpeciesText.cropName),
             sampleTargets(archive, "OPPONENT", BattleCropContracts.opponentActiveSpeciesText.cropName)
         ).flatten()
         if (targets.isEmpty()) return@withContext emptyList()
+        if (knownSpeciesNames.isEmpty()) {
+            onIncomplete()
+            return@withContext emptyList()
+        }
 
         val rows = archive.articles.filter { it.matchId == archive.matchId }
         val hasStart = rows.badgeBattleBoundary() != null
@@ -89,11 +95,13 @@ object ArchivedSpeciesCropRecognizer {
                 val bytes = encodedArtifacts[path]
                 val name = if (bytes == null || !target.matches(bytes)) {
                     complete = false
+                    onUnavailableCrop(target.articleId)
                     null
                 } else {
                     val bitmap = decodeTargetCrop(bytes, target.payload)?.ownedOcrPixels(target.payload.statusBarRows, target.payload.overlayBounds)
                     if (bitmap == null) {
                         complete = false
+                        onUnavailableCrop(target.articleId)
                         null
                     } else try {
                         // New recordings retain the HUD footprint from capture time.
@@ -104,7 +112,7 @@ object ArchivedSpeciesCropRecognizer {
                                 heightProfiles.getValue(target.side))
                             if (hadReadFailure) {
                                 complete = false
-                                onIncomplete()
+                                if (onlyUnavailableFailures) onOcrUnavailable() else onIncomplete()
                             }
                             candidates
                         }

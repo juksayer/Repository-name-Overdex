@@ -6,6 +6,7 @@ import android.util.Log
 import com.example.overdex.model.observation.RecognitionResult
 import kotlinx.coroutines.CancellationException
 import com.example.overdex.model.observation.OcrTextEvidence
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.text.Text
 
 /**
@@ -31,6 +32,8 @@ object SpeciesNameRecognizer {
     internal class ReadingTurn(private val read: suspend (Bitmap) -> Text) {
         var hadReadFailure: Boolean = false
             private set
+        private var hadOtherReadFailure = false
+        val onlyUnavailableFailures get() = hadReadFailure && !hadOtherReadFailure
         var nativeReadNanos: Long = 0L
             private set
         var readCount: Int = 0
@@ -41,7 +44,10 @@ object SpeciesNameRecognizer {
             sourceContext: OcrSourceContext? = null,
             heightProfile: OcrHeightProfile? = null,
             accepts: (String) -> Boolean = { false },
-        ): List<Candidate> = recognizeInTurn(bitmap, sourceContext, heightProfile, accepts, { hadReadFailure = true }) { input ->
+        ): List<Candidate> = recognizeInTurn(bitmap, sourceContext, heightProfile, accepts, { error ->
+            hadReadFailure = true
+            if ((error as? MlKitException)?.errorCode != MlKitException.UNAVAILABLE) hadOtherReadFailure = true
+        }) { input ->
             val startedAt = System.nanoTime()
             try { read(input) } finally {
                 nativeReadNanos += System.nanoTime() - startedAt
@@ -76,7 +82,7 @@ object SpeciesNameRecognizer {
         sourceContext: OcrSourceContext?,
         heightProfile: OcrHeightProfile?,
         accepts: (String) -> Boolean,
-        onReadFailure: () -> Unit,
+        onReadFailure: (Exception) -> Unit,
         read: suspend (Bitmap) -> Text,
     ): List<Candidate> {
         val candidates = linkedSetOf<Candidate>()
@@ -107,7 +113,7 @@ object SpeciesNameRecognizer {
 
     private suspend fun recognize(
         treatment: String, original: Bitmap, prepared: Bitmap,
-        context: OcrSourceContext?, profile: OcrHeightProfile?, onReadFailure: () -> Unit,
+        context: OcrSourceContext?, profile: OcrHeightProfile?, onReadFailure: (Exception) -> Unit,
         read: suspend (Bitmap) -> Text,
     ): OcrTextEvidence? = try {
         val reading = OcrWordGeometry.read(original, prepared,
@@ -120,7 +126,7 @@ object SpeciesNameRecognizer {
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
-        onReadFailure()
+        onReadFailure(error)
         Log.e("SPECIES_RECOGNIZER", "Recognition failed treatment=$treatment", error)
         null
     } finally {

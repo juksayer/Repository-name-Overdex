@@ -9,6 +9,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FinishingObservationArchiveTest {
+    @Test fun compactKeepsTheLatestCompleteBarAudioOnEachSideWithoutARecognitionOrFaint() {
+        fun hp(id: String, side: ActivePokemonSide, at: Long) = RealityArticleArchiveMapper.map(live(id,
+            CompleteHpBarObserved(side, 343, 372, 536, 389, 672, 1493, 189, 0, 4,
+                "UNRESOLVED_COLOR", null, null, 242.9f, null, 61, 102), at))
+            .copy(sourceId = "COMPLETE_${side.name}_HP_BAR_FRAME_WITNESS")
+        fun clip(id: String, parent: ArchivedRealityArticle) = parent.copy(articleId = id,
+            sourceId = "FINAL_EXCHANGE_AUDIO_CAPTURE", monotonicTimeNanos = parent.monotonicTimeNanos!! - 1_500_000_000L,
+            payload = ArchivedAudioCaptured("audio/a.wav", "a".repeat(64), 768_044, "audio/wav", 48_000, 2,
+                4_000_000_000L, "FINAL_HP_EXCHANGE", "PLAYBACK_POKEMON_GO"), evidenceReferences = listOf(parent.articleId))
+        val first = hp("early", ActivePokemonSide.OPPONENT, 5_000_000_000L)
+        val last = hp("orange", ActivePokemonSide.OPPONENT, 162_175_685_548L)
+        val player = hp("player", ActivePokemonSide.PLAYER, 159_000_000_000L)
+        val opponentClip = clip("opponent-audio", last)
+        val playerClip = clip("player-audio", player)
+        val rows = listOf(opponentClip, clip("older", first), playerClip,
+            opponentClip.copy(articleId = "outside", monotonicTimeNanos = 20_000_000_000L),
+            opponentClip.copy(articleId = "foreign", matchId = "another match"), first, last, player)
+        val selected = MatchArchiveArticleSelector.select(rows, MatchArchiveExportMode.COMPACT_CITED_EVIDENCE)
+        assertEquals(listOf(opponentClip, playerClip, first, last, player), selected)
+    }
+
     @Test fun `longer QTE collection retains all34 actual frame references without a faint event`() {
         val refs = (1..34).map { "image-$it" }
         val sequence = live("qte-sequence", TerminalVisualSequenceCaptured(ActivePokemonSide.OPPONENT,

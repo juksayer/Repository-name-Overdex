@@ -31,6 +31,9 @@ internal object BattleStartEvidence {
         is ArchivedBattleDecisionTimerObserved -> p.secondsRemaining != null
         is FastMoveSoundMeasured -> p.audible && p.referenceMatchAccepted
         is ArchivedFastMoveSoundMeasured -> p.audible && p.referenceMatchAccepted
+        // The fill sampler also sees shading in the VS screen. Keep the reading for
+        // energy analysis after an independent battle cue establishes the boundary.
+        is PlayerChargeMoveEnergyFillIncreased, is ArchivedPlayerChargeMoveEnergyFillIncreased -> false
         is PlayerChargeButtonFillHeightMeasured -> p.fillHeightFraction?.let { it in 0f..1f } == true
         is ArchivedPlayerChargeButtonFillHeightMeasured -> p.fillHeightFraction?.let { it in 0f..1f } == true
         is RawTestimony -> hasCapture && battleAnnouncement(source, p.data as? String)
@@ -63,7 +66,6 @@ internal object BattleStartEvidence {
         is FinishingHitCredited, is ArchivedFinishingHitCredited,
         is StatChangeObserved, is ArchivedStatChangeObserved,
         is ActiveHpBarBorderPulseObserved, is ArchivedActiveHpBarBorderPulseObserved,
-        is PlayerChargeMoveEnergyFillIncreased, is ArchivedPlayerChargeMoveEnergyFillIncreased,
         is ChargeMoveQteVibrationPatternInferred, is ArchivedChargeMoveQteVibrationPatternInferred -> true
         else -> false
     }

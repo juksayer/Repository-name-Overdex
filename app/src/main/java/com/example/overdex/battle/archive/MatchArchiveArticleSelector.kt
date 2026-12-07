@@ -2,6 +2,8 @@ package com.example.overdex.battle.archive
 
 import com.example.overdex.battle.observation.BattleCalibrationPreviewSelection
 import com.example.overdex.battle.observation.FINAL_HIT_CROP_SOURCE
+import com.example.overdex.battle.audio.FINAL_EXCHANGE_AUDIO_SOURCE
+import com.example.overdex.battle.audio.FINAL_EXCHANGE_AUDIO_CUE
 
 /** Selects a self-contained Timeline slice for a requested archive profile. */
 object MatchArchiveArticleSelector {
@@ -15,8 +17,9 @@ object MatchArchiveArticleSelector {
         val retainedIds = linkedSetOf<String>()
         val pendingIds = ArrayDeque<String>()
         val previewIds = calibrationPreviewIds(articles)
-        val endingAnnouncementIds = articles.groupBy { it.matchId }.values.flatMap {
-            ReplayEndingAnnouncementCrops.select(it)
+        val exchangeAudioIds = finalExchangeAudioIds(articles, byId)
+        val endingAnnouncementIds = articles.groupBy { it.matchId }.entries.flatMap { (matchId, rows) ->
+            ReplayEndingAnnouncementCrops.select(rows) + MatchEndConcession.candidateCrops(MatchArchive(matchId = matchId, articles = rows))
         }.mapTo(hashSetOf()) { it.articleId }
         val endingHpFrameIds = articles.groupBy { it.matchId }.values.flatMap {
             ReplayEndingHpFrames.select(it)
@@ -30,7 +33,8 @@ object MatchArchiveArticleSelector {
         // recall/send-out testimony.
         articles.filter {
             !isRawArtifact(it) || isCalibrationSample(it) ||
-                it.articleId in previewIds || it.articleId in endingAnnouncementIds || it.articleId in endingHpFrameIds
+                it.articleId in previewIds || it.articleId in endingAnnouncementIds || it.articleId in endingHpFrameIds ||
+                it.articleId in exchangeAudioIds
         }.forEach { article ->
             retainedIds += article.articleId
             article.referencedArticleIds().forEach(pendingIds::addLast)
@@ -45,8 +49,27 @@ object MatchArchiveArticleSelector {
         return articles.filter { it.articleId in retainedIds }
     }
 
-    private fun isRawArtifact(article: ArchivedRealityArticle): Boolean =
+    internal fun isRawArtifact(article: ArchivedRealityArticle): Boolean =
         article.payload is ArchivedCropCaptured || article.payload is ArchivedAudioCaptured
+
+    /** Preserve the latest bounded clip for each side even if every recognizer abstained. */
+    private fun finalExchangeAudioIds(rows: List<ArchivedRealityArticle>, byId: Map<String, ArchivedRealityArticle>): Set<String> {
+        val retained = mutableMapOf<Pair<String, String>, ArchivedRealityArticle>()
+        for (row in rows) {
+            if (row.sourceId != FINAL_EXCHANGE_AUDIO_SOURCE) continue
+            val pcm = row.payload as? ArchivedAudioCaptured ?: continue
+            val at = row.monotonicTimeNanos ?: continue
+            val cue = row.evidenceReferences.orEmpty().singleOrNull()?.let(byId::get) ?: continue
+            val hp = cue.payload as? ArchivedCompleteHpBarObserved ?: continue
+            val cueAt = cue.monotonicTimeNanos ?: continue
+            if (pcm.cueKind != FINAL_EXCHANGE_AUDIO_CUE || pcm.durationNanos !in 1..4_000_000_000L ||
+                cueAt < at || cueAt - at > pcm.durationNanos || row.matchId != cue.matchId ||
+                hp.side !in setOf("PLAYER", "OPPONENT") || cue.sourceId != "COMPLETE_${hp.side}_HP_BAR_FRAME_WITNESS") continue
+            val key = row.matchId to hp.side
+            if ((retained[key]?.monotonicTimeNanos ?: Long.MIN_VALUE) < at) retained[key] = row
+        }
+        return retained.values.mapTo(hashSetOf()) { it.articleId }
+    }
 
     private fun isCalibrationSample(article: ArchivedRealityArticle): Boolean {
         val crop = article.payload as? ArchivedCropCaptured ?: return false

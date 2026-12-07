@@ -8,7 +8,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.overdex.battle.archive.*
+import com.example.overdex.battle.replay.ReplayPreparationCoordinator
 import com.example.overdex.ui.components.glassShield
 import com.example.overdex.ui.screens.observatory.MatchSummaryScreen
 import com.example.overdex.ui.screens.observatory.MatchSummaryRoute
@@ -16,6 +18,11 @@ import com.example.overdex.ui.screens.observatory.MatchArchiveViewerScreen
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.CopyOnWriteArraySet
+import kotlinx.coroutines.flow.flowOf
 
 class MatchSummaryNavigationDeviceTest {
     @get:Rule val compose = createComposeRule()
@@ -149,6 +156,59 @@ class MatchSummaryNavigationDeviceTest {
         compose.waitUntil(5_000) { compose.onAllNodesWithText("YOU WIN").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("YOU WIN").assertIsDisplayed()
         assertEquals(2, timeline.getArticles().size)
+    }
+
+    @Test fun inspectTimelineOpensTheMatchingMediaPackageWhenSaveFinishes() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val matchId = UUID.randomUUID().toString()
+        val directory = ArchiveDirectoryManager(context)
+        val requestedIds = CopyOnWriteArraySet<String>()
+        val root = File(context.cacheDir, "replay-test-$matchId").apply { mkdirs() }
+        val archiveDir = File(context.filesDir, "match_archives").apply { mkdirs() }
+        val staged = File(archiveDir, "$matchId.tmp")
+        val saved = File(archiveDir, "2026-12-07_00-00-00_$matchId.odxmatch.zip")
+        try {
+            val png = android.util.Base64.decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+                android.util.Base64.DEFAULT)
+            val hash = MessageDigest.getInstance("SHA-256").digest(png).joinToString("") { "%02x".format(it) }
+            val path = "artifacts/crops/sha256/$hash.png"
+            File(root, path).apply { parentFile!!.mkdirs(); writeBytes(png) }
+            val articles = fixture().articles.map { it.copy(matchId = matchId) }
+            val crop = articles.first().copy(articleId = "crop", sourceId = "CROP_CAPTURE",
+                payload = ArchivedCropCaptured(path, hash, png.size.toLong(), "image/png", "test crop", 1, 1, 0, 0, 1, 1))
+            val complete = MatchArchive(matchId = matchId, articles = articles + crop)
+            // Only the published package contains the opponent identity.
+            val snapshot = complete.copy(articles = listOf(articles.first(), crop))
+            staged.outputStream().use { MatchArchivePackageWriter.write(complete, it, root) }
+            compose.setContent {
+                val scope = rememberCoroutineScope()
+                val preparation = remember { ReplayPreparationCoordinator(context, scope, flowOf(true), { null }, { emptySet() }) }
+                var lcd by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
+                Column {
+                    Box(Modifier.size(320.dp, 300.dp)) {
+                        MatchArchiveViewerScreen(snapshot, onBack = {}, onLcdContentUpdate = { lcd = it },
+                            replayPreparation = preparation, initialCursorNanos = 3_000_000_000L,
+                            findSavedReplayUri = { id -> requestedIds.add(id); directory.savedReplayUri(id) })
+                    }
+                    Box(Modifier.size(220.dp, 170.dp)) { lcd?.invoke() }
+                }
+            }
+            compose.onNodeWithText("Replay").performClick()
+            compose.onNodeWithText("Open Replay").performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("WAITING FOR MATCH TO SAVE").fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(setOf(matchId), requestedIds.toSet())
+            compose.onNodeWithText("Play").assertDoesNotExist()
+            assertTrue("Publish the complete package", staged.renameTo(saved))
+            compose.waitUntil(30_000) { compose.onAllNodesWithContentDescription("Sneasel").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("Sneasel").assertIsDisplayed()
+            compose.onNodeWithText("Play").assertIsDisplayed()
+            compose.onNodeWithText("Replay unavailable").assertDoesNotExist()
+        } finally {
+            staged.delete()
+            saved.delete()
+            root.deleteRecursively()
+        }
     }
 
     @Test fun archiveDetailsAreReachableThroughThePhysicalActionCycle() {

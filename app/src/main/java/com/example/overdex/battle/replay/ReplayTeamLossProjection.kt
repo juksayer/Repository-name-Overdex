@@ -4,6 +4,7 @@ import com.example.overdex.battle.archive.*
 import com.example.overdex.battle.observation.BattleCropContracts
 import com.example.overdex.battle.observation.isSideLocatedSpeciesSource
 import com.example.overdex.battle.inference.ConfirmedOpeningLead
+import com.example.overdex.battle.inference.PlayerBenchSurvivalEvidence
 import com.example.overdex.battle.inference.TeamLossObservation
 import com.example.overdex.battle.inference.TeamLossResolution
 import com.example.overdex.battle.inference.TeamLossResolver
@@ -36,7 +37,7 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
     private val observationsBySide = listOf("PLAYER", "OPPONENT").associateWith { side ->
         // Keep contradictory copies here: the shared resolver needs them as
         // unknown barriers rather than silently bridging the missing evidence.
-        sourceArticles.mapNotNull { article ->
+        val observations = sourceArticles.mapNotNull { article ->
             val at = article.monotonicTimeNanos ?: return@mapNotNull null
             when (val p = article.payload) {
                 is ArchivedActivePokemonSpeciesWitnessed -> if (p.side == side)
@@ -85,6 +86,7 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
                 else -> null
             }
         }
+        if (side == "PLAYER") observations + PlayerBenchSurvivalEvidence.observations(sourceArticles) else observations
     }
     val faintLimits = observationsBySide.mapValues { (side, rows) ->
         com.example.overdex.battle.inference.TeamFaintLimits(side == "PLAYER").also { limits ->
@@ -97,10 +99,17 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
     private val reconciledSides = observationsBySide.filterValues { observations ->
         observations.filterIsInstance<TeamLossObservation.Count>().map { it.articleId }.distinct().size >= 2
     }.keys
+    private val originalResolutions = observationsBySide.mapValues { (side, observations) ->
+        val opening = if (side == "PLAYER") confirmedOpeningLead(observations) else null
+        TeamLossResolver.resolve(observations, opening)
+    }
+    private val recoveredReturn = ReplayLastBallReturn.recover(archive, originalResolutions.getValue("OPPONENT"))
+    val recoveredOpponentIdentity get() = recoveredReturn?.identity
     val resolutionsByArticleId: Map<String, TeamLossResolution> = buildMap {
-        observationsBySide.forEach { (side, observations) ->
-            val opening = if (side == "PLAYER") confirmedOpeningLead(observations) else null
-            TeamLossResolver.resolve(observations, opening).forEach { resolution ->
+        originalResolutions.forEach { (side, resolutions) ->
+            resolutions.forEach { baseline ->
+                val resolution = recoveredReturn?.resolution
+                    ?.takeIf { side == "OPPONENT" && it.lossId == baseline.lossId } ?: baseline
                 resolution.resolvedCandidates.forEach { candidate ->
                     // One captured 3 -> 1 count can resolve two owners without
                     // supplying either owner's individual faint clock. Keep

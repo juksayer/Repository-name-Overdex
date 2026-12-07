@@ -61,7 +61,6 @@ class RecordedLiveTeamLossHistoryTest {
                 if (history.accept(article) && side == ActivePokemonSide.OPPONENT) {
                     presentation.reconcileOpponentFaints(
                         history.resolutions.mapNotNull { it.resolved?.speciesName }.toSet(),
-                        requireNotNull(article.monotonicTimeNanos),
                     )
                 }
                 emitted += trackers.getValue(side).acceptAll(article).map { Emission(side, article, it) }

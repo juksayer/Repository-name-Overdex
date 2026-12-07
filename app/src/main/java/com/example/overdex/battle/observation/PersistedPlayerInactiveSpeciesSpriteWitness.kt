@@ -35,6 +35,9 @@ class PersistedPlayerInactiveSpeciesSpriteWitness(
                     if (captured.cropProvenance.cropName != crop.cropName) return@collect
                     val bitmap = artifactStore.loadVerifiedPng(captured.artifact, captured.cropProvenance) ?: return@collect
                     try {
+                        // The half-region can contain only the arena during a
+                        // switch. Keep that crop without treating it as a card.
+                        PlayerBenchCardHpMeasurer.measure(bitmap.width, bitmap.height, bitmap::getPixel) ?: return@collect
                         val sample = PlayerInactiveSpriteFingerprinter.measure(bitmap) ?: return@collect
                         match.custody.submitTestimony(
                             sourceId = sourceId,

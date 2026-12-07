@@ -310,6 +310,18 @@ data class ArchivedPlayerInactiveHpBarMeasured(
 ) : ArchivedTestimonyPayload
 
 @Serializable
+@SerialName("player_bench_hp_measured")
+data class ArchivedPlayerBenchHpMeasured(
+    val screenSlot: Int,
+    val teamSlot: Int,
+    val speciesName: String,
+    val speciesId: Int,
+    val ownedPokemonId: String,
+    val cp: Int,
+    val filledFraction: Float
+) : ArchivedTestimonyPayload
+
+@Serializable
 @SerialName("player_poke_ball_count_measured")
 data class ArchivedPlayerPokeBallCountMeasured(
     val visibleCount: Int,

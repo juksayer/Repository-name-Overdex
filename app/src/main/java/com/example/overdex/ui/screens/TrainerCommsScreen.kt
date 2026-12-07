@@ -191,8 +191,7 @@ fun TrainerCommsScreen(
                 prepareReplay(context, archive, uri,
                     ReplayReferenceLookup.fromRepository(viewModel::getPokemonByName, viewModel::getAllSpeciesNames), {})
             }
-            val replay = requireNotNull(ready.replay) { ready.error ?: "This Replay is unavailable." }
-            require(ready.error == null) { ready.error.orEmpty() }
+            val replay = requireNotNull(ready.playableReplay) { ready.error ?: "This Replay is unavailable." }
             withContext(Dispatchers.Main) { notice = "Uploading review…" }
             val code = services.replayCodes().copyCode(account, conversationId, ReplayShare.encode(replay))
             withContext(Dispatchers.Main) {

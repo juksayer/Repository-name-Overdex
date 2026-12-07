@@ -51,6 +51,23 @@ class OpponentBattleResourceCounterTest {
         assertNull(OpponentBattleResourceCounter.shieldCount(60, 30) { _, _ -> 0xff000000.toInt() })
     }
 
+    @Test fun `both Rock Tomb blocks remain countable when the charge prompt tints spent shields purple`() {
+        // Recording PTS in seconds, resized to the original 672 x 1493 observation geometry.
+        // Crop bounds [462,532) x [120,165) come from the native OpponentShieldsCrop.
+        val directory = File("src/test/resources/battle/shields-20261207")
+        for ((frame, expected) in listOf("164.687" to 2, "175.487" to 1, "193.887" to 0,
+            "196.337" to null, "197.403" to 0)) {
+            val crop = ImageIO.read(File(directory, "$frame.png"))
+            assertEquals(frame, expected, OpponentBattleResourceCounter.shieldCount(crop.width, crop.height, crop::getRGB))
+        }
+    }
+
+    @Test fun `a purple silhouette between lit and spent brightness cannot establish a count`() {
+        assertNull(OpponentBattleResourceCounter.shieldCount(64, 24) { x, y ->
+            if (y in 5..18 && (x in 7..24 || x in 39..56)) rgb(152, 118, 170) else WHITE
+        })
+    }
+
     @Test
     fun countsThreeSeparatedBrightPokeBalls() {
         val width = 90

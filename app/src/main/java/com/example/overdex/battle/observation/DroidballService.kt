@@ -28,6 +28,7 @@ import android.media.AudioFormat
 import android.media.AudioAttributes
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.Image
 import android.media.ImageReader
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
@@ -58,6 +59,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.overdex.battle.audio.AudioCaptureCue
+import com.example.overdex.battle.audio.FinalExchangeAudio
 import com.example.overdex.battle.audio.BattleAudioCapturePlan
 import com.example.overdex.battle.audio.BattleCryCueKind
 import com.example.overdex.battle.audio.Pcm16CaptureFormat
@@ -90,6 +92,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.update
 import kotlin.math.roundToInt
 
 /**
@@ -317,6 +320,19 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             activeService?.requestCueCenteredAudio(AudioCaptureCue(articleId, cueKind, observedAtMonotonicNanos))
         }
 
+        internal fun requestFinalExchangeAudio(side: com.example.overdex.battle.custody.ActivePokemonSide,
+            at: Long, attemptStart: Long): FinalExchangeAudio? {
+            val service = activeService ?: return null
+            return synchronized(service.audioCollectorLock) {
+                val (format, source) = service.runningAudioFormat ?: return@synchronized null
+                val ring = service.cueCenteredAudio
+                val ticket = ring.requestFinalExchange(side, at, attemptStart)
+                FinalExchangeAudio(format, source) { through ->
+                    synchronized(service.audioCollectorLock) { ring.finishFinalExchange(ticket, through) }
+                }
+            }
+        }
+
         /**
          * The single publication API for instrument signals.
          */
@@ -353,11 +369,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private val badgeCalibration by lazy { com.example.overdex.CalibrationManager(this).load() }
     private val teamSelectMenuCalibration by lazy { TeamSelectCalibrationStore(this).load() }
     private val teamSelectMenuDeparture = TeamSelectMenuDepartureMonitor()
-    private val retainedOpponentBadge by lazy { RetainedOpponentBadge(this, windowManager) }
     @Volatile private var visibleStatusBarHeightPx = 0
-    private data class OverlayFootprint(val window: com.example.overdex.model.AnchorRegion,
-        val readerMask: com.example.overdex.model.AnchorRegion)
-    @Volatile private var capturedOverlayRegion: OverlayFootprint? = null
+    @Volatile private var capturedOverlayRegion: AnchorRegion? = null
     private var overlayParams: WindowManager.LayoutParams? = null
     // The renderer and native window share one physical canvas for this overlay.
     private var fieldBodyCanvasWidthPx = 1
@@ -378,17 +391,19 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private var virtualDisplay: VirtualDisplay? = null
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
+    private val frameCaptureLifetime = DroidballFrameCaptureLifetime()
     private var audioRecord: AudioRecord? = null
     private var audioCaptureJob: kotlinx.coroutines.Job? = null
     private var sensorManager: SensorManager? = null
     private var linearAccelerationSensor: Sensor? = null
     private val motionPulseDetector = DeviceMotionPulseDetector()
     private val audioCollectorLock = Any()
-    // Retain eight seconds in RAM; only a 500 ms pre / 700 ms post cue window is saved.
+    // Ordinary cue snippets and the two bounded HP-exchange tickets share this PCM history.
     private var cueCenteredAudio = Pcm16CaptureFormat().cueCollector()
+    private var runningAudioFormat: Pair<Pcm16CaptureFormat, String>? = null
     private var firstFrameLogged = false
     private var lastPublishedFrameNanos: Long? = null
-    private var visualStreamId: Long? = null
+    @Volatile private var visualStreamId: Long? = null
 
     private var publicationAttempts = 0L
     private var successEmitCount = 0L
@@ -653,8 +668,11 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         }
         imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2).apply {
             setOnImageAvailableListener({ reader ->
-                val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
+                if (!frameCaptureLifetime.tryBeginFrame()) return@setOnImageAvailableListener
+                var acquiredImage: Image? = null
                 try {
+                    val image = reader.acquireLatestImage().also { acquiredImage = it }
+                        ?: return@setOnImageAvailableListener
                     val receivedAtNanos = System.nanoTime()
                     // Do not allocate a full source bitmap while the service is alive
                     // but the session has no observing consumers (for example during
@@ -685,18 +703,18 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     val hpSource = hpMatch?.let {
                         HpCropLookback.Source(streamId, it.observationAttemptStartedAtNanos, imgWidth, imgHeight)
                     }
-                    fun retainHpCrops(wallTime: Long, hud: AnchorRegion?, badge: AnchorRegion?, statusBarBottom: Int) {
+                    fun retainHpCrops(wallTime: Long, hud: AnchorRegion?, statusBarBottom: Int) {
                         if (hpLookback == null || hpRows == null || hpSource == null || !hpLookback.enabled() ||
+                            visualStreamId != streamId ||
                             hpMatch?.hpCropLookback !== hpLookback || hpMatch.observationAttemptStartedAtNanos != hpSource.attempt ||
                             !captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) return
                         val impact = BattleCropResolver.resolveRect(hpLookback.impactRegion, imgWidth, imgHeight)?.let {
                             BattleCropBounds(it.left, it.top, it.right, it.bottom)
                         }
-                        hpLookback.offer(hpSource, receivedAtNanos, wallTime, impact, statusBarBottom, hud, badge, hpRows::copy)
+                        hpLookback.offer(hpSource, receivedAtNanos, wallTime, impact, statusBarBottom, hud, null, hpRows::copy)
                     }
                     if (!publishFrame) {
-                        retainHpCrops(System.currentTimeMillis(), capturedOverlayRegion?.readerMask,
-                            retainedOpponentBadge.exclusion(receivedAtNanos),
+                        retainHpCrops(System.currentTimeMillis(), capturedOverlayRegion,
                             capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight))
                         return@setOnImageAvailableListener
                     }
@@ -724,7 +742,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     }
 
                     // The activity can become visible while the pixels are copied.
-                    if (!captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) {
+                    if (visualStreamId != streamId || !captureVisibility.permits(receivedAtNanos) ||
+                        fieldEditorBlocksCapture(receivedAtNanos)) {
                         bitmap.recycle()
                         return@setOnImageAvailableListener
                     }
@@ -735,16 +754,12 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
                     val capturedAtWallTimeMillis = System.currentTimeMillis()
                     // VS/countdown or corroborated battle witnesses must establish
-                    // the surface first. Overworld colors cannot open the HUD or
-                    // become a retained badge, even after a manual HUD request.
+                    // the surface first. Overworld colors cannot open the HUD,
+                    // even after a manual HUD request.
                     val badgeSession = if (registrationMode) null else fieldViewModel.droidballSession.value
                     val battleSurfaceEstablished = badgeSession?.battleSurfaceEstablished?.value == true &&
                         !badgeSession.hasCompletedMatch
-                    val badgeScope = badgeSession?.let {
-                        RetainedBadgeScope(it.match.matchId, it.match.observationAttemptStartedAtNanos)
-                    }
-                    val footprint = capturedOverlayRegion
-                    val frameHudRegion = footprint?.readerMask
+                    val frameHudRegion = capturedOverlayRegion
                     if (badgeSession != null && !badgeSession.hasCompletedMatch &&
                         !DroidballOverlayPresentation.battleBadgeSeen.value &&
                         (badgeSession.canObserveTeamSelect ||
@@ -761,20 +776,23 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             DroidballOverlayPresentation.dismissTeamSelectForBattle()
                         }
                     }
-                    val badgeExclusionBefore = retainedOpponentBadge.exclusion(receivedAtNanos)
                     val statusBarBottom = capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight)
                     val nativeFrame = CapturedVisualFrame(bitmap, capturedAtWallTimeMillis, receivedAtNanos,
                         statusBarBottomPx = statusBarBottom,
-                        overlayRegion = frameHudRegion, retainedBadgeRegion = badgeExclusionBefore)
+                        overlayRegion = frameHudRegion)
                     val playerBadgeRegion = if (!battleSurfaceEstablished) badgeCalibration.playerTeamInfoRegion else
                         TeamBadgeCropLocator.locate(BattleRegionId.PLAYER_TEAM_INFO, badgeCalibration, nativeFrame)
-                    val opponentBadgeRegion = if (!battleSurfaceEstablished || badgeExclusionBefore != null)
+                    val opponentBadgeRegion = if (!battleSurfaceEstablished)
                         badgeCalibration.opponentTeamInfoRegion else
                         TeamBadgeCropLocator.locate(BattleRegionId.OPPONENT_TEAM_INFO, badgeCalibration, nativeFrame)
                     val playerBadgePresent = battleSurfaceEstablished &&
                         TeamBadgeCropLocator.nativeBadgePresent(nativeFrame, playerBadgeRegion)
-                    val opponentBadgePresent = battleSurfaceEstablished && badgeExclusionBefore == null &&
+                    val opponentBadgePresent = battleSurfaceEstablished &&
                         TeamBadgeCropLocator.nativeBadgePresent(nativeFrame, opponentBadgeRegion)
+                    if (visualStreamId != streamId) {
+                        bitmap.recycle()
+                        return@setOnImageAvailableListener
+                    }
                     if (!registrationMode && playerBadgePresent && opponentBadgePresent) {
                         // Returning through Recents has no explicit GO launch.
                         // This frame's two native badges can restore field
@@ -799,25 +817,12 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         DroidballOverlayPresentation.showBattleHud()
                         emitSignal(DroidballSignal.BattleHudWitnessed)
                     }
-                    if (!registrationMode) {
-                        retainedOpponentBadge.update(bitmap, receivedAtNanos, playerBadgePresent, opponentBadgePresent,
-                            badgeCalibration.opponentTeamInfoRegion, width, height, badgeScope,
-                            battleSurfaceEstablished &&
-                                DroidballOverlayPresentation.panelAllowed.value &&
-                                DroidballOverlayPresentation.expanded.value &&
-                                DroidballJourney.state.value.phase == DroidballJourneyPhase.FIELD &&
-                                DroidballOverlayPresentation.mode.value == DroidballOverlayMode.BATTLE_HUD &&
-                                DroidballOverlayPresentation.battleBadgeSeen.value,
-                            footprint?.window, DroidballOverlayPresentation.opponentBadgeContent.value,
-                            nativeRegion = opponentBadgeRegion)
-                    }
                     val capturedAtMonotonicTimeNanos = receivedAtNanos
                     lastPublishedFrameNanos?.let { previous ->
                         val gap = capturedAtMonotonicTimeNanos - previous
                         if (gap > 750_000_000L) _signals.tryEmit(DroidballSignal.VisualCaptureGap(gap))
                     }
                     lastPublishedFrameNanos = capturedAtMonotonicTimeNanos
-                    val retainedBadgeRegion = badgeExclusionBefore ?: retainedOpponentBadge.exclusion(receivedAtNanos)
                     publicationAttempts++
                     // Source receipt precedes conversion and badge work. Stamp actual
                     // feed publication separately so diagnostics can measure that cost.
@@ -829,28 +834,35 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             displayWidth = width,
                             displayHeight = height,
                             overlayRegion = frameHudRegion,
-                            retainedBadgeRegion = retainedBadgeRegion,
                             publication = publication,
                             statusBarBottomPx = statusBarBottom,
                         ))
                     }
-                    retainHpCrops(capturedAtWallTimeMillis, frameHudRegion, retainedBadgeRegion, statusBarBottom)
+                    retainHpCrops(capturedAtWallTimeMillis, frameHudRegion, statusBarBottom)
                     if (emitSucceeded) {
                         successEmitCount++
                     } else {
                         rejectedEmitCount++
                     }
-                    _signals.tryEmit(DroidballSignal.FrameCaptured)
-                    _captureDiagnostics.value = CaptureDiagnostics(
-                        state = "OBSERVING",
-                        width = bitmap.width,
-                        height = bitmap.height,
-                        publicationNanoTime = capturedAtMonotonicTimeNanos
-                    )
+                    if (visualStreamId == streamId) {
+                        _signals.tryEmit(DroidballSignal.FrameCaptured)
+                        _captureDiagnostics.update { diagnostics ->
+                            if (visualStreamId != streamId) diagnostics else CaptureDiagnostics(
+                                state = "OBSERVING",
+                                width = bitmap.width,
+                                height = bitmap.height,
+                                publicationNanoTime = capturedAtMonotonicTimeNanos
+                            )
+                        }
+                    }
                 } catch (e: Exception) {
                     Log.e("DroidballService", "Error processing captured frame", e)
                 } finally {
-                    image.close()
+                    try {
+                        acquiredImage?.close()
+                    } finally {
+                        frameCaptureLifetime.endFrame()
+                    }
                 }
             }, frameHandler)
         }
@@ -933,7 +945,12 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         // Use the verified recorder format for every byte count, timestamp duration and WAV header.
         val format = Pcm16CaptureFormat(record.sampleRate, record.channelCount)
         captureFormat = format
-        synchronized(audioCollectorLock) { cueCenteredAudio = format.cueCollector() }
+        val ring = format.cueCollector()
+        synchronized(audioCollectorLock) {
+            cueCenteredAudio.closeFinalExchanges("RECORDER_REPLACED")
+            cueCenteredAudio = ring
+            runningAudioFormat = format to source
+        }
         audioRecord = record
         _audioCaptureAvailable.value = true
         status(source, "RUNNING_AWAITING_SIGNAL")
@@ -966,7 +983,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     }
                     if (state != lastState) { status(source, state); lastState = state }
                     val completed = synchronized(audioCollectorLock) {
-                        cueCenteredAudio.ingest(readBuffer.copyOf(count), now, nowWallMillis)
+                        ring.ingest(readBuffer.copyOf(count), now, nowWallMillis)
                     }
                     completed.forEach { result ->
                         if (result is com.example.overdex.battle.audio.CueCenteredPcmUnavailable) {
@@ -990,6 +1007,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             } catch (error: Exception) {
                 Log.e("ODX_AUDIO_INPUT", "Capture failed: $source", error)
             } finally {
+                synchronized(audioCollectorLock) {
+                    ring.closeFinalExchanges("INPUT_STOPPED")
+                    if (cueCenteredAudio === ring) runningAudioFormat = null
+                }
                 try { record.stop() } catch (_: Exception) { }
                 record.release()
                 if (audioRecord === record) {
@@ -1156,7 +1177,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     (battleHudBox.value.badgeJointPx.takeIf { it > 0 }?.let { it + 1f }
                         ?: com.example.overdex.ui.components.BattleHudBadgeStyle.cornerPx(view.width.toFloat()))
                         .coerceAtMost(view.height / 2f) / bounds.height() else 0f
-                OverlayFootprint(window, window.copy(y = window.y + inset, height = window.height - inset))
+                window.copy(y = window.y + inset, height = window.height - inset)
             } else {
                 null
             }
@@ -1216,17 +1237,6 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     }
                 }
             }
-        }
-        if (!registrationMode) serviceScope.launch(Dispatchers.Main) {
-            DroidballOverlayPresentation.opponentBadgeContent.collect(retainedOpponentBadge::contentChanged)
-        }
-        if (!registrationMode) serviceScope.launch(Dispatchers.Main) {
-            combine(instrumentVisible, DroidballOverlayPresentation.mode, DroidballOverlayPresentation.battleBadgeSeen,
-                combine(DroidballOverlayPresentation.panelAllowed, DroidballOverlayPresentation.expanded) { allowed, expanded -> allowed && expanded },
-                DroidballJourney.state) {
-                visible, mode, seen, panelVisible, journey -> !visible && panelVisible && seen &&
-                    journey.phase == DroidballJourneyPhase.FIELD && mode == DroidballOverlayMode.BATTLE_HUD
-            }.distinctUntilChanged().collect { allowed -> if (!allowed) retainedOpponentBadge.reset() }
         }
         if (registrationMode) {
             registrationBoxes = com.example.overdex.ui.components.RegistrationAlignmentWindows(
@@ -1330,7 +1340,6 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun setFieldEditorWindow(open: Boolean, nicknameOnly: Boolean = false) {
-        if (open) retainedOpponentBadge.reset()
         val view = overlayView ?: return
         val params = overlayParams ?: return
         // Read the actual attached translation before changing params. Until
@@ -1728,6 +1737,37 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         }
     }
 
+    private fun stopProjectionCapture() {
+        val reader = imageReader
+        val display = virtualDisplay
+        val thread = captureThread
+        val projection = mediaProjection
+        imageReader = null
+        virtualDisplay = null
+        captureHandler = null
+        captureThread = null
+        mediaProjection = null
+
+        // ImageReader.close() invalidates the buffers of already acquired images.
+        // Leave the resources with the capture callback until it closes its Image.
+        frameCaptureLifetime.stop {
+            try {
+                runCatching { reader?.setOnImageAvailableListener(null, null) }
+                    .onFailure { Log.e("DroidballService", "Error detaching imageReader listener", it) }
+                runCatching { display?.release() }
+                    .onFailure { Log.e("DroidballService", "Error releasing virtualDisplay", it) }
+                runCatching { reader?.close() }
+                    .onFailure { Log.e("DroidballService", "Error closing imageReader", it) }
+                runCatching { projection?.unregisterCallback(projectionCallback) }
+                    .onFailure { Log.e("DroidballService", "Error unregistering projection callback", it) }
+                runCatching { projection?.stop() }
+                    .onFailure { Log.e("DroidballService", "Error stopping mediaProjection", it) }
+            } finally {
+                thread?.quitSafely()
+            }
+        }
+    }
+
     override fun onDestroy() {
         overlayJourneyCompletionJob?.cancel()
         overlayJourneyCompletionJob = null
@@ -1748,6 +1788,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         if (activeService === this) activeService = null
         Log.d("DroidballService", "onDestroy: Releasing resources")
         markStopped()
+        stopProjectionCapture()
         if (registrationMode) registrationController.stop()
         else fieldViewModel.fieldTeamEditor.close()
         registrationBoxes?.close()
@@ -1756,7 +1797,6 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         qteCalibrationWindow = null
         opponentHandCalibrationWindow?.close()
         opponentHandCalibrationWindow = null
-        retainedOpponentBadge.close()
         _signals.tryEmit(DroidballSignal.Stopped)
         
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -1774,37 +1814,6 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         } finally {
             overlayView = null
             capturedOverlayRegion = null
-        }
-
-        try {
-            virtualDisplay?.release()
-        } catch (e: Exception) {
-            Log.e("DroidballService", "Error releasing virtualDisplay", e)
-        } finally {
-            virtualDisplay = null
-        }
-
-        try {
-            imageReader?.close()
-        } catch (e: Exception) {
-            Log.e("DroidballService", "Error closing imageReader", e)
-        } finally {
-            imageReader = null
-        }
-
-        captureHandler = null
-        captureThread?.quitSafely()
-        captureThread = null
-
-        try {
-            mediaProjection?.let {
-                it.unregisterCallback(projectionCallback)
-                it.stop()
-            }
-        } catch (e: Exception) {
-            Log.e("DroidballService", "Error stopping mediaProjection", e)
-        } finally {
-            mediaProjection = null
         }
 
         _audioCaptureAvailable.value = false

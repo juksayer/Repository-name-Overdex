@@ -59,6 +59,10 @@ internal class ReplayReviewCache private constructor(private val directory: File
         }
     }
 
+    suspend fun writePreparedReview(key: String, review: CachedReplayReview, retryRequired: Boolean) {
+        if (!retryRequired) write(key, review)
+    }
+
     companion object {
         private const val MAX_ENTRY_BYTES = 512L * 1024
         private const val MAX_ENTRIES = 128

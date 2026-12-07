@@ -92,14 +92,14 @@ class AggregateLiveFaintConsumersTest {
                 presentation.recordOpponentResources(it, at)
             }
             if (history.accept(input)) presentation.reconcileOpponentFaints(
-                history.resolutions.flatMap { it.resolvedCandidates.map { owner -> owner.speciesName } }.toSet(), at)
+                history.resolutions.flatMap { it.resolvedCandidates.map { owner -> owner.speciesName } }.toSet())
         }
         assertEquals(setOf("Turtonator", "Gourgeist"), presentation.opponentSpecies.value
             .filter { it.isFainted }.map { it.speciesName }.toSet())
         assertFalse(presentation.opponentSpecies.value.single { it.speciesName == "Camerupt" }.isFainted)
         assertEquals("Camerupt", presentation.activeOpponentMovePossibilities.value?.speciesName)
         val resources = presentation.opponentResources.value
-        presentation.reconcileOpponentFaints(setOf("Turtonator", "Gourgeist"), 12 * SECOND)
+        presentation.reconcileOpponentFaints(setOf("Turtonator", "Gourgeist"))
         assertEquals(resources, presentation.opponentResources.value)
     }
 

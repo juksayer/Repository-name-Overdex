@@ -98,6 +98,54 @@ class ReplayOpeningPlayerTest {
         }
     }
 
+    @Test fun `party lead and returning badges reject both cry blips and their saved form projection`() {
+        val source = openingCries()
+        val original = MatchArchiveSerializer.serialize(source)
+        assertEquals(setOf("entrance-cry", "opponent-entry-cry"), source.withQualifiedBattleIdentities().articles
+            .filter { it.sourceId == "DECISIVE_BATTLE_CRY_SPECIES_WITNESS" }.map { it.articleId }.toSet())
+        val replay = MatchReplayModel(source)
+        for (offset in listOf(0L, 400L, 800L, 1_100L, 4_900L, 6_500L, 7_500L, 4_900L, 400L)) {
+            assertEquals("GO + ${offset}ms", "Golbat", replay.sceneAt(GO + offset * 1_000_000).player?.speciesName)
+        }
+        assertFalse(replay.eventMarkers.any { it.kind == ReplayEventMarkerKind.ACTIVE_CHANGE && it.label.contains("Victreebel") })
+        assertEquals(original, MatchArchiveSerializer.serialize(source))
+    }
+
+    @Test fun `quick switch remains when the new badge agrees with the cry`() {
+        val replay = MatchReplayModel(openingCries(nextBadge = "Victreebel"))
+        assertEquals("Golbat", replay.sceneAt(GO + SECOND).player?.speciesName)
+        assertEquals("Victreebel", replay.sceneAt(GO + 5 * SECOND).player?.speciesName)
+        assertEquals("Victreebel", replay.sceneAt(GO + 8 * SECOND).player?.speciesName)
+    }
+
+    @Test fun `a configured slot alone cannot veto the opening cry`() {
+        val source = openingCries().let { it.copy(articles = it.articles.filterNot { row -> row.articleId == "party-lead" }) }
+        assertEquals("Victreebel", MatchReplayModel(source).sceneAt(GO + 500_000_000L).player?.speciesName)
+    }
+
+    private fun openingCries(nextBadge: String = "Golbat"): MatchArchive {
+        val cryAt = GO + 4_900_000_000L
+        fun cry(id: String, at: Long) = badge(id, "Victreebel", 71, at)
+            .copy(sourceId = "DECISIVE_BATTLE_CRY_SPECIES_WITNESS", predecessorIds = listOf("$id-comparison"))
+        fun comparison(id: String, at: Long) = event("$id-comparison", ArchivedBattleCryCandidatesMeasured(
+            "SPECIES_ENTRY", listOf(ArchivedBattleCryCandidateMeasurement(71, "victreebel", .90f),
+                ArchivedBattleCryCandidateMeasurement(42, "golbat", .75f))), at, "BATTLE_CRY_CANDIDATE_WITNESS")
+        val source = archive(
+            event("party-lead", ArchivedPlayerTeamRosterSlotWitnessed(1, "Golbat", 42, "base"),
+                GO - 4 * SECOND, "TEAM_SELECT_PLAYER_SLOT_1_VISUAL_WITNESS"),
+            comparison("entrance-cry", GO + 400_000_000L),
+            cry("entrance-cry", GO + 400_000_000L),
+            badge("lead", "Golbat", 42, GO + 1_100_000_000L),
+            comparison("opponent-entry-cry", cryAt),
+            cry("opponent-entry-cry", cryAt),
+            event("resolved-cry", ArchivedPlayerActiveIdentityResolved("Victreebel", "Victreebel", 71,
+                null, cryAt, "PLAYER_SPECIES_WITH_UNRESOLVED_ROSTER_SLOT"), cryAt, "PLAYER_ACTIVE_IDENTITY_INFERENCE")
+                .copy(predecessorIds = listOf("opponent-entry-cry")),
+            badge("next", nextBadge, if (nextBadge == "Golbat") 42 else 71, GO + 7_500_000_000L),
+        )
+        return source.copy(articles = source.articles.filterNot { it.articleId == "actual-badge" })
+    }
+
     private fun archive(vararg support: ArchivedRealityArticle) = MatchArchive(matchId = MATCH, articles = (
         listOf(
             event("record", ArchivedMatchRecordStarted, BASE),

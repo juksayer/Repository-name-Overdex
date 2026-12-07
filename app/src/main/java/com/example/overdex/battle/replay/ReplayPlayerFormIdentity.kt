@@ -8,7 +8,10 @@ import com.example.overdex.battle.reality.ArticleId
 import com.example.overdex.battle.reality.RealityArticle
 
 /** Read-only form reconstruction for old recordings as well as new identity Articles. */
-internal class ReplayPlayerFormIdentity(articles: List<ArchivedRealityArticle>) {
+internal class ReplayPlayerFormIdentity(
+    articles: List<ArchivedRealityArticle>,
+    contradictedCries: Map<String, ReplayIdentityObservation> = emptyMap(),
+) {
     private val identities = PlayerActiveIdentityInference()
     private val configuration = ArchivedPlayerTeamConfiguration(articles)
     // A corrected parent entry must not reappear as a stale derived PLAYER
@@ -21,17 +24,23 @@ internal class ReplayPlayerFormIdentity(articles: List<ArchivedRealityArticle>) 
                 archivedEntryTransition(species.speciesName, at, articles)?.side == "OPPONENT"
             } == true
     }.map { it.articleId }.toSet()
+    private val rosterIds = if (contradictedCries.isEmpty()) emptySet() else articles.filter {
+        it.payload is ArchivedPlayerTeamSlotConfigured || it.payload is ArchivedPlayerTeamRosterSlotWitnessed ||
+            it.payload is ArchivedPlayerTeamRosterConfirmation
+    }.mapTo(hashSetOf()) { it.articleId }
     private val recorded = java.util.TreeMap<Long, ArchivedRealityArticle>().apply {
         articles.sortedBy { it.recordedAt }.forEach { article ->
-            (article.payload as? ArchivedPlayerActiveIdentityResolved)?.takeIf {
+            (article.payload as? ArchivedPlayerActiveIdentityResolved)?.takeIf { identity ->
                 configuration.acceptsDerivedEvidence(article) &&
-                    article.predecessorIds.none { it in correctedOpponentEntries }
+                    article.predecessorIds.none { it in correctedOpponentEntries } &&
+                    !hasOnlyContradictedCry(article, identity, contradictedCries)
             }?.let { this[it.appearanceStartedAtNanos] = article }
         }
     }
     init {
         articles.sortedBy { it.monotonicTimeNanos ?: Long.MIN_VALUE }.forEach { article ->
             val at = article.monotonicTimeNanos ?: return@forEach
+            if (article.articleId in contradictedCries) return@forEach
             val payload = when (val p = article.payload) {
                 is ArchivedPlayerTeamRosterSlotWitnessed -> PlayerTeamRosterSlotWitnessed(
                     p.slot, p.speciesName, p.speciesId, p.spriteVariant, p.distinctFormMargin)
@@ -65,6 +74,19 @@ internal class ReplayPlayerFormIdentity(articles: List<ArchivedRealityArticle>) 
             identities.accept(RealityArticle(ArticleId(article.articleId), article.perceivedAt,
                 article.recordedAt, SourceId(article.sourceId), payload, monotonicTimeNanos = at))
         }
+    }
+
+    // Party membership can refine a form, but cannot independently place it on the battlefield.
+    private fun hasOnlyContradictedCry(
+        article: ArchivedRealityArticle,
+        identity: ArchivedPlayerActiveIdentityResolved,
+        contradictedCries: Map<String, ReplayIdentityObservation>,
+    ): Boolean {
+        if (contradictedCries.isEmpty()) return false
+        val parents = (article.predecessorIds + article.evidenceReferences.orEmpty()).distinct().filterNot(rosterIds::contains)
+        val cry = parents.singleOrNull()?.let(contradictedCries::get) ?: return false
+        return identity.appearanceStartedAtNanos == cry.atNanos && identity.speciesId == cry.speciesId &&
+            TeamRosterSpeciesAttributor.speciesKey(identity.observedSpeciesName) == TeamRosterSpeciesAttributor.speciesKey(cry.speciesName)
     }
 
     fun refine(observation: ReplayIdentityObservation): ReplayIdentityObservation {

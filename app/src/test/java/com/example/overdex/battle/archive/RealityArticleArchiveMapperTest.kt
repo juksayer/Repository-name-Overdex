@@ -26,6 +26,8 @@ import com.example.overdex.battle.custody.PlayerChargeMoveEnergyFillIncreased
 import com.example.overdex.battle.custody.PlayerChargeMoveEnergyFillCadenceMeasured
 import com.example.overdex.battle.custody.PlayerTeamSlotConfigured
 import com.example.overdex.battle.custody.PlayerPokeBallCountMeasured
+import com.example.overdex.battle.custody.PlayerBenchHpMeasured
+import com.example.overdex.battle.custody.PlayerInactiveHpBarMeasured
 import com.example.overdex.battle.custody.ActiveHpBarBorderPulseObserved
 import com.example.overdex.battle.custody.ApertureStatus
 import com.example.overdex.battle.custody.HpBarBorderPulse
@@ -46,6 +48,44 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class RealityArticleArchiveMapperTest {
+    @Test fun `bench HP retains stable owner across screen positions and archive round trip`() {
+        val owner = PlayerBenchHpMeasured(0, 2, "Gourgeist", 711, "owned-gourgeist-xxl", 1496, .625f)
+        val before = article("bench-before", owner, predecessorIds = listOf(ArticleId("roster-owner")),
+            evidenceReferences = listOf("inactive-crop-before"), monotonicTimeNanos = 1_000L)
+        val after = article("bench-after", owner.copy(screenSlot = 1),
+            predecessorIds = listOf(ArticleId("roster-owner")),
+            evidenceReferences = listOf("inactive-crop-after"), monotonicTimeNanos = 2_000L)
+        val archive = RealityArticleArchiveMapper.createArchive(matchA, listOf(before, after))
+        val json = MatchArchiveSerializer.serialize(archive)
+        val restored = MatchArchiveSerializer.deserialize(json)
+
+        assertEquals(archive, restored)
+        assertTrue(json.contains("\"kind\": \"player_bench_hp_measured\""))
+        assertEquals(ArchivedPlayerBenchHpMeasured(0, 2, "Gourgeist", 711,
+            "owned-gourgeist-xxl", 1496, .625f), restored.articles[0].payload)
+        assertEquals(ArchivedPlayerBenchHpMeasured(1, 2, "Gourgeist", 711,
+            "owned-gourgeist-xxl", 1496, .625f), restored.articles[1].payload)
+        assertEquals(listOf(1_000L, 2_000L), restored.articles.map { it.monotonicTimeNanos })
+        assertEquals(listOf("roster-owner"), restored.articles[1].predecessorIds)
+        assertEquals(listOf("inactive-crop-after"), restored.articles[1].evidenceReferences)
+
+        val streamed = java.io.ByteArrayOutputStream()
+        MatchArchiveSerializer.serializeTo(archive, streamed)
+        assertEquals(archive, MatchArchiveSerializer.deserialize(streamed.toString(Charsets.UTF_8.name())))
+    }
+
+    @Test fun `legacy slot only inactive HP remains unassigned and keeps its original wire fields`() {
+        val json = kotlinx.serialization.json.Json { classDiscriminator = "kind" }
+        val original = """{"kind":"player_inactive_hp_bar_measured","slot":0,"filledFraction":0.625}"""
+        val decoded = json.decodeFromString(ArchivedTestimonyPayload.serializer(), original)
+
+        assertEquals(ArchivedPlayerInactiveHpBarMeasured(0, .625f), decoded)
+        assertEquals(decoded, RealityArticleArchiveMapper.map(article("legacy-bench",
+            PlayerInactiveHpBarMeasured(0, .625f))).payload)
+        assertEquals(json.parseToJsonElement(original), json.parseToJsonElement(
+            json.encodeToString(ArchivedTestimonyPayload.serializer(), decoded)))
+    }
+
     @Test fun `complete bar color preserves source time and references without an hp amount`() {
         val observation = com.example.overdex.battle.custody.CompleteHpBarObserved(
             ActivePokemonSide.OPPONENT, 40,80,240,96,400,300,196,0,100,

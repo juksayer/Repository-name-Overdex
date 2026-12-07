@@ -316,11 +316,14 @@ internal class LiveActiveHpBarWitness(
                 sample.damageColumns, change.status, change.candidateSince, lastAppearanceAt[side],
                 sample.railBrightness, sample.backgroundBrightness,
                 sample.backgroundMaskedColumns, sample.unmaskedUncertainColumns)
-        match.custody.submitTestimony(SourceId("COMPLETE_${side.name}_HP_BAR_FRAME_WITNESS"), payload,
+        val receipt = match.custody.submitTestimony(SourceId("COMPLETE_${side.name}_HP_BAR_FRAME_WITNESS"), payload,
             wallTime, sample.confidence, cueIds, at)
         // Scheduling only; the accepted testimony still follows the normal
         // ledger path with its original source time and independent evidence.
-        if (!buffered) onCompleteColorCaptured(payload, at)
+        if (!buffered) {
+            match.finalHitRecording?.considerHpExchange(match, payload, at, receipt.sequenceNumber)
+            onCompleteColorCaptured(payload, at)
+        }
     }
 
     private fun measureCompleteFrame(frame: CapturedVisualFrame, anchor: ActiveHpBarMeasurement): CompleteHpBarSample? {

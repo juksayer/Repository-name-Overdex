@@ -139,7 +139,8 @@ fun ReplayEditorScreen(
     playback?.let { open ->
         key(open.clip.excerptId, open.index) {
             MatchReplayScreen(
-                archive = open.archive, onBack = { playback = null },
+                // Clip storage retains a Timeline snapshot, not the original media ZIP.
+                archive = open.archive.copy(mediaIncluded = false), onBack = { playback = null },
                 onUp = onUp, onDown = onDown, onLeft = onLeft, onRight = onRight,
                 onA = onA, onB = onB, onLcdContentUpdate = onLcdContentUpdate,
                 playbackWindow = ReplayWindow(open.clip.startMonotonicTimeNanos, open.clip.endMonotonicTimeNanos),

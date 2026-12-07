@@ -1,5 +1,7 @@
 package com.example.overdex.battle.inference
 
+import com.example.overdex.battle.archive.ArchivedRealityArticle
+import com.example.overdex.battle.archive.RealityArticleArchiveMapper
 import com.example.overdex.battle.custody.*
 import com.example.overdex.battle.reality.RealityArticle
 
@@ -11,6 +13,8 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
     private val conflictingIds = mutableSetOf<String>()
     private val conflictingObservations = mutableListOf<TeamLossObservation>()
     private val sources = mutableMapOf<String, RealityArticle>()
+    private val benchEvidence = linkedSetOf<ArchivedRealityArticle>()
+    private var benchSurvival = emptyList<TeamLossObservation.BenchAlive>()
     private val hpHistory = LiveVerifiedHpFaintHistory(side, onRebuild, cache)
     private val terminalHistory = LiveTerminalChargedFaintHistory(side, onRebuild, cache)
     private val limits = TeamFaintLimits(side == ActivePokemonSide.PLAYER)
@@ -57,10 +61,13 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
             countsChanged = true
             attemptFrom = at
             observations.clear(); conflictingIds.clear(); conflictingObservations.clear(); sources.clear()
+            benchEvidence.clear()
+            benchSurvival = emptyList()
             val changed = resolutions.isNotEmpty()
             resolutions = emptyList()
             return changed || hpChanged
         }
+        val benchChanged = observeBenchEvidence(article)
         val id = article.id.value
         val observation = when (val p = article.payload) {
             is ActivePokemonSpeciesWitnessed -> if (p.side == side) {
@@ -102,8 +109,8 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
                 TeamLossObservation.Count(id, at, p.visibleCount)
             } else null
             else -> null
-        } ?: return hpChanged
-        if (id in conflictingIds || observations[id] == observation) return hpChanged
+        } ?: return if (benchChanged) reconcile() else hpChanged
+        if (id in conflictingIds || observations[id] == observation) return if (benchChanged) reconcile() else hpChanged
         val wasCount = observations[id] is TeamLossObservation.Count
         if (observations.containsKey(id)) {
             conflictingIds += id
@@ -117,8 +124,31 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
             // create a team loss. Avoid rebuilding history every frame beforehand.
             if (observation is TeamLossObservation.Alive && resolutions.isEmpty()) return true
         }
-        val input = observations.values.toList() + conflictingObservations
         if (wasCount || observation is TeamLossObservation.Count) countsChanged = true
+        return reconcile()
+    }
+
+    private fun observeBenchEvidence(article: RealityArticle): Boolean {
+        if (side != ActivePokemonSide.PLAYER || article.matchId == null) return false
+        when (article.payload) {
+            is CropCaptured -> if (!PlayerBenchSurvivalEvidence.cropSource(article.sourceId.id)) return false
+            is PlayerBenchHpMeasured, is PlayerTeamSlotConfigured, is PlayerTeamRosterConfirmation,
+            MatchStarted, is MatchEnded, ObservationSessionStoppedByUser -> Unit
+            else -> return false
+        }
+        val row = RealityArticleArchiveMapper.map(article)
+        if (!benchEvidence.add(row)) return false
+        if (article.payload is CropCaptured && benchEvidence.none { sample ->
+                row.articleId in sample.evidenceReferences.orEmpty() || row.articleId in sample.predecessorIds
+            }) return false
+        val updated = PlayerBenchSurvivalEvidence.observations(benchEvidence.toList())
+        if (updated == benchSurvival) return false
+        benchSurvival = updated
+        return true
+    }
+
+    private fun reconcile(): Boolean {
+        val input = observations.values.toList() + conflictingObservations + benchSurvival
         val compute = {
             onRebuild?.invoke("team_loss_${side.name}", input.size)
             TeamLossResolver.resolve(input)

@@ -242,6 +242,52 @@ class TeamResourceSnapshotGateTest {
         }
     }
 
+    @Test fun `two late named Rock Tombs request the opponent shield at receipt without waiting for generic banners`() {
+        val gate = gate()
+        val shot = ChargedMoveEnergySpent(ActivePokemonSide.PLAYER, "Camerupt", "Rock Tomb", 50,
+            "ANNOUNCED_NAMED_CHARGED_MOVE_AND_REFERENCE_ENERGY_COST")
+        val ms = 1_000_000L
+        now = 107_865 * ms
+        gate.measured(opponentShields, now)
+        for ((source, namedReceipt, genericReceipt) in listOf(
+            Triple(109_411L, 119_743L, 121_956L),
+            Triple(135_969L, 140_624L, 140_785L),
+        )) {
+            now = namedReceipt * ms
+            gate.observe(article(shot, source * ms))
+            assertTrue(gate.acceptsFrame(opponentShields, now))
+            assertFalse(gate.acceptsFrame(opponentShields, source * ms))
+            assertTrue((crops - opponentShields).none(gate::isEnabled))
+            now = genericReceipt * ms
+            gate.observe(article(ChargeMoveUsedAnnounced, source * ms))
+            assertTrue((crops - opponentShields).none(gate::isEnabled))
+            now = namedReceipt * ms + 3 * SECOND
+            assertTrue(crops.none(gate::isEnabled))
+        }
+    }
+
+    @Test fun `a late named move preserves the defender of the next charge and corrects an unsided cue`() {
+        val gate = gate()
+        val first = now
+        val moonblast = ChargedMoveEnergySpent(ActivePokemonSide.OPPONENT, "Altaria", "Moonblast", 60,
+            "ANNOUNCED_NAMED_CHARGED_MOVE_AND_REFERENCE_ENERGY_COST")
+        now += SECOND
+        gate.observe(article(GetReadyWitnessed, now))
+        gate.measured(opponentShields, now)
+        now += SECOND
+        gate.observe(article(moonblast, first))
+        assertTrue(gate.isEnabled(playerShields))
+        gate.measured(playerShields, now)
+        gate.observe(article(ChargeMoveUsedAnnounced, first))
+        assertTrue(crops.none(gate::isEnabled))
+        now += SECOND
+        gate.observe(article(ChargeMoveUsedAnnounced, now))
+        assertTrue(gate.isEnabled(opponentShields))
+        assertFalse(gate.isEnabled(playerShields))
+        gate.observe(article(moonblast, now))
+        assertTrue(gate.isEnabled(playerShields))
+    }
+
     @Test fun `red HP and nonterminal damage never wake count readers`() {
         val gate = gate()
         gate.observe(article(MatchStarted, now))

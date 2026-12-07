@@ -1,5 +1,9 @@
 package com.example.overdex.battle.inference
 
+import com.example.overdex.battle.archive.ArchivedMatchStarted
+import com.example.overdex.battle.archive.MatchArchive
+import com.example.overdex.battle.archive.RealityArticleArchiveMapper
+import com.example.overdex.battle.archive.withWitnessedBattleStart
 import com.example.overdex.battle.custody.*
 import com.example.overdex.battle.observation.BattleWitnessContracts
 import com.example.overdex.battle.observation.MatchId
@@ -34,6 +38,25 @@ class CountdownMatchStartInferenceTest {
             article("absent", 1000, HpBarBorderPulse(ActivePokemonSide.PLAYER, ApertureStatus.ABSENT)))) {
             assertNull(CountdownMatchStartInference().accept(cue))
         }
+    }
+
+    @Test fun energyFillDuringVsDoesNotOpenAndMissingGoStillAllowsNativeCombat() {
+        val fill = article("vs-fill", 1000, PlayerChargeMoveEnergyFillIncreased(
+            listOf(0f, 0f), listOf(.122222245f, .122222245f), listOf(0, 1)))
+            .copy(sourceId = SourceId("PLAYER_CHARGE_MOVE_ENERGY_FILL_WITNESS"), confidence = .80222225f)
+        val nativeCombat = damage(13_000)
+        val live = CountdownMatchStartInference()
+        assertNull(live.accept(fill))
+        assertEquals(nativeCombat.monotonicTimeNanos, live.accept(nativeCombat)?.monotonicTimeNanos)
+
+        val original = listOf(nativeCombat, fill).map(RealityArticleArchiveMapper::map)
+        val archive = MatchArchive(matchId = original.first().matchId, articles = original)
+        val reviewed = archive.withWitnessedBattleStart()
+        val boundary = reviewed.articles.single { it.payload is ArchivedMatchStarted }
+        assertEquals(nativeCombat.monotonicTimeNanos, boundary.monotonicTimeNanos)
+        assertEquals(listOf(nativeCombat.id.value), boundary.evidenceReferences)
+        assertEquals(original, reviewed.articles.filterNot { it === boundary })
+        assertEquals(original, archive.articles)
     }
 
     private fun glyph(value: String, millis: Long) = article("glyph-$value", millis, CountdownGlyphWitnessed(value, .986f, 1))

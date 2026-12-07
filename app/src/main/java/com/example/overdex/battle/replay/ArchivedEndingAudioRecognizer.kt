@@ -46,7 +46,7 @@ object ArchivedEndingAudioRecognizer {
         } }
         val fastSearchKeys = fastSearches.toSortedMap().map { (at, names) -> "$at=${names.sorted().joinToString(",")}" }
         val entranceKeys = entranceWindows.map { "entrance-${it.at}-${it.previous.speciesId}-${it.confirmation.speciesId}-${it.moveNames.sorted()}" }
-        val cacheKey = cache?.takeUnless { recheck }?.key(listOf("ending-audio-v3", captureWindow?.first.toString(), captureWindow?.last.toString(),
+        val cacheKey = cache?.takeUnless { recheck }?.key(listOf("ending-audio-v4", captureWindow?.first.toString(), captureWindow?.last.toString(),
             bannerMove.orEmpty(), speciesIds.sorted().joinToString(",")) + wanted.sorted() + entranceKeys + fastSearchKeys + shieldBlockTimes.sorted().map { "shield-block-$it" })
         if (cache != null && cacheKey != null) cache.read<ReplayAudioRecovery>(cacheKey)?.let { return@withContext it }
         var assetReadFailed = false
@@ -74,7 +74,8 @@ object ArchivedEndingAudioRecognizer {
         val targets = ((if (captureWindow == null) handoffClips else handoffClips.filter { it.monotonicTimeNanos in captureWindow }) + endingClips).map { it.payload as ArchivedAudioCaptured }.associateBy { it.artifactPath }
         val bytes = mutableMapOf<String, ByteArray>()
         val seen = mutableSetOf<String>()
-        openArchive()?.use { input -> ZipInputStream(input).use { zip ->
+        val stream = openArchive()
+        stream?.use { input -> ZipInputStream(input).use { zip ->
             while (true) {
                 coroutineContext.ensureActive()
                 val entry = zip.nextEntry ?: break
@@ -98,8 +99,9 @@ object ArchivedEndingAudioRecognizer {
         val context = coroutineContext
         val entranceSounds = ReplayEntranceAudio.measure(handoffClips, entranceWindows, references, { context.ensureActive() }) { bytes[it.artifactPath] }
         val result = ReplayRetainedAudioRecovery.recover(archive, references, missing, { context.ensureActive() },
-            captureWindow, bannerMove, fastSearches, shieldBlockTimes, recheck, onRecheckClip ?: {}) { bytes[it.artifactPath] }.copy(entranceSounds = entranceSounds)
-        if (cache != null && cacheKey != null && !assetReadFailed && result.unavailableArtifacts.isEmpty()) {
+            captureWindow, bannerMove, fastSearches, shieldBlockTimes, recheck, onRecheckClip ?: {}) { bytes[it.artifactPath] }.copy(entranceSounds = entranceSounds,
+            sourceReadFailed = assetReadFailed || stream == null)
+        if (cache != null && cacheKey != null && !result.sourceReadFailed && result.unavailableArtifacts.isEmpty()) {
             cache.write(cacheKey, result)
         }
         result

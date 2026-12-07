@@ -81,6 +81,47 @@ class RecordedOctober19BadgeDeviceTest {
         }
     }
 
+    @Test fun nativeBadgeGoesUnavailableDuringChargeAndReturnsWithCurrentCounts() {
+        val gameSamples = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        fun sample(name: String): Bitmap {
+            val original = gameSamples.open("battle_samples/$name").use { requireNotNull(BitmapFactory.decodeStream(it)) }
+            val scaled = Bitmap.createScaledBitmap(original, 672, 1493, true)
+            if (scaled !== original) original.recycle()
+            return scaled
+        }
+        fun check(bitmap: Bitmap, hasHud: Boolean, balls: Int?, shields: Int?) {
+            try {
+                val source = frame(bitmap).copy(overlayRegion = if (hasHud) hud else null)
+                val where = TeamBadgeCropLocator.locate(BattleRegionId.OPPONENT_TEAM_INFO, calibration, source)
+                assertEquals("Native panel present", balls != null, TeamBadgeCropLocator.nativeBadgePresent(source, where))
+                for ((contract, expected) in listOf(BattleCropContracts.opponentPokeBalls to balls,
+                    BattleCropContracts.opponentShields to shields)) {
+                    val crop = contract.resolve(calibration, source)
+                    val count = crop?.let {
+                        try {
+                            val covered = it.provenance.overlayBounds(source.overlayRegion)
+                            if (contract == BattleCropContracts.opponentShields)
+                                OpponentBattleResourceCounter.shieldCount(it.bitmap, covered)
+                            else OpponentBattleResourceCounter.pokeBallCount(it.bitmap, covered)
+                        } finally { it.bitmap.recycle() }
+                    }
+                    assertEquals(contract.cropName, expected, count)
+                }
+            } finally { bitmap.recycle() }
+        }
+
+        val hidden = "moondrop-20261110-13-protectshieldtimer.jpg"
+        // The shield-choice frame has no native opponent badge. Insert that same control
+        // between each pair so the two independent recorded count changes are explicit.
+        check(load("sneasel"), true, 3, 2)
+        check(sample(hidden), false, null, null)
+        check(load("sealeo"), true, 2, 2)
+
+        check(sample("Screenshot_20260814-130929.png"), false, 3, 2)
+        check(sample(hidden), false, null, null)
+        check(sample("Screenshot_20260814-131041.png"), false, 3, 0)
+    }
+
     @Test fun oldMisplacedRetainedCopyBlocksBallEvidenceButNotTheNativeNameAboveIt() {
         val bitmap = load("vaporeon")
         try {

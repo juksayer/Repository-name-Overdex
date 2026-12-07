@@ -17,6 +17,7 @@ import java.io.File
 import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.zip.ZipFile
 
 class ArchiveDirectoryManager(private val context: Context) {
     private val internalArchiveDirectory = File(context.filesDir, "match_archives")
@@ -71,7 +72,7 @@ class ArchiveDirectoryManager(private val context: Context) {
                 moveCheckpoint(checkpoint, destination)
                 destination
             }.onSuccess { destination ->
-                recovered += destination.name
+                destination?.let { recovered += it.name }
             }.onFailure { error ->
                 failures[checkpoint.name] = error.message ?: error::class.java.simpleName
             }
@@ -79,10 +80,16 @@ class ArchiveDirectoryManager(private val context: Context) {
         return InterruptedMatchRecovery(recovered, failures)
     }
 
-    private fun recoverJournal(checkpoint: File): File {
+    private fun recoverJournal(checkpoint: File): File? {
         val recovery = MatchCheckpointJournal.read(checkpoint)
         val archive = recovery.archive
         require(archive.matchId.matches(Regex("[A-Za-z0-9_-]+")))
+        val completed = File(internalArchiveDirectory,
+            completedMatchArchiveName(MatchId(archive.matchId), archive.articles.first().perceivedAt))
+        if (completed.isFile && completedArchiveCoversCheckpoint(completed, archive)) {
+            retireRecoveredJournal(checkpoint, recovery.incompleteTail)
+            return null
+        }
         val timestamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.ROOT)
             .format(Date(archive.articles.minOf { it.perceivedAt }))
         val destination = File(internalArchiveDirectory, "${timestamp}_${archive.matchId}_recovered.odxmatch.zip")
@@ -101,10 +108,31 @@ class ArchiveDirectoryManager(private val context: Context) {
                 publishStagedMatchArchive(staged, destination)
             } finally { staged.delete() }
         }
-        // Retain a torn tail, rather than treating the unrecovered bytes as valid testimony.
-        if (recovery.incompleteTail) moveCheckpoint(checkpoint, File(checkpoint.path + ".recovered"))
-        else check(checkpoint.delete()) { "Could not retire recovered checkpoint" }
+        retireRecoveredJournal(checkpoint, recovery.incompleteTail)
         return destination
+    }
+
+    private fun completedArchiveCoversCheckpoint(completed: File, checkpoint: MatchArchive): Boolean {
+        val saved = runCatching {
+            ZipFile(completed).use { it.size() }
+            completed.inputStream().use {
+                MatchArchivePackageReader.read(it, artifactPolicy = MatchArchivePackageReader.ArtifactPolicy.IMPORT_AND_VERIFY)
+            }
+        }.getOrNull() ?: return false
+        if (saved.matchId != checkpoint.matchId || !saved.mediaIncluded) return false
+        val savedById = saved.articles.associateBy { it.articleId }
+        val citedIds = saved.articles.flatMapTo(hashSetOf()) { it.predecessorIds + it.evidenceReferences.orEmpty() }
+        // The completed compact package may omit uncited crops or audio. It
+        // must still contain every observation and its cited evidence.
+        return checkpoint.articles.all {
+            savedById[it.articleId] == it || (MatchArchiveArticleSelector.isRawArtifact(it) && it.articleId !in citedIds)
+        }
+    }
+
+    private fun retireRecoveredJournal(checkpoint: File, incompleteTail: Boolean) {
+        // Keep any torn bytes for diagnosis.
+        if (incompleteTail) moveCheckpoint(checkpoint, File(checkpoint.path + ".recovered"))
+        else check(checkpoint.delete()) { "Could not retire recovered checkpoint" }
     }
 
     private fun nextRecoveredDestination(timestamp: String): File {
@@ -145,6 +173,26 @@ class ArchiveDirectoryManager(private val context: Context) {
             .sortedByDescending { it.name }
     }
 
+    /** Find the package published for this match, including a checkpoint recovered after restart. */
+    internal fun savedReplayUri(matchId: String): Uri? {
+        val saved = savedReplayFile(matchId) ?: return null
+        return FileProvider.getUriForFile(context, "${context.packageName}.archive-files", saved)
+    }
+
+    internal fun savedReplayFile(matchId: String): File? {
+        val savedName = Regex("""\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_${Regex.escape(matchId)}(_recovered)?\.odxmatch\.zip""")
+        val candidates = internalArchiveDirectory.listFiles().orEmpty()
+            .filter { it.isFile && it.length() > 0 && savedName.matches(it.name) }
+        val published = candidates.filterNot { it.name.endsWith("_recovered.odxmatch.zip") }.maxByOrNull { it.name }
+        val recovered = candidates.filter { it.name.endsWith("_recovered.odxmatch.zip") }.maxByOrNull { it.name }
+        if (published == null || recovered == null) return published ?: recovered
+        return if (recovered.containsMatchResult() && !published.containsMatchResult()) recovered else published
+    }
+
+    private fun File.containsMatchResult(): Boolean = runCatching {
+        inputStream().use { MatchArchivePackageReader.read(it) }.articles.any { it.payload is ArchivedMatchEnded }
+    }.getOrDefault(false)
+
     /** Run on I/O after a successful save/recovery. Portable Downloads exports remain untouched. */
     fun trimCompletedArchives(protectedMatchIds: Set<String> = emptySet()): MatchArchiveRetention.Result =
         synchronized(retentionLock) {
@@ -169,7 +217,7 @@ class ArchiveDirectoryManager(private val context: Context) {
             }
         }
 
-    fun exportMatch(
+    suspend fun exportMatch(
         matchId: MatchId,
         realityTimeline: RealityTimeline,
         mode: MatchArchiveExportMode = MatchArchiveExportMode.COMPACT_CITED_EVIDENCE,
@@ -207,7 +255,17 @@ class ArchiveDirectoryManager(private val context: Context) {
                     it,
                     context.filesDir,
                     mode,
-                    { if (MatchEndAttackCredit.ready(it, requireMarker = true)) MatchEndAttackCredit.review(context, it) else it },
+                    { archive ->
+                        if (MatchEndAttackCredit.ready(archive, requireMarker = true)) {
+                            val readCrop = { crop: ArchivedCropCaptured ->
+                                val file = File(context.filesDir, crop.artifactPath)
+                                if (!file.isFile || file.length() != crop.byteCount) null
+                                else runCatching { file.readBytes() }.getOrNull()
+                            }
+                            val withEntry = MatchEndOpponentEntry.review(context, archive, readCrop)
+                            MatchEndConcession.review(MatchEndAttackCredit.review(context, withEntry), readCrop)
+                        } else archive
+                    },
                     onArtifactVerified
                 )
             }

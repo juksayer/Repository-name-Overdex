@@ -31,7 +31,7 @@ class OpponentFaintReconciliationHudTest {
         assertEquals(before, presentation.opponentSpecies.value)
         assertEquals(moves, presentation.activeOpponentMovePossibilities.value)
         assertEquals(resources, presentation.opponentResources.value)
-        presentation.reconcileOpponentFaints(emptySet(), 110)
+        presentation.reconcileOpponentFaints(emptySet())
         assertTrue(presentation.trainerReportedFaints.value.isNotEmpty())
         presentation.toggleTrainerFaintReminder("Carbink")
         assertTrue(presentation.trainerReportedFaints.value.isEmpty())
@@ -58,11 +58,11 @@ class OpponentFaintReconciliationHudTest {
         val resources = presentation.opponentResources.value
         val identities = presentation.opponentSpecies.value
 
-        presentation.reconcileOpponentFaints(setOf("Carbink"), 220)
+        presentation.reconcileOpponentFaints(setOf("Carbink"))
         assertTrue(cell("Carbink").isFainted)
         assertNull(presentation.activeOpponentMovePossibilities.value)
 
-        presentation.reconcileOpponentFaints(setOf("Talonflame"), 190)
+        presentation.reconcileOpponentFaints(setOf("Talonflame"))
         assertTrue(cell("Talonflame").isFainted)
         assertFalse(cell("Carbink").isFainted)
         assertEquals(activeMoves, presentation.activeOpponentMovePossibilities.value)
@@ -73,37 +73,32 @@ class OpponentFaintReconciliationHudTest {
         assertEquals(DroidballOverlayMode.BATTLE_HUD, presentation.mode.value)
     }
 
-    @Test fun `late historical faint cannot select the historical opponent or regress badge source time`() {
+    @Test fun `late historical faint cannot select the historical opponent`() {
         species("Carbink", 703, 100)
         species("Quagsire", 195, 300)
         val current = presentation.activeOpponentMovePossibilities.value
-        val before = presentation.opponentBadgeContent.value
 
-        presentation.reconcileOpponentFaints(setOf("Carbink"), 200)
+        presentation.reconcileOpponentFaints(setOf("Carbink"))
 
         assertTrue(cell("Carbink").isFainted)
         assertFalse(cell("Quagsire").isFainted)
         assertEquals(current, presentation.activeOpponentMovePossibilities.value)
         assertEquals("Quagsire", presentation.activeOpponentMovePossibilities.value?.speciesName)
-        assertEquals(before.revision + 1, presentation.opponentBadgeContent.value.revision)
-        assertEquals(300L, presentation.opponentBadgeContent.value.changedAtNanos)
     }
 
-    @Test fun `equivalent complete snapshots do not repeatedly invalidate the retained badge`() {
+    @Test fun `equivalent complete snapshots preserve the displayed roster and moves`() {
         species("Carbink", 703, 100)
-        presentation.reconcileOpponentFaints(setOf("CARBINK"), 110)
-        val content = presentation.opponentBadgeContent.value
+        presentation.reconcileOpponentFaints(setOf("CARBINK"))
         val roster = presentation.opponentSpecies.value
 
-        presentation.reconcileOpponentFaints(setOf(" Carbink ", "", "carbink"), 120)
+        presentation.reconcileOpponentFaints(setOf(" Carbink ", "", "carbink"))
 
-        assertEquals(content, presentation.opponentBadgeContent.value)
         assertEquals(roster, presentation.opponentSpecies.value)
         assertNull(presentation.activeOpponentMovePossibilities.value)
     }
 
     @Test fun `faint resolution before identity remains applied until a revised complete snapshot clears it`() {
-        presentation.reconcileOpponentFaints(setOf("Carbink"), 100)
+        presentation.reconcileOpponentFaints(setOf("Carbink"))
         species("Carbink", 703, 110)
         assertTrue(cell("Carbink").isFainted)
         assertNull(presentation.activeOpponentMovePossibilities.value)
@@ -111,19 +106,19 @@ class OpponentFaintReconciliationHudTest {
         species("Carbink", 703, 120)
         assertTrue(cell("Carbink").isFainted)
 
-        presentation.reconcileOpponentFaints(emptySet(), 90)
+        presentation.reconcileOpponentFaints(emptySet())
         assertFalse(cell("Carbink").isFainted)
         assertEquals("Carbink", presentation.activeOpponentMovePossibilities.value?.speciesName)
     }
 
     @Test fun `reconciliation can correct compatibility marks and reset forgets the previous match`() {
         species("Carbink", 703, 100)
-        presentation.markOpponentFainted("Carbink", 110)
-        presentation.reconcileOpponentFaints(emptySet(), 120)
+        presentation.markOpponentFainted("Carbink")
+        presentation.reconcileOpponentFaints(emptySet())
         assertFalse(cell("Carbink").isFainted)
         assertEquals("Carbink", presentation.activeOpponentMovePossibilities.value?.speciesName)
 
-        presentation.reconcileOpponentFaints(setOf("Carbink"), 130)
+        presentation.reconcileOpponentFaints(setOf("Carbink"))
         presentation.reset()
         species("Carbink", 703, 10)
         assertFalse(cell("Carbink").isFainted)
@@ -132,18 +127,16 @@ class OpponentFaintReconciliationHudTest {
 
     @Test fun `bare and form-qualified faint identities share membership without losing the displayed form`() {
         species("Gourgeist (Average)", 711, 100)
-        presentation.reconcileOpponentFaints(setOf("Gourgeist"), 110)
+        presentation.reconcileOpponentFaints(setOf("Gourgeist"))
         assertTrue(cell("Gourgeist (Average)").isFainted)
         assertNull(presentation.activeOpponentMovePossibilities.value)
-        val content = presentation.opponentBadgeContent.value
 
-        presentation.reconcileOpponentFaints(setOf("Gourgeist (Average)"), 120)
-        assertEquals(content, presentation.opponentBadgeContent.value)
-        presentation.reconcileOpponentFaints(emptySet(), 130)
+        presentation.reconcileOpponentFaints(setOf("Gourgeist (Average)"))
+        presentation.reconcileOpponentFaints(emptySet())
         assertFalse(cell("Gourgeist (Average)").isFainted)
         assertEquals("Gourgeist (Average)", presentation.activeOpponentMovePossibilities.value?.speciesName)
 
-        presentation.markOpponentFainted("Gourgeist", 140)
+        presentation.markOpponentFainted("Gourgeist")
         assertTrue(cell("Gourgeist (Average)").isFainted)
         assertNull(presentation.activeOpponentMovePossibilities.value)
     }

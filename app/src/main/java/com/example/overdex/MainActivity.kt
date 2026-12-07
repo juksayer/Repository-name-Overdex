@@ -1980,6 +1980,9 @@ fun PokedexApp(
                                 impactArchiveUri = sourceUri,
                                 replayPreparation = viewModel.replayPreparation,
                                 resolveSpeciesNames = viewModel::getAllSpeciesNames,
+                                findSavedReplayUri = if (viewerRoute == "match_archive_viewer" && sourceUri == null) {
+                                    archiveDirectoryManager::savedReplayUri
+                                } else null,
                             )
                         }
                     } else {

@@ -7,6 +7,21 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class Pcm16CaptureFormatTest {
+    @Test fun terminalExchangePreservesStereoAcrossWrapAndFractionalCueOnTheOriginalClock() {
+        val format = Pcm16CaptureFormat()
+        val ring = format.cueCollector()
+        val original = stereo(10 * format.sampleRateHz)
+        ring.ingest(original, 10_000_000_000L, 110_000L)
+        val ticket = ring.requestFinalExchange(com.example.overdex.battle.custody.ActivePokemonSide.OPPONENT,
+            7_000_015_000L, 2_000_000_000L)
+        val retained = ring.finishFinalExchange(ticket, 10_000_000_000L) as FinalExchangePcm.Clip
+        val firstFrame = 264_001
+        val lastExclusive = 456_000
+        assertArrayEquals(original.copyOfRange(firstFrame * 4, lastExclusive * 4), retained.bytes)
+        assertEquals(5_500_020_833L, retained.startNanos)
+        assertEquals("COMPLETE", retained.status)
+    }
+
     @Test fun `stereo fractional cue preserves left right order duration and source time after ring wrap`() {
         val format = Pcm16CaptureFormat()
         val collector = format.cueCollector()

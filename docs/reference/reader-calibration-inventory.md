@@ -219,8 +219,10 @@ Sources: [capture contracts](../../app/src/main/java/com/example/overdex/battle/
 SpeciesBadgeTextLocator, TeamBadgeCropLocator and TeamBadgePresenceDetector use
 the corresponding saved name, badge, resource or type-related geometry; they
 are not extra independent semantic readers. Species row recovery searches
-vertically near the assigned strip, keeping its X and size. Retained badge pixels
-and Overdex's HUD must remain excluded from fresh game testimony.
+vertically near the assigned strip, keeping its X and size. Droidball leaves the
+native badge area clear when Pokémon GO hides it. Pixels from Overdex's HUD and
+any explicitly marked badge copy in a historical frame remain excluded from
+fresh game testimony.
 
 These consumers do not inspect new screenshot pixels and do not need their own
 screen boxes:

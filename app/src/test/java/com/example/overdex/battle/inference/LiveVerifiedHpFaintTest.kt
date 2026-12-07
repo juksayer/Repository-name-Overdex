@@ -198,7 +198,7 @@ class LiveVerifiedHpFaintTest {
             val history = LiveTeamLossHistory(side)
             fun deliver(article: RealityArticle) {
                 if (history.accept(article)) hud.reconcileOpponentFaints(
-                    history.currentFaints.map { it.first.speciesName }.toSet(), article.monotonicTimeNanos!!)
+                    history.currentFaints.map { it.first.speciesName }.toSet())
             }
             evidence().forEach(::deliver)
             assertTrue(hud.opponentSpecies.value.single().isFainted)

@@ -26,6 +26,15 @@ sealed interface TeamLossObservation {
         val ordinaryLiveBar: Boolean = false, val qualifiedNativeBar: Boolean = false,
         val qualifiedFraction: Float? = null, val chargedRedBar: Boolean = false, val liveProfile: Boolean = false) : TeamLossObservation
 
+    /** A verified positive reading on a named player's inactive card. */
+    data class BenchAlive(
+        override val articleId: String,
+        override val atNanos: Long,
+        val speciesName: String,
+        val speciesId: Int,
+        val sourceArticleIds: List<String>,
+    ) : TeamLossObservation
+
     data class LocalizedCry(override val articleId: String, override val atNanos: Long,
         val speciesId: Int) : TeamLossObservation
 
@@ -164,6 +173,8 @@ object TeamLossResolver {
         val conflictingCountTimes = countGroups.filterValues { group -> group.map { it.count }.distinct().size > 1 }.keys +
             invalid.filterIsInstance<TeamLossObservation.Count>().map { it.atNanos }
         val counts = countGroups.filterKeys { it !in conflictingCountTimes }.values.map { it.first() }
+        val benchAlive = clean.filterIsInstance<TeamLossObservation.BenchAlive>()
+            .groupBy { speciesKey(it.speciesName) }
         val cries = clean.filterIsInstance<TeamLossObservation.LocalizedCry>()
         val damageTrails = clean.filterIsInstance<TeamLossObservation.CenteredDamage>()
         val chargeEmpties = clean.filterIsInstance<TeamLossObservation.ChargedEmpty>()
@@ -343,7 +354,22 @@ object TeamLossResolver {
                         evidence += proof.articleId
                         evidence += proof.identityIds
                         null
-                    } else visits.last().candidate(count.atNanos)
+                    } else {
+                        val candidate = visits.last().candidate(count.atNanos)
+                        // A bench card can only exclude its owner from a count loss.
+                        // A side with one ball remaining has no inactive combatant.
+                        val benchProof = if (count.count == 2 && candidate.speciesId != null) {
+                            benchAlive[key]?.firstOrNull { bench ->
+                                bench.speciesId == candidate.speciesId && bench.atNanos > count.atNanos &&
+                                    counts.none { later -> later.atNanos in count.atNanos..bench.atNanos && later.count < 2 }
+                            }
+                        } else null
+                        if (benchProof == null) candidate else {
+                            evidence += benchProof.articleId
+                            evidence += benchProof.sourceArticleIds
+                            null
+                        }
+                    }
                 }.sortedWith(compareBy<TeamLossCandidate> { it.appearanceAtNanos }.thenBy { it.appearanceArticleId })
             val survivingAfterZero = if (count.count == 0) clean.filterIsInstance<TeamLossObservation.Alive>()
                 .firstOrNull { it.atNanos > count.atNanos } else null

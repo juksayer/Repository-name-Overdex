@@ -54,7 +54,7 @@ facts disagree, preserve both and request a fresh check.
 | TEAM-06 | The first usable reading is already 2 or 1. | The total number knocked out is known from the badge. Earlier faint identities and exact times can remain unknown; do not fabricate earlier events. |
 | TEAM-07 | A reading skips from 3 to 1. | Two team members have been knocked out in the intervening interval. Do not invent two exact faint times or assign both to the current Pokémon. |
 | TEAM-08 | A later reading appears to increase the surviving count in the same ordinary Match. | Preserve the conflicting measurement, reject an automatic revival, and reacquire independent evidence. Match/attempt boundaries must prevent cross-battle mixing. |
-| TEAM-09 | A count is unavailable or an old retained badge is still displayed. | Preserve the last reading with its age/availability; do not treat it as a current count, a zero, or independent corroboration. |
+| TEAM-09 | The native badge is hidden or a previously recorded frame is marked as containing a copied badge. | Preserve the last reading with its source time and availability. Only a readable native badge can supply a new count. |
 | TEAM-10 | An independent faint is recognized. | Reconcile the expected remaining count and request a native badge check. Never feed the expected count or faded HUD back into the raw count witness. |
 | TEAM-15 | A valid independent last-Pokémon count belongs to the same ordinary Match and no contradictory later count or observation reset intervenes. | Its original source time may continue supporting a later independently qualified terminal sequence while the event-driven ball reader sleeps. Elapsed time alone does not restore knocked-out Pokémon or require a replacement count. This historical constraint is neither a new current reading nor proof that the last Pokémon remains alive; the charge, owned visual sequence and result still need their own evidence. |
 | TEAM-16 | A side’s active-name crop was captured before Match Start, or a possible cry wakes a name check. | Preserve the crop, sound, and capture times. Before Match Start, take the player’s ordered team from trainer configuration or the designated Choose Your Party readers. A pre-start badge guess or possible cry cannot fill or replace a team slot or own an attack. After Match Start, a repaired badge name needs a visible native badge or independent support for that Pokémon on that side. If the countdown was missed, the first independently observed combat event can establish that the battle is underway. Black out the visible Android status bar on the copy sent to OCR. |
@@ -131,6 +131,33 @@ causes cannot be distinguished. Keep trainer-confirmed, automatically
 inferred, and unknown endings separate when counting win-by-concession stats.
 No automatic opponent-concession rule is active from this example alone.
 
+**December 7 follow-up, Moondrop `58cc1f6e`.** The trainer confirmed an opponent
+concession. Dedenne had a verified faint, then two separately captured native
+`Go, Mimikyu!` banners showed the next opponent before the win. A verified
+late send-in closes the prior appearance and prevents promoting its earlier
+faint to the match-ending KO. On a completed save, review the bounded native
+announcement crops after an independently established opponent faint when a
+valid preceding ball count leaves a replacement possible. An exact canonical
+name needs two distinct source images or directly cited accepted text. Exclude
+player-roster names, conflicting reads, and crops with capture masks. Keep the
+first supporting capture time and cite both the original observations and the
+faint. The result confirms the winner. The archived entry provides no new hit,
+HP amount, or automatically attributed concession.
+
+**Likely concession from the final field.** After the accepted match evidence
+has drained, two fresh whole-bar readings with settled surviving HP, a native
+dark transition, and the following recorded win or loss support an inferred
+concession on the losing side. Qualify both readings for the same active pair,
+and verify the transition from separate source frames. The result confirms the
+winner on its own clock. A departure cry or burst, contradictory HP, a new
+attack or switch, resumed battle, or an observed connection interruption or
+timeout leaves this concession inference unresolved. An absent cry or burst
+adds no positive evidence. Retain each earlier confirmed hit and faint. Show
+the cause as likely and stop Replay combat at the observed transition, without
+creating a faint, an attack, or a new result. If a strong alternative is
+recovered before playback, withhold the inferred label and retain the saved
+decision and its sources for review.
+
 ### Result-label observations and supporting motion — November 11
 
 The trainer noted that `W` in YOU WIN and `FF` in GOOD EFFORT can distinguish
@@ -154,7 +181,8 @@ implemented text thresholds and boundaries in
 
 The native game badge is an input. A count measurement is testimony about that
 input. Faint reconciliation and match-result reasoning consume testimony. The
-HUD, retained badge, and Replay display the resulting understanding.
+HUD and Replay display the resulting understanding. While Pokémon GO hides its
+badge, leave that area clear. Resume reading at the next eligible native frame.
 
 An old badge image cannot reset a newer accepted count, clear a confirmed faint,
 or serve as a new count reading. Conversely, the need to keep the overlay out of
@@ -168,7 +196,7 @@ that as a capture-availability problem, not a newly observed survivor count.
 | Raw player/opponent Poké Ball readers | Present; live reliability and missing sampling remain under review. |
 | Decrease-based faint inference | Source-time history is rebuilt after delayed observations. Count increases do not create losses; ambiguous owners remain unresolved, and later independent survival evidence can revise attribution. Named faints require a uniquely supported candidate. See [Step 1 verification](../verification/2026-11-11-faint-attribution.md). This does not prove every skipped multi-loss count is fully resolved. |
 | Receipt-based resource wake-up windows | Implemented and unit-tested November 10; see [verification](../verification/2026-11-10-reader-wake-up-windows.md). The three November 11 Moondrop recordings used the preceding installed build. |
-| Retained badge self-observation protection | Present. A displayed retained region is excluded from raw capture. A prolonged exclusion is a possible starvation path, not proof of numeric count overwriting. |
+| Retained badge self-observation protection | Live badge copying removed December 7, 2026. Readers still reject copies explicitly masked in review frames, and the remaining HUD stays subject to its own capture exclusions. |
 | Partial result-label interpretation | Implemented with raw OCR/source times retained and separately cited typed acceptance. Weak signatures require independent-frame confirmation. Installed on the Moondrop November 11 with saved records/calibration verified unchanged; live-battle validation is pending. See [verification](../verification/2026-11-11-partial-result-labels.md). |
 | Victory-jump / loss-head-drop result support | Proposal only; no calibrated motion recognizer or live acceptance evidence. |
 | Inactive-card HP | Older reader has demonstrated false positives; not a validated capability. |
@@ -635,6 +663,16 @@ frame, an exact intermediate damage trace, or an unobserved Fast Move.
 | HP-09 | During a source-timed, recipient-owned charged-impact window, the recipient’s ordinary HP region touches or overlaps the charged-impact region. | Read their combined territory from the same captured frame and measure one complete outline and interior; retain the recipient, phase cues and source time. | An empty portion is not zero HP. Do not add crop percentages, stitch different capture times, include the other side’s territory, bridge disjoint boxes, extend the watch, or infer a faint from missing/clipped pixels. |
 | HP-10 — completed Replay | Independent verified red-to-empty proof and a later resolved count loss identify the same side, species and appearance. | Present one fall at the earlier verified HP time with both evidence chains. Keep the count's existing presentation time separate. | Another visit by the same species, ambiguous proof, or another actor/side cannot backdate the fall. Earlier HP proof creates neither an extra count decrease nor a finishing move. Covered by original Sealeo and controlled ownership/resource tests. |
 
+**HP-18 — corroborated Replay sprite through a visual recheck.** If a bounded
+HP or departure recheck closes on the same unambiguous living appearance
+without losing a ball for that appearance, Replay may hold the sprite only.
+A departure hint additionally requires a side-located native badge within
+three seconds. An already resolved loss of a different, outgoing appearance
+does not suppress its confirmed replacement. Preserve the gap for uncertain
+HP, move ownership and KO resolution. A matching number without the same
+identity is not enough; a changed appearance, unresolved departure or
+corroborated faint does not qualify.
+
 **HP-14 — independent live bar refresh.** If the native frame reconfirms a
 recent, uniquely assigned outline on the same appearance, the visible side
 may publish before the other side completes wide recovery. An unconfirmed
@@ -1013,6 +1051,20 @@ out that link. Keep credit open if competing pending attacks leave the
 recipient or the order of impact unresolved. A result alone leaves the
 faint open.
 
+At match save, a settled whole bar showing the same recipient alive after the
+charged-impact window rules out that charge. If a timed departure cry establishes
+the faint, Saved Match review can check for a later sound matching the attacker's
+supported Fast Move on the correct side. The same appearances must still own the
+exchange, and the move must meet its finishing window. Keep the faint if the sound
+cannot establish a move, with the earlier charge excluded from credit.
+
+When the fragment check cannot establish a terminal cry, the save reviewer can
+compare a complete cry in one original audio clip against the known participants.
+Require one remaining ball, a uniquely sided recipient, the terminal exchange
+window, and no later supported combat or survival for that recipient. Keep the
+clip and cue time as evidence even if neither cry check succeeds. Unreadable
+frames and an audio gap leave those intervals unknown.
+
 A valid credit from a repeat banner can attach to the completed charge at its
 cited opening time. Require the typed opening, the
 same attacker and recipient appearances, and an uninterrupted announcement
@@ -1251,6 +1303,7 @@ cover delayed and in-flight delivery. See [verification and acceptance limits](.
 | SHIELD-01 | A valid side-specific shield baseline exists and a later source-ordered count decreases. | Record the expenditure; a 2-to-0 gap represents two usages with unknown individual instants. | An initial count of 1 does not timestamp a use. Repeated counts or a noisy increase followed by the old value do not spend again. |
 | SHIELD-02 · retained Replay visual | A bounded, verified source crop shows the native centered Protect Shield facet directly before one attributable incoming charge, with the same active appearances and a prior positive native shield count. | Animate one player shield for that exchange. Cap the carried-forward Replay count below the prior count and cite both the crop and incoming move; a later count confirming the same spend is not a second spend. | Pink pixels, a shield-choice prompt, expected lethal damage or an unchanged HP bar alone do not prove a shield. Keep native counts and timestamps immutable. This is a Replay-only path. |
 | SHIELD-03 · sided Replay text | An exact `BLOCKED!` reading from a dedicated HP-text witness follows one named completed opposing charge within 4.5 seconds. The active pair remains the same, and there is no intervening charge, phase start, or connection/reset boundary. | Animate protection at the existing Replay impact of that charge. Keep the later text as cited evidence and withhold KO credit from that charge. | An unsided word still uses the original tighter association. Lingering text is not the impact clock, does not decrement shields again, and does not by itself prove the timing of any other shield. |
+| SHIELD-04 · batch attribution in Replay | A stable sided 2-to-0 count brackets exactly two uniquely owned completed opposing charges. Each has a different exact native “Blocked!” read before competing action or appearance change, and neither recipient's block can be explained by Disguise. | Associate one spend with each exchange and cite both count Articles and its separate block reading. Animate protection without changing the recorded count or using the late text as its landing clock. | The count alone, one repeated text frame, an ambiguous additional charge, an interruption, or a Disguise block cannot establish both spends. |
 | STAT-01 | An accepted stat-change sound has exactly one compatible, attributed named charge in the six-second source-time window. | Attribute the observed change and target side with both sources. Retract that side/name assignment if later evidence introduces another compatible move. | A move's possible or guaranteed reference effect alone is not an observed change. Timing proximity must not choose between competing candidates. Preserve the original cue and any revision. |
 
 These implemented paths are scoped separately: CHARGE-01/QTE-01 describe Replay
@@ -1291,6 +1344,7 @@ remain unresolved. See the [partial-charge finish verification](../verification/
 | START-01 | Any registered countdown glyph (3, 2, 1, GO) is accepted for this attempt. | Start the match once at the first qualifying observation’s capture time. | A numeral establishes countdown progress. Only a GO reading witnesses GO itself. |
 | START-01 — Replay countdown | Two distinct, correctly ordered numerals in the same attempt support the same one-second cadence on the capture clock. | Reconstruct the missing beats and label GO estimated. Repeated reads of one glyph add no second anchor. | Each frame establishes that the glyph was visible then. Its exact onset may be earlier. |
 | START-02 | A battle event is witnessed even though the countdown was missed. | Open the match at the observed event, keeping its source. The last opponent’s independently established second cry can resolve its faint when no GO was recorded. | The first observed battle event can be later than the true opening. Pre-battle setup, reader availability and unclassified crops or audio alone do not establish a battle event. |
+| START-02 — Charge fill | The only possible start evidence is an increase in charge-button fill. | Keep the source reading and wait for a qualifying battle observation. | Shading on the VS screen can look like rising energy. An isolated rise cannot date either combat or GO. |
 | START-03 | The current capture session accepts Match Start and reaches active battle while Droidball was left closed. | Open Droidball once for that Match, including the hidden-shell transit handoff when the source start is newer than that journey. | This does not start capture, create a Match, or repeatedly override a later manual collapse. Old sessions, stopped capture, Replay and newer return navigation cannot trigger it. |
 | END-14 | Eligible result music and independent result testimony occur in the same Match within the source-time window. | Record agreement or disagreement. Before resolution, music may wake bounded result-text reading. | Music alone does not create or amend Match End. A conflict must not silently replace the observed result, and a result does not identify concession versus elimination. |
 | END-15 | A result phrase from the current attempt has been confirmed while older battle evidence is queued. | Publish one Match End at the result crop’s source time. Continue processing accepted evidence and its derivations until the queue drains for the archive. | A delayed switch keeps its own capture time and cannot move the battle boundary or create another result. |
@@ -1650,7 +1704,7 @@ reader can pass that line to the move resolver. Wrapped or competing move
 lines retain the existing interpretation path. Species, side, and legal move
 checks still determine whether the named attack can be published.
 
-Join the center of the default HUD to the calibrated badge’s lower edge, with matching horizontal bounds. Keep the roster below the curved joint. On the 1080 × 2400 Moondrop, the November 29 pointer-location screenshots put the badge at X 645–1060 and Y 142–265. The center join is at Y 265. If the retained badge is shown, draw it within that same badge rectangle. The HUD's scrollable area ends before the first overlapping protected crop, so announcements and QTE grades can be read while it stays visible.
+Join the center of the default HUD to the calibrated badge’s lower edge, with matching horizontal bounds. Keep the roster below the curved joint. On the 1080 × 2400 Moondrop, the November 29 pointer-location screenshots put the badge at X 645–1060 and Y 142–265. The center join is at Y 265. The HUD's scrollable area ends before the first overlapping protected crop, so announcements and QTE grades can be read while it stays visible.
 
 When a known opponent switches out, its estimated energy stops accumulating. Its bench sprite can show estimated readiness if that balance covers a witnessed Charged Move cost, or the lowest legal cost when the moves remain unknown. A confirmed faint removes the indicator. This display creates no Timeline observation.
 
@@ -1936,6 +1990,15 @@ Disguise, not a third Protect Shield or a shield spend. Keep both source
 times available. Also test Mimikyu with a verified shield drop and an
 ambiguous block with no usable count.
 
+**Recorded cry control for Disguise.** If Mimikyu cries near the native
+“Mimikyu's disguise is busted!” callout and the same appearance continues with
+living HP, keep the cry with that exchange. Count any later faint separately.
+In Moondrop match `789220be`, the cry at GO+145.957 s precedes the callout
+at +146.669 s and living HP at +151.681 s. A distinct cry at +152.963 s is
+followed by the opponent badge changing to Dragon/Fighting and a two-to-one
+ball count. This is a recorded counterexample to treating every repeat cry as
+a departure. Whether breaking Disguise always plays a cry remains open.
+
 **Proposed: rank native callouts by glyph shape.** Keep the original crop,
 source clock, and raw OCR. Compare the image against the phrases legal for
 that region and battle phase, including a no-match option. For named charges,
@@ -2035,3 +2098,33 @@ opponent with no intervening conflicting identity, preserve the surviving
 replacement. The count still belongs to the outgoing opponent and does not
 supply an extra faint or an HP reading. The Dec. 5 Marowak/Melmetal check uses
 the one-ball count at GO+101.253 s.
+
+### Replay last-ball return without a fresh native name
+
+When the archive's first opponent loss is already independently assigned and
+a native two-to-one count is linked to a named outgoing loss, a bounded native
+type change can identify the previously seen last opponent if confirmed by
+earlier same-side type crops, separate cries before and after the handoff,
+and an uninterrupted ending. Carry the return from that type
+capture as a Replay inference, with the type crops, count, and audio references.
+An unnamed bar after the handoff cannot prove the outgoing Pokémon survived.
+Conflicting later species, a same-species player mirror, missing cues, or a
+fresh outgoing native badge with living HP withhold this fallback. The cry
+used to corroborate the returning identity need not be an entrance cry; its
+original clock is preserved. This rule does not assign the last faint,
+determine its HP-to-zero time, or credit a move.
+
+**Recovered last opponent, sampled departure.** A Replay-confirmed
+last-ball return can supply the side and appearance to the ending cry check
+without being promoted to a native name read. Require the localized cry, a
+same-side shrinking flash with two measured clear samples and a retained
+crop, and the compatible result. A later living reading or return vetoes the
+faint. The cry time and measured clear bound remain distinct.
+
+For finishing credit, independently require the uniquely named unblocked
+release, native zero shields, a centered opposing orange trace and matching
+saved impact crop, and no supported competing attack or subsequent
+survival. The partially unresolved orange reading is support, not a zero-HP
+measurement. The Dec 6 Moondrop 3:46 save separates the Rock Tomb release,
+orange trace, Hakamo-o's cry, and the clearing burst. Mimikyu's earlier living
+Disguise cry does not meet the departure rule.

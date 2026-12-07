@@ -40,6 +40,23 @@ class CryWaveformMatcherTest {
             assertEquals(1f,fit.correlation,.00001f)
         }
     }
+
+    @Test fun `one query retains the same fits across independent reference pools`() {
+        val first = signal(4)
+        val second = signal(5, 2400)
+        val samples = signal(6, 7800)
+        first.copyInto(samples, 1735)
+        second.copyInto(samples, 4991)
+        val firstPool = CryWaveformMatcher(listOf(CryWaveformReference(42, "first", audio(first))))
+        val secondPool = CryWaveformMatcher(listOf(CryWaveformReference(334, "second", audio(second))))
+        val query = CryWaveformMatcher.Query(samples)
+
+        assertEquals(firstPool.measureMono8k(samples), firstPool.measureMono8k(query))
+        assertEquals(secondPool.measureMono8k(samples), secondPool.measureMono8k(query))
+        assertEquals(1735 * 125_000L, firstPool.measureMono8k(query).single().offsetNanos)
+        assertEquals(4991 * 125_000L, secondPool.measureMono8k(query).single().offsetNanos)
+    }
+
     @Test(expected=IllegalArgumentException::class) fun `rejects an unbounded analysis window`() {
         CryWaveformMatcher(emptyList()).measureMono8k(ShortArray(32001))
     }

@@ -18,6 +18,38 @@ internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
     private class Prepared(val reference: CryWaveformReference, val samples: DoubleArray, val energy: Double) {
         var spectrum: Spectrum? = null
     }
+
+    /** One original PCM window, reusable across reference pools on the same worker. */
+    class Query(samples: ShortArray) {
+        val length = samples.size
+        val spectrumSize: Int
+        val real: DoubleArray
+        val imaginary: DoubleArray
+        val sums: DoubleArray
+        val squares: DoubleArray
+        val productR: DoubleArray
+        val productI: DoubleArray
+
+        init {
+            require(length <= MAX_QUERY_SAMPLES)
+            // A circular convolution of this size wraps only into the partial
+            // overlaps before index referenceLength - 1, which we never read.
+            var size = 1
+            while (size < length) size *= 2
+            spectrumSize = size
+            real = DoubleArray(size) { if (it < length) samples[it].toDouble() else 0.0 }
+            imaginary = DoubleArray(size)
+            transform(real, imaginary, inverse = false)
+            sums = DoubleArray(length + 1)
+            squares = DoubleArray(length + 1)
+            for (i in samples.indices) {
+                sums[i + 1] = sums[i] + samples[i]
+                squares[i + 1] = squares[i] + samples[i].toDouble() * samples[i]
+            }
+            productR = DoubleArray(size)
+            productI = DoubleArray(size)
+        }
+    }
     init { require(references.size <= MAX_REFERENCES) }
     private val prepared = references.distinctBy { it.speciesId to it.sha256 }.mapNotNull { ref ->
         val mono = StatChangeSoundMatcher.mono8k(ref.audio)
@@ -34,26 +66,19 @@ internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
 
     fun measureMono8k(query: ShortArray): List<CryWaveformFit> {
         require(query.size <= MAX_QUERY_SAMPLES)
-        val eligible = prepared.filter { it.samples.size <= query.size }
-        if (eligible.isEmpty() || query.isEmpty()) return emptyList()
-        var size = 1
-        // Only complete overlaps are measured, at output indices n - 1 through query.lastIndex.
-        // With size >= query.size, circular convolution can wrap only into indices 0 through
-        // n - 2. Those are partial overlaps and are never read.
-        while (size < query.size) size *= 2
-        val real = DoubleArray(size) { if (it < query.size) query[it].toDouble() else 0.0 }
-        val imaginary = DoubleArray(size)
-        transform(real, imaginary, inverse = false)
-        val sums = DoubleArray(query.size + 1)
-        val squares = DoubleArray(query.size + 1)
-        for (i in query.indices) {
-            sums[i + 1] = sums[i] + query[i]
-            squares[i + 1] = squares[i] + query[i].toDouble() * query[i]
-        }
-        // Reuse convolution scratch across references: allocating two full FFT arrays for
-        // each species at four scans/second otherwise creates avoidable phone GC pressure.
-        val productR = DoubleArray(size)
-        val productI = DoubleArray(size)
+        if (prepared.none { it.samples.size <= query.size }) return emptyList()
+        return measureMono8k(Query(query))
+    }
+
+    fun measureMono8k(query: Query): List<CryWaveformFit> {
+        val eligible = prepared.filter { it.samples.size <= query.length }
+        val size = query.spectrumSize
+        val real = query.real
+        val imaginary = query.imaginary
+        val sums = query.sums
+        val squares = query.squares
+        val productR = query.productR
+        val productI = query.productI
         return eligible.map { ref ->
             val n = ref.samples.size
             val spectrum = ref.spectrum?.takeIf { it.real.size == size } ?: run {
@@ -69,7 +94,7 @@ internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
             transform(productR, productI, inverse = true)
             var best = 0.0
             var offset = 0
-            for (i in 0..query.size - n) {
+            for (i in 0..query.length - n) {
                 val sum = sums[i + n] - sums[i]
                 val variance = (squares[i + n] - squares[i] - sum * sum / n).coerceAtLeast(0.0)
                 if (variance <= 0.0) continue

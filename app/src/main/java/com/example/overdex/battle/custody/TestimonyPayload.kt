@@ -344,6 +344,17 @@ data class PlayerInactiveHpBarMeasured(
     val filledFraction: Float
 ) : TestimonyPayload
 
+/** A bench HP reading assigned to a stable player-team owner at capture time. */
+data class PlayerBenchHpMeasured(
+    val screenSlot: Int,
+    val teamSlot: Int,
+    val speciesName: String,
+    val speciesId: Int,
+    val ownedPokemonId: String,
+    val cp: Int,
+    val filledFraction: Float
+) : TestimonyPayload
+
 /** A stable count read from the player's purpose-specific Poké Ball badge crop. */
 data class PlayerPokeBallCountMeasured(
     val visibleCount: Int,
