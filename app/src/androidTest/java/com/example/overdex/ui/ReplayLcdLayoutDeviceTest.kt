@@ -74,6 +74,34 @@ class ReplayLcdLayoutDeviceTest {
 
     @Test fun compactMoondropLcdAt200Percent() = verifyMenuLabels(360, 2f)
 
+    @Test fun battlefieldSettingChangesTheCrtWithoutSeeking() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefsName = "replay-arena-test-${UUID.randomUUID()}"
+        val isolated = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences(if (name == "match_replay") prefsName else name, mode)
+        }
+        val archive = testArchive()
+        val auto = com.example.overdex.ui.screens.observatory.selectReplayArena(archive.matchId).name
+        fun displayArena(name: String) =
+            compose.onNodeWithTag("replay-arena-$name", useUnmergedTree = true).assertIsDisplayed()
+        try {
+            val fixture = mountReplay(360, 1f, archive, privateContext = isolated, initialCursorNanos = 2 * SECOND)
+            displayArena(auto)
+            openView("Menu")
+            click("Playback settings")
+            click("Battlefield: Auto")
+            displayArena("TEAM_INSTINCT")
+            click("Battlefield: Team Instinct")
+            displayArena("TEAM_ROCKET")
+            click("Battlefield: Team Rocket")
+            displayArena(auto)
+            compose.runOnIdle { assertEquals(2 * SECOND, fixture.cursor) }
+        } finally {
+            context.deleteSharedPreferences(prefsName)
+        }
+    }
+
     @Test fun fullMatchClockAndScrubberStartAtGoEvenWithLongSetup() {
         val fixtureArchive = testArchive()
         val leadIn = 197 * SECOND

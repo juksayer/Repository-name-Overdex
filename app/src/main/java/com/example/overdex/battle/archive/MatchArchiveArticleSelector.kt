@@ -26,7 +26,12 @@ object MatchArchiveArticleSelector {
         }.mapTo(hashSetOf()) { it.frame.articleId }
 
         val switchBallCropIds = articles.groupBy { it.matchId }.flatMap { (matchId, rows) ->
-            PlayerSwitchBallReservation.checks(rows, matchId).flatMap { it.crops }
+            // A completed snapshot can beat the handoff report. Keep small
+            // native badge crops from the scheduled battle capture even when
+            // the departure hint was never confirmed. They create no duty.
+            val inBattle = rows.any { it.payload == ArchivedMatchStarted }
+            if (inBattle) rows.filter(PlayerSwitchBallReservation::isCrop)
+            else PlayerSwitchBallReservation.checks(rows, matchId).flatMap { it.crops }
         }.mapTo(hashSetOf()) { it.articleId }
 
         // The timeline remains intact. Raw artifact records join it only when a

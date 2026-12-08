@@ -6,10 +6,6 @@ import com.example.overdex.data.ODXFiAppearancePreferences
 import com.example.overdex.battle.BattleSpeciesDisplay
 import com.example.overdex.battle.forecast.opponentEnergySpeciesKey
 
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -28,6 +24,9 @@ import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -111,9 +110,20 @@ internal object BattleHudOverlayGeometry {
         return panelBox(displayWidth, displayHeight, left, top, right - left, height, calibration, density)
     }
 
+    /** Use an equally wide clear band if the stock seam is too short to read a list. */
+    fun defaultFullListBox(displayWidth: Int, displayHeight: Int, height: Int,
+                           calibration: BattleCalibration, density: Float): PanelBox {
+        val dock = defaultPanelBox(displayWidth, displayHeight, height, calibration, density)
+        val readableHeight = (78 * density).roundToInt().coerceAtMost(height)
+        if (dock.height - dock.badgeJointPx >= readableHeight) return dock
+        val clear = panelBox(displayWidth, displayHeight, dock.left, dock.top, dock.width,
+            height, calibration, density, preferFullHeight = true)
+        return if (clear.height >= readableHeight && clear.height > dock.height) clear else dock
+    }
+
     /** Fit the entire calibrated box in a clear band, independently of which rows are showing. */
     fun panelBox(displayWidth: Int, displayHeight: Int, left: Int, top: Int, width: Int, height: Int,
-                 calibration: BattleCalibration, density: Float): PanelBox {
+                 calibration: BattleCalibration, density: Float, preferFullHeight: Boolean = false): PanelBox {
         // Team badges and their resource crops can be calibrated separately. Protect
         // both sides so a saved window or a manual drag cannot cover the native counts.
         val protected = protectedRegions(calibration)
@@ -149,7 +159,7 @@ internal object BattleHudOverlayGeometry {
                 limit = minOf(limit, kotlin.math.floor(region.y * displayHeight).toInt() - 1)
             }
             val header = radius + BattleHudBadgeStyle.centerDipPx(badgeWidth.toFloat()) + 37f * density
-            if (dockTop in 0 until seam && limit - dockTop >= minOf(height, kotlin.math.ceil(header).toInt()))
+            if (dockTop in 0 until seam && limit - dockTop >= (if (preferFullHeight) height else minOf(height, kotlin.math.ceil(header).toInt())))
                 return PanelBox(badgeLeft, dockTop, badgeWidth, minOf(height, limit - dockTop))
         }
         var clear = listOf(0 until displayHeight)
@@ -162,8 +172,7 @@ internal object BattleHudOverlayGeometry {
                 listOf(band.first..minOf(band.last, above), maxOf(band.first, below)..band.last)
             }.filterNot { it.isEmpty() }
         }
-        // At the badge seam, use the space below the badge first. The move list already
-        // scrolls. Keeping the full roster here avoids pushing it down across battlefield HP.
+        // At the badge seam, prefer the protected band immediately below the badge.
         val (topPadding, bottomPadding) = BattleHudBadgeStyle.rosterPadding(w.toFloat(), density)
         val headerHeight = topPadding.roundToInt() + (36 * density).roundToInt() + bottomPadding.roundToInt()
         for (badge in listOf(calibration.playerTeamInfoRegion, calibration.opponentTeamInfoRegion)) {
@@ -171,7 +180,7 @@ internal object BattleHudOverlayGeometry {
             val badgeBottom = kotlin.math.ceil((badge.y + badge.height) * displayHeight).toInt()
             val band = clear.firstOrNull { it.first == badgeBottom + 1 } ?: continue
             if (top >= badge.y * displayHeight && top <= band.last &&
-                band.last - band.first + 1 >= minOf(height, headerHeight)) {
+                band.last - band.first + 1 >= (if (preferFullHeight) height else minOf(height, headerHeight))) {
                 val h = height.coerceIn(1, band.last - band.first + 1)
                 return PanelBox(x, top.coerceIn(band.first, band.last - h + 1), w, h)
             }
@@ -406,19 +415,16 @@ private fun OverlayPanel(
     val available = with(density) { maxBattlePanelHeightPx?.toDp() }
     val attachedBelowBadge = available != null && !overlapsNativeBadge
     val topPadding = if (attachedBelowBadge) badgeJointPx.toFloat() else naturalTop
-    val compact = available != null && available < with(density) { topPadding.toDp() } + 49.dp
+    val moveCount = (opponentMoves?.fastMoves?.size ?: 0) + (opponentMoves?.chargedMoves?.size ?: 0)
+    val roomyMoveBudget = (if (moveCount > 4) 56 else 49).dp
+    val compact = available != null && available < with(density) { topPadding.toDp() } + roomyMoveBudget
     val rosterTop = if (compact && !attachedBelowBadge) 0f else topPadding
-    val rosterHeight = if (compact) (requireNotNull(available) - with(density) { rosterTop.toDp() } - 13.dp)
+    val rosterHeight = if (compact) (requireNotNull(available) - with(density) { rosterTop.toDp() } - (if (moveCount > 4) 39 else 27).dp)
         .coerceIn(14.dp, 30.dp) else 36.dp
-    val scroll = rememberScrollState()
     Column(
-        modifier = Modifier.width(teamInfoWidth).then(if (maxBattlePanelHeightPx == null) Modifier else
-            Modifier.heightIn(max = with(LocalDensity.current) { maxBattlePanelHeightPx.toDp() })
-                .then(if (attachedBelowBadge) Modifier else Modifier.drawWithContent {
-                    // A dragged panel can still share the native badge's lower corners.
-                    if (scroll.value == 0) drawContent() else
-                        clipRect(top = rosterTop.coerceAtMost(size.height)) { this@drawWithContent.drawContent() }
-                }.verticalScroll(scroll))),
+        modifier = Modifier.width(teamInfoWidth).then(
+            if (available == null) Modifier else Modifier.heightIn(max = available)
+        ),
         horizontalAlignment = Alignment.End,
     ) {
         if (isBattleHud) {
@@ -452,42 +458,94 @@ private fun OverlayPanel(
             // The live window is measured into a clear band before any frame
             // is read. Keep the list stable there through the charge sequence.
             // Unbounded diagnostic overlays still use the phase protection.
-            if (maxBattlePanelHeightPx != null || !chargeTextProtected) Column(Modifier.fillMaxWidth()
-                .then(if (attachedBelowBadge) Modifier.weight(1f, fill = false).verticalScroll(scroll).testTag("battle-hud-moves") else Modifier)
-                .padding(start = 8.dp, bottom = 2.dp),
-                horizontalAlignment = Alignment.End) {
-                if (opponentMoves != null) {
-                    val context = LocalContext.current
-                    val prefs = remember(context) { ODXFiAppearancePreferences(context.applicationContext) }
-                    var appearance by remember(prefs) { mutableStateOf(prefs.read().hud) }
-                    DisposableEffect(prefs) {
-                        val unsubscribe = prefs.observeHud { appearance = it }
-                        onDispose { unsubscribe() }
-                    }
-                    // Give the move rows the requested extra five screen pixels without moving
-                    // the roster or letting type and hazard icons extend outside the window.
-                    val rightInset = with(density) { (2.dp.toPx() - 5f).coerceAtLeast(0f).toDp() }
-                    Column(Modifier.fillMaxWidth().padding(end = rightInset)) {
-                        if (opponentMoves.fastMoves.isNotEmpty()) {
-                            MovePossibilityLine(opponentMoves.fastMoves, moveLabels, appearance,
-                                assumedMove = estimate?.takeUnless { it.moveIdentified }?.assumedMoveName)
-                        }
-                        if (opponentMoves.chargedMoves.isNotEmpty()) {
-                            MovePossibilityLine(opponentMoves.chargedMoves, moveLabels, appearance,
-                                energy = estimate?.energy,
-                                fastGain = opponentMoves.fastMoves.firstOrNull {
-                                    it.name.equals(estimate?.assumedMoveName, ignoreCase = true)
-                                }?.energy)
+            if (maxBattlePanelHeightPx != null || !chargeTextProtected) {
+                val context = LocalContext.current
+                val prefs = remember(context) { ODXFiAppearancePreferences(context.applicationContext) }
+                var appearance by remember(prefs) { mutableStateOf(prefs.read().hud) }
+                DisposableEffect(prefs) {
+                    val unsubscribe = prefs.observeHud { appearance = it }
+                    onDispose { unsubscribe() }
+                }
+                val fastCount = opponentMoves?.fastMoves?.size ?: 0
+                val moves = opponentMoves?.let { it.fastMoves + it.chargedMoves }.orEmpty()
+                val fastGain = opponentMoves?.fastMoves?.firstOrNull {
+                    it.name.equals(estimate?.assumedMoveName, ignoreCase = true)
+                }?.energy
+                val moveColumn: @Composable (IntRange) -> Unit = { indices ->
+                    Column(Modifier.fillMaxWidth()) {
+                        indices.forEach { index ->
+                            val isFast = index < fastCount
+                            MovePossibilityLine(listOf(moves[index]), moveLabels, appearance,
+                                assumedMove = estimate?.takeUnless { !isFast || it.moveIdentified }?.assumedMoveName,
+                                energy = estimate?.energy?.takeUnless { isFast },
+                                fastGain = fastGain.takeUnless { isFast })
                         }
                     }
                 }
-                Box(Modifier.padding(end = 2.dp)) { OpponentHudStatus(estimate) }
+                val moveModifier = Modifier.fillMaxWidth()
+                    .then(if (available != null) Modifier.weight(1f, fill = false) else Modifier)
+                    .testTag("battle-hud-moves")
+                if (available == null) {
+                    Column(moveModifier.padding(start = 8.dp, bottom = 2.dp)) {
+                        moveColumn(moves.indices)
+                        Box(Modifier.padding(end = 2.dp)) { OpponentHudStatus(estimate) }
+                    }
+                } else {
+                    FitBattleHudMoves(moveModifier, moves.size, moveColumn) { OpponentHudStatus(estimate) }
+                }
             }
             // Once explicitly selected, keep the experiment reachable after
             // Save & Close without adding controls to ordinary battle sessions.
             if (handBoxRequested) Text("OPPONENT BOX", color = BattleHudBadgeStyle.moveInk, fontSize = 10.sp,
                 modifier = Modifier.clickable(role = Role.Button) { DroidballService.openOpponentHandBox() }
                     .padding(horizontal = 8.dp, vertical = 8.dp))
+        }
+    }
+}
+
+/**
+ * Keep every candidate inside the existing protected band. Try the normal list
+ * first, then two columns, and fit the taller layout only when neither fits.
+ * Scaling changes presentation only; no row or evidence status is dropped.
+ */
+@Composable
+private fun FitBattleHudMoves(
+    modifier: Modifier,
+    moveCount: Int,
+    moves: @Composable (IntRange) -> Unit,
+    status: @Composable () -> Unit,
+) {
+    SubcomposeLayout(modifier) { constraints ->
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val natural = Constraints.fixedWidth(width)
+        val single = subcompose("single") {
+            Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp)) {
+                moves(0 until moveCount)
+                status()
+            }
+        }.single().measure(natural)
+        val double = if (single.height > height && width >= 100.dp.roundToPx() && moveCount > 2) {
+            subcompose("double") {
+                val split = (moveCount + 1) / 2
+                Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 2.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.weight(1f)) { moves(0 until split) }
+                        Box(Modifier.weight(1f)) { moves(split until moveCount) }
+                    }
+                    status()
+                }
+            }.single().measure(natural)
+        } else null
+        val content = double?.takeIf { it.height < single.height } ?: single
+        val fittedHeight = content.height.coerceIn(constraints.minHeight, height)
+        val scale = if (content.height > fittedHeight) fittedHeight.toFloat() / content.height else 1f
+        layout(width, fittedHeight) {
+            if (fittedHeight > 0) content.placeWithLayer(0, 0) {
+                transformOrigin = TransformOrigin(1f, 0f)
+                scaleX = scale
+                scaleY = scale
+            }
         }
     }
 }

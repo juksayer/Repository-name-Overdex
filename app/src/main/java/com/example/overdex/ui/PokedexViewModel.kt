@@ -1224,7 +1224,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         val activeHpBarWitness = LiveActiveHpBarWitness(
             input, battlefieldHpTracker, activeHpEvidenceLive, playerHpFrameHub, opponentHpFrameHub,
             onDepartureCheck = { side, at ->
-                teamResourceSnapshotGate.requestDepartureCheck(side, at)
+                teamResourceSnapshotGate.requestVisualDepartureCheck(side, at)
                 terminalWorkPriority.request(at)
                 if (side == com.example.overdex.battle.custody.ActivePokemonSide.PLAYER)
                     forcedReplacementAttention.request(at)

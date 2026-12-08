@@ -72,6 +72,28 @@ class TeamResourceSnapshotGateTest {
         assertFalse(gate.isEnabled(opponentBalls))
     }
 
+    @Test fun `visual departure keeps a bounded player badge burst even after the live count settles`() {
+        val gate = gate()
+        gate.observe(article(MatchStarted, now))
+        resolveAll(gate)
+        now += SECOND
+        val hint = now
+        gate.requestVisualDepartureCheck(ActivePokemonSide.PLAYER, hint)
+        for (index in 1..12) {
+            now += SECOND / 5
+            assertTrue(gate.acceptsFrame(playerBalls, now))
+            gate.captured(playerBalls, now)
+            gate.finishedRead(playerBalls, now, true, now)
+            assertFalse(gate.isEnabled(opponentBalls))
+            assertFalse(gate.isEnabled(playerShields))
+        }
+        gate.requestVisualDepartureCheck(ActivePokemonSide.PLAYER, hint)
+        assertFalse(gate.isEnabled(playerBalls))
+        now = hint + 6 * SECOND
+        gate.requestVisualDepartureCheck(ActivePokemonSide.PLAYER, hint)
+        assertFalse(gate.isEnabled(playerBalls))
+    }
+
     @Test fun `adjacent strip checks share a rate limit and stop at the last ball`() {
         val gate = gate()
         fun counted(n: Int) = gate.observe(article(OpponentBattleResourceCountMeasured(

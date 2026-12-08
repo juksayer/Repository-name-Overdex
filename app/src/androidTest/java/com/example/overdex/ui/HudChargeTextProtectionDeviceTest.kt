@@ -14,8 +14,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeUp
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
@@ -49,7 +47,9 @@ class HudChargeTextProtectionDeviceTest {
             p.reset()
             p.recordOpponentSpecies("Sealeo", 364, emptyList(), emptyList())
             p.recordOpponentSpecies("Sneasel", 215, listOf("Snarl" to PokemonType.DARK, "Feint Attack" to PokemonType.DARK),
-                listOf("Thunder Punch" to PokemonType.ELECTRIC, "Ice Punch" to PokemonType.ICE))
+                listOf("Thunder Punch" to PokemonType.ELECTRIC, "Ice Punch" to PokemonType.ICE,
+                    "Brick Break" to PokemonType.FIGHTING, "Avalanche" to PokemonType.ICE,
+                    "Foul Play" to PokemonType.DARK, "Aerial Ace" to PokemonType.FLYING))
             p.recordBattleBadgePresent()
             p.showBattleHud(userRequested = true)
             p.beginEnergyForecast("docked-test")
@@ -71,10 +71,12 @@ class HudChargeTextProtectionDeviceTest {
                 PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = box.left; y = box.top })
         }
         try {
-            // The whole candidate list belongs to the bounded scroll content.
-            compose.onNodeWithTag("move-text:Snarl", useUnmergedTree = true).assertExists()
-            compose.onNodeWithTag("move-text:Feint Attack", useUnmergedTree = true).assertExists()
-            compose.onNodeWithContentDescription("Thunder Punch, electric type", useUnmergedTree = true).assertExists()
+            val moves = listOf("Snarl", "Feint Attack", "Thunder Punch", "Ice Punch",
+                "Brick Break", "Avalanche", "Foul Play", "Aerial Ace")
+            fun assertAllMovesVisible() = moves.forEach { name ->
+                compose.onNodeWithTag("move-text:$name", useUnmergedTree = true).assertIsDisplayed()
+            }
+            assertAllMovesVisible()
             compose.runOnUiThread {
                 p.recordOpponentFastMove(FastMoveIdentified(ActivePokemonSide.OPPONENT, "Sneasel",
                     "Snarl", 1_500_000_000L, null, 0, "EFFECTIVENESS_TEXT"))
@@ -99,8 +101,7 @@ class HudChargeTextProtectionDeviceTest {
                 assertEquals(origin.toList(), protectedOrigin.toList())
                 assertEquals("Native capture footprint stays fixed", expandedHeight, window.height)
             }
-            compose.onNodeWithTag("battle-hud-moves").performTouchInput { swipeUp() }
-            compose.onNodeWithText("Ice Punch", useUnmergedTree = true).assertIsDisplayed()
+            assertAllMovesVisible()
             assertEquals(rosterBefore, compose.onNodeWithContentDescription("Sneasel sprite", useUnmergedTree = true)
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
             compose.runOnUiThread { p.markOpponentFainted("Sealeo") }

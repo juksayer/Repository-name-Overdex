@@ -1535,7 +1535,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val region = activeHudRegion
         val usesDefaultRegion = region == com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION
         if (usesDefaultRegion && layout.windowX == null && layout.windowY == null) {
-            return BattleHudOverlayGeometry.defaultPanelBox(width, height, (region.height * height).roundToInt(),
+            return BattleHudOverlayGeometry.defaultFullListBox(width, height, (region.height * height).roundToInt(),
                 badgeCalibration, resources.displayMetrics.density)
         }
         val useWindowAnchor = layout === draggedBattleHudLayout || usesDefaultRegion

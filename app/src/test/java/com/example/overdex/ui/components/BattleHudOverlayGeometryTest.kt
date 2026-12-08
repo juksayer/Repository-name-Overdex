@@ -20,6 +20,17 @@ class BattleHudOverlayGeometryTest {
             BattleHudOverlayGeometry.defaultPanelBox(2160, 4800, 864, calibration, 6f))
     }
 
+    @Test fun `full list leaves a cramped stock dock for a protected clear band`() {
+        val calibration = BattleCalibration()
+        val box = BattleHudOverlayGeometry.defaultFullListBox(1080, 2400, 432, calibration, 3f)
+        assertEquals(645, box.left)
+        assertEquals(415, box.width)
+        assertEquals(432, box.height)
+        for (region in listOf(calibration.announcementRegion, calibration.qteProgressTextRegion)) {
+            assertTrue(box.top > (region.y + region.height) * 2400 || box.top + box.height < region.y * 2400)
+        }
+    }
+
     @Test
     fun `badge seam is a default anchor rather than the editor ceiling`() {
         assertEquals(0, BattleHudOverlayGeometry.minimumEditableWindowTopPx(100))

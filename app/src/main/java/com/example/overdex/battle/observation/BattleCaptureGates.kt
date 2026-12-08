@@ -93,6 +93,22 @@ class TeamResourceSnapshotGate(
     private data class UnsidedEntry(val name: String, val at: Long, val received: Long)
     private var unsidedEntry: UnsidedEntry? = null
     private var lastSwitchReservationAt = Long.MIN_VALUE
+    private var tentativePlayerBurstFrom: Long? = null
+    private var tentativePlayerBurstFrames = 0
+
+    private fun tentativePlayerBurst(cropName: String, at: Long): Boolean =
+        cropName == ballCrop(ActivePokemonSide.PLAYER) && tentativePlayerBurstFrames < 12 &&
+            tentativePlayerBurstFrom?.let { at - it in 0 until 6_000_000_000L } == true
+
+    /** Retain a brief group of native badge frames without requiring any Replay work. */
+    @Synchronized fun requestVisualDepartureCheck(side: ActivePokemonSide, observedAt: Long) {
+        requestDepartureCheck(side, observedAt)
+        if (side != ActivePokemonSide.PLAYER || ended || !startObserved || observedAt < attemptFrom ||
+            observedAt > now() || now() - observedAt >= 6_000_000_000L ||
+            tentativePlayerBurstFrom?.let { observedAt - it < 6_000_000_000L } == true) return
+        tentativePlayerBurstFrom = observedAt
+        tentativePlayerBurstFrames = 0
+    }
 
     /** Only inspect the adjacent strip while a known native count can still decrease. */
     @Synchronized fun opponentBallBaseline(at: Long): Int? {
@@ -125,11 +141,13 @@ class TeamResourceSnapshotGate(
     }
     @Synchronized fun isEnabled(cropName: String): Boolean {
         checkPendingPlayerEntry(cropName)
-        return !ended && assignments.enabled(cropName)
+        return !ended && (assignments.enabled(cropName) || tentativePlayerBurst(cropName, now()))
     }
     @Synchronized fun acceptsFrame(cropName: String, at: Long): Boolean {
         checkPendingPlayerEntry(cropName)
-        if (ended || at < attemptFrom || !assignments.accepts(cropName, at)) return false
+        if (ended || at < attemptFrom || at > now()) return false
+        if (tentativePlayerBurst(cropName, at) && tentativePlayerBurst(cropName, now())) return true
+        if (!assignments.accepts(cropName, at)) return false
         // A shield count persists. Once initialized, allow its previous frame to finish
         // before taking another. Ball drops still get a pair immediately during departures.
         val limit = if (cropName in shieldCropNames && assignments.hasMeasurement(cropName)) 1 else 2
@@ -138,6 +156,7 @@ class TeamResourceSnapshotGate(
 
     /** Preservation alone cannot establish that a badge was visible or successfully interpreted. */
     @Synchronized fun captured(cropName: String, at: Long = now()) {
+        if (!ended && tentativePlayerBurst(cropName, at)) tentativePlayerBurstFrames++
         if (!assignments.accepts(cropName, at) || at <= (decodedThrough[cropName] ?: Long.MIN_VALUE)) return
         val pending = awaitingRead.getOrPut(cropName) { mutableSetOf() }
         pending.removeAll { !assignments.accepts(cropName, it) }
@@ -393,6 +412,7 @@ class TeamResourceSnapshotGate(
         ended = false; initialized = false; startObserved = false; attemptFrom = from; lifecycleAt = from; assignments.clear()
         opponentBallCount = null; lastAdjacentCheckAt = null; opponentCountAt = Long.MIN_VALUE; lastEntry = null; unsidedEntry = null
         lastSwitchReservationAt = Long.MIN_VALUE
+        tentativePlayerBurstFrom = null; tentativePlayerBurstFrames = 0
         awaitingRead.clear(); decodedThrough.clear(); impactCheckFrom = null; lastImpactAt = null; chargeDefender = null
         speciesBySide.clear(); speciesAtBySide.clear(); hpAtBySide.clear(); emptyHpSides.clear()
     }

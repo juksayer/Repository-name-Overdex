@@ -664,6 +664,12 @@ private fun ReadyReplayContent(
         },
     )
     val replayPreferences = remember(context) { context.getSharedPreferences("match_replay", Context.MODE_PRIVATE) }
+    var battlefieldPreference by remember(replayPreferences) {
+        mutableStateOf(ReplayBattlefieldPreference.fromPreference(replayPreferences.getString("battlefield_theme", null)))
+    }
+    val replayBattleMode = remember(replayArchive) {
+        com.example.overdex.battle.history.battleRecordMode(replayArchive)
+    }
     var eventBlipsEnabled by remember(replayPreferences) {
         mutableStateOf(replayPreferences.getBoolean("event_blips_enabled", false))
     }
@@ -914,6 +920,10 @@ private fun ReadyReplayContent(
                     if (!attackSfxEnabled) attackSounds.stop()
                     replayPreferences.edit().putBoolean("attack_sfx_enabled", attackSfxEnabled).apply()
                 }),
+            ReplayLcdAction("battlefield", "Battlefield: ${battlefieldPreference.label}", run = {
+                battlefieldPreference = battlefieldPreference.next()
+                replayPreferences.edit().putString("battlefield_theme", battlefieldPreference.name).apply()
+            }),
             ReplayLcdAction("restart", "Restart Replay", run = {
                 cursor = playbackStart
                 playing = false
@@ -1236,7 +1246,9 @@ private fun ReadyReplayContent(
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val arena = remember(replayArchive.matchId) { selectReplayArena(replayArchive.matchId) }
+        val arena = remember(replayArchive.matchId, battlefieldPreference, replayBattleMode) {
+            battlefieldPreference.select(replayArchive.matchId, replayBattleMode)
+        }
         ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena)
     }
 }
@@ -1266,6 +1278,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val playerSpriteSize = spriteSize * 1.27f
                 val opponentSpriteSize = spriteSize * (.90f * .925f)
                 val healthBarWidth = maxWidth * .33f
+                val shieldSize = replayProtectShieldSize(spriteSize, maxHeight)
                 if (arena != null) ReplayArenaBackdrop(arena, Modifier.fillMaxSize())
                 else ReplayArenaGround(Modifier.fillMaxSize(), maxWidth, maxHeight, travelHalfWidth, playerSpriteSize, opponentSpriteSize)
                 val playerArtworkCombatant = scene.player ?: scene.heldPlayerSprite
@@ -1333,7 +1346,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             .offset(x, if (playerDefends) playerCenterY else opponentForwardY)
                             .graphicsLayer {
                                 translationY = if (playerDefends) playerBaselinePixels else 0f
-                            }.size(spriteSize * .69f))
+                            }.size(shieldSize))
                     }
                     scene.fastMoveActions.forEach { action ->
                         FastMoveReplayIndicator(action, travelHalfWidth, opponentForwardX, opponentForwardY,

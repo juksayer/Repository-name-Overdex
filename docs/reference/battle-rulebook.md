@@ -2177,19 +2177,30 @@ player Poké Ball badge check at the cue's monotonic source time. A departure
 hint can still wake capture, but it cannot make Replay wait on its own. In the
 December 7 Ninetales recording, Turtonator stayed active through an early
 departure hint; its three-ball pair does not fill the later Gourgeist handoff.
-The reservation is not itself a switch, faint, or count. Retain a bounded set
-of native player badge crops for that match's three-second source window unless
-a confirmed count already fills it. A late live count or owned bench HP reading
-can refresh the same completed archive; it must not change the next match.
+The reservation is not itself a switch, faint, or count. A frame-local
+player departure hint may collect up to 12 small badge crops within six seconds
+of the hint, including after the live count settles. Compact archives retain
+scheduled player badge crops so a match result arriving first cannot discard
+a later handoff's evidence. That extra capture does not confirm the hint.
 
-Before playback, review unmatched reservations in source order using the
-original badge counter and two independently timed matching frames. An
-unreadable badge or an exhausted source window is not an invented count.
-Missing or corrupt required media is a failed check and leaves Replay locked.
-Keep the original archive chronology and candidate evidence intact; add
-findings only to the reviewed view. A confirmed team loss can narrow a faint's
-time but is not an exact faint frame. This first reservation lane does not
-reserve bench HP, resolve appearance identity, or cover shields and concession.
+Replay's switch-badge review runs even when a live count arrived. It walks
+saved player identity evidence by source time, so a later overlay reading
+cannot cancel an earlier native send-in. For each explicit or reconstructed
+duty, check neighboring counts in both directions for consistency and examine
+all saved eligible crops in the three seconds after the source cue, stopping
+before the next handoff or lifecycle boundary. Only two independently timed
+agreeing frames support a new count; if that same pair already produced a live
+count, do not publish it twice. Keep the cited frames on their actual clocks.
+A later pair, pre-handoff pixels, or a false departure does not supply missing
+same-window evidence. Exhausted coverage with no verified pair yields
+“not observed”; missing or corrupt selected media means the check could not
+finish and leaves Replay locked. All findings are added only to the reviewed
+view. This is the first lane of the evidence-first pass, not a claim that
+other event types now have an equivalent review.
+
+A late native count or owned bench HP reading can refresh the same completed
+archive; it must not change the next match. A confirmed team loss can narrow
+a faint's time but is not an exact faint frame.
 
 ### Reviewed concession: native blackout begins during an unfinished QTE
 
