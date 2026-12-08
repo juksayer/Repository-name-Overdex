@@ -383,13 +383,27 @@ class TeamResourceSnapshotGate(
     @Synchronized private fun reservePlayerSwitchBallCheck(match: Match, article: RealityArticle) {
         val reservation = com.example.overdex.battle.archive.PlayerSwitchBallReservation
         val articleAt = article.monotonicTimeNanos ?: return
-        val at = playerSwitchBallCueAt(article, startObserved, speciesBySide[ActivePokemonSide.PLAYER]) ?: return
+        val nativeBadge = article.sourceId.id == "PLAYER_SPECIES_OVERLAY_PIPELINE" &&
+            (article.payload as? ActivePokemonSpeciesWitnessed)?.side == ActivePokemonSide.PLAYER &&
+            article.evidenceReferences?.takeIf { it.isNotEmpty() }?.let { references ->
+                match.realityTimeline.getArticles().any { crop ->
+                    crop.matchId == article.matchId && crop.id.value in references &&
+                        crop.monotonicTimeNanos == articleAt && crop.sourceId.id == "PLAYER_ACTIVE_SPECIES_TEXT_CAPTURE" &&
+                        (crop.payload as? CropCaptured)?.let {
+                            it.nativeTeamBadgePresent == true &&
+                                it.cropProvenance.cropName == BattleCropContracts.playerActiveSpeciesText.cropName
+                        } == true
+                }
+            } == true
+        val at = playerSwitchBallCueAt(article, startObserved, speciesBySide[ActivePokemonSide.PLAYER], nativeBadge)
+            ?: return
         if (article.payload is ActivePokemonSpeciesWitnessed &&
             at <= (speciesAtBySide[ActivePokemonSide.PLAYER] ?: Long.MIN_VALUE)) return
         if (article.matchId != MatchId(match.matchId) || ended || at < attemptFrom || at > now() ||
             at <= lastSwitchReservationAt || (lastSwitchReservationAt != Long.MIN_VALUE &&
                 at - lastSwitchReservationAt < reservation.WINDOW_NANOS)) return
         lastSwitchReservationAt = at
+        match.playerSwitchBadgeLookback?.buffer?.reserve(match.observationAttemptStartedAtNanos, at)
         requestDepartureCheck(ActivePokemonSide.PLAYER, at)
         match.custody.submitTestimony(SourceId(reservation.SOURCE), RawTestimony(reservation.OPENED),
             article.perceivedAt + (at - articleAt) / 1_000_000L, null, listOf(article.id.value), at)
@@ -425,7 +439,8 @@ class TeamResourceSnapshotGate(
  * DEPARTURE hints still wake capture through the frame-local path, but cannot
  * make Replay wait: the same fighter can return from behind an occlusion.
  */
-internal fun playerSwitchBallCueAt(article: RealityArticle, battleStarted: Boolean, previousPlayer: String?): Long? {
+internal fun playerSwitchBallCueAt(article: RealityArticle, battleStarted: Boolean, previousPlayer: String?,
+                                   nativeBadge: Boolean = false): Long? {
     if (!battleStarted) return null
     val at = article.monotonicTimeNanos ?: return null
     return when (val cue = article.payload) {
@@ -435,7 +450,9 @@ internal fun playerSwitchBallCueAt(article: RealityArticle, battleStarted: Boole
                 cue.reason in setOf("SWITCH", "FAINT") && it <= at
         }
         is ActivePokemonSpeciesWitnessed -> at.takeIf {
-            cue.side == ActivePokemonSide.PLAYER && article.sourceId.id == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" &&
+            cue.side == ActivePokemonSide.PLAYER &&
+                (article.sourceId.id == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" ||
+                    article.sourceId.id == "PLAYER_SPECIES_OVERLAY_PIPELINE" && nativeBadge) &&
                 !previousPlayer.isNullOrBlank() && !cue.speciesName.equals(previousPlayer, ignoreCase = true)
         }
         else -> null

@@ -684,9 +684,14 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         return@setOnImageAvailableListener
                     }
                     val publishFrame = LiveCaptureSamplingPolicy.shouldPublish(lastPublishedFrameNanos, receivedAtNanos)
-                    val hpMatch = if (registrationMode) null else fieldViewModel.droidballSession.value?.match
+                    val captureSession = if (registrationMode) null else fieldViewModel.droidballSession.value
+                    val hpMatch = captureSession?.match
                     val hpLookback = hpMatch?.hpCropLookback?.takeIf { it.enabled() }
-                    if (!publishFrame && hpLookback == null) {
+                    val switchBadge = hpMatch?.playerSwitchBadgeLookback?.takeIf {
+                        captureSession.battleSurfaceEstablished.value && !captureSession.hasCompletedMatch &&
+                            hpMatch.battleHasStartedAt(receivedAtNanos)
+                    }
+                    if (!publishFrame && hpLookback == null && switchBadge == null) {
                         return@setOnImageAvailableListener
                     }
                     val planes = image.planes
@@ -699,22 +704,26 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     // Keep an owned crop of acquired pixels even when the shared feed
                     // intentionally omits this frame. Let admitted frames reach that
                     // feed before doing the optional crop copies.
-                    val hpRows = hpLookback?.let { HpRgbaRows(buffer, rowStride, pixelStride) }
+                    val hpRows = if (hpLookback != null || switchBadge != null) HpRgbaRows(buffer, rowStride, pixelStride) else null
                     val hpSource = hpMatch?.let {
                         HpCropLookback.Source(streamId, it.observationAttemptStartedAtNanos, imgWidth, imgHeight)
                     }
-                    fun retainHpCrops(wallTime: Long, hud: AnchorRegion?, statusBarBottom: Int) {
-                        if (hpLookback == null || hpRows == null || hpSource == null || !hpLookback.enabled() ||
-                            visualStreamId != streamId ||
-                            hpMatch?.hpCropLookback !== hpLookback || hpMatch.observationAttemptStartedAtNanos != hpSource.attempt ||
+                    fun retainOwnedCrops(wallTime: Long, hud: AnchorRegion?, statusBarBottom: Int) {
+                        if (hpRows == null || hpSource == null || hpMatch == null || visualStreamId != streamId ||
+                            fieldViewModel.droidballSession.value !== captureSession ||
+                            hpMatch.observationAttemptStartedAtNanos != hpSource.attempt ||
                             !captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) return
+                        if (switchBadge != null && hpMatch.playerSwitchBadgeLookback === switchBadge &&
+                            captureSession?.hasCompletedMatch == false)
+                            switchBadge.offer(hpSource, receivedAtNanos, wallTime, statusBarBottom, hud, hpRows::copy)
+                        if (hpLookback == null || hpMatch.hpCropLookback !== hpLookback || !hpLookback.enabled()) return
                         val impact = BattleCropResolver.resolveRect(hpLookback.impactRegion, imgWidth, imgHeight)?.let {
                             BattleCropBounds(it.left, it.top, it.right, it.bottom)
                         }
                         hpLookback.offer(hpSource, receivedAtNanos, wallTime, impact, statusBarBottom, hud, null, hpRows::copy)
                     }
                     if (!publishFrame) {
-                        retainHpCrops(System.currentTimeMillis(), capturedOverlayRegion,
+                        retainOwnedCrops(System.currentTimeMillis(), capturedOverlayRegion,
                             capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight))
                         return@setOnImageAvailableListener
                     }
@@ -838,7 +847,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             statusBarBottomPx = statusBarBottom,
                         ))
                     }
-                    retainHpCrops(capturedAtWallTimeMillis, frameHudRegion, statusBarBottom)
+                    retainOwnedCrops(capturedAtWallTimeMillis, frameHudRegion, statusBarBottom)
                     if (emitSucceeded) {
                         successEmitCount++
                     } else {

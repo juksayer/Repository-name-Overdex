@@ -830,6 +830,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             BattleWitnessContracts.playerShieldsCapture.crop.cropName,
             BattleWitnessContracts.opponentShieldsCapture.crop.cropName
         )
+        match.playerSwitchBadgeLookback = com.example.overdex.battle.observation.PlayerSwitchBadgeLookback(
+            calibration.playerPokeBallsRegion, cropArtifactStore
+        )
         val teamResourceSnapshotGate = TeamResourceSnapshotGate(
             cropNames = teamResourceCrops,
             pokeBallCropNames = setOf(
@@ -1226,8 +1229,10 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             onDepartureCheck = { side, at ->
                 teamResourceSnapshotGate.requestVisualDepartureCheck(side, at)
                 terminalWorkPriority.request(at)
-                if (side == com.example.overdex.battle.custody.ActivePokemonSide.PLAYER)
+                if (side == com.example.overdex.battle.custody.ActivePokemonSide.PLAYER) {
+                    match.playerSwitchBadgeLookback?.buffer?.reserve(match.observationAttemptStartedAtNanos, at)
                     forcedReplacementAttention.request(at)
+                }
                 if (side == com.example.overdex.battle.custody.ActivePokemonSide.OPPONENT)
                     opponentHandSampling.requestDepartureSample(at)
                 terminalVisualGate.request(side, com.example.overdex.battle.observation.TerminalVisualTrigger.DEPARTURE, at)

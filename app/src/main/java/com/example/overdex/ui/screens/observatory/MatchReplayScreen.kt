@@ -918,10 +918,10 @@ private fun ReadyReplayContent(
                     if (!attackSfxEnabled) attackSounds.stop()
                     replayPreferences.edit().putBoolean("attack_sfx_enabled", attackSfxEnabled).apply()
                 }),
-            ReplayLcdAction("battlefield", "Battlefield: ${battlefieldPreference?.label ?: "Random"}", run = {
+            ReplayLcdAction("battlefield", "Battlefield: ${battlefieldPreference.label}", run = {
                 val next = nextReplayArenaPreference(battlefieldPreference)
                 battlefieldPreference = next
-                replayPreferences.edit().putString(battlefieldKey, next?.name).apply()
+                replayPreferences.edit().putString(battlefieldKey, next.storedValue).apply()
             }),
             ReplayLcdAction("restart", "Restart Replay", run = {
                 cursor = playbackStart
@@ -1245,8 +1245,8 @@ private fun ReadyReplayContent(
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val arena = remember(replayArchive.matchId, battlefieldPreference) {
-            battlefieldPreference ?: selectReplayArena(replayArchive.matchId)
+        val arena = remember(replayArchive, battlefieldPreference) {
+            resolveReplayArena(replayArchive, battlefieldPreference)
         }
         ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena)
     }
@@ -1268,7 +1268,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 // Shared centers for fighter slots, ground marks, and attack endpoints.
-                val viewport = arena?.let { ReplayArenaViewport(maxWidth.value, maxHeight.value) }
+                val viewport = arena?.let { ReplayArenaViewport(maxWidth.value, maxHeight.value, it) }
                 val travelHalfWidth = viewport?.let { -it.playerX.dp } ?: maxWidth * .18f
                 val opponentX = viewport?.opponentX?.dp ?: travelHalfWidth
                 val playerSlotInset = maxWidth / 4 - travelHalfWidth

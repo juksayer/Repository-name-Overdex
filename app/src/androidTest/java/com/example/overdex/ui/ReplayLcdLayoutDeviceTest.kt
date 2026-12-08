@@ -39,6 +39,7 @@ import com.example.overdex.battle.archive.ArchivedRawText
 import com.example.overdex.battle.archive.ArchivedRealityArticle
 import com.example.overdex.battle.archive.ArchivedTestimonyPayload
 import com.example.overdex.battle.archive.MatchArchive
+import com.example.overdex.battle.archive.MatchArchivePackageReader
 import com.example.overdex.battle.archive.MatchArchiveSerializer
 import com.example.overdex.battle.replay.MatchReplayModel
 import com.example.overdex.battle.replay.ReplayCorrectionKind
@@ -81,18 +82,33 @@ class ReplayLcdLayoutDeviceTest {
             override fun getSharedPreferences(name: String, mode: Int) =
                 super.getSharedPreferences(if (name == "match_replay") prefsName else name, mode)
         }
-        val archive = testArchive()
+        val recording = File(context.cacheDir, "replay-theme-blanche.odxmatch.zip")
+        // Exercise the renderer with the complete saved Timeline. This shell
+        // mounts Replay directly and does not supply an archive media URI.
+        val archive = if (recording.isFile) {
+            recording.inputStream().use(MatchArchivePackageReader::read).copy(mediaIncluded = false)
+        } else testArchive()
+        val checkAt = if (recording.isFile) {
+            requireNotNull(archive.articles.first { it.payload is ArchivedMatchStarted }.monotonicTimeNanos) + 8 * SECOND
+        } else 2 * SECOND
         val auto = com.example.overdex.ui.screens.observatory.selectReplayArena(archive.matchId).name
         fun displayArena(name: String) =
             compose.onNodeWithTag("replay-arena-$name", useUnmergedTree = true).assertIsDisplayed()
         try {
-            val fixture = mountReplay(360, 1f, archive, privateContext = isolated, initialCursorNanos = 2 * SECOND)
+            val fixture = mountReplay(360, 1f, archive, privateContext = isolated, initialCursorNanos = checkAt,
+                readyTimeoutMillis = 45_000)
             displayArena(auto)
             openView("Menu")
             click("Playback settings")
-            var label = "Random"
             val saved = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
             val key = com.example.overdex.ui.screens.observatory.replayArenaPreferenceKey(archive.matchId)
+            click("Battlefield: Random")
+            val theme = com.example.overdex.ui.screens.observatory.ReplayArenaPreference.MatchTheme
+            val themedArena = com.example.overdex.ui.screens.observatory.resolveReplayArena(archive, theme).name
+            if (recording.isFile) assertEquals("TEAM_MYSTIC", themedArena)
+            displayArena(themedArena)
+            assertEquals(theme.storedValue, saved.getString(key, null))
+            var label = theme.label
             for (arena in com.example.overdex.ui.screens.observatory.ReplayArenaChoice.entries) {
                 click("Battlefield: $label")
                 displayArena(arena.name)
@@ -100,20 +116,18 @@ class ReplayLcdLayoutDeviceTest {
                 label = arena.label
             }
             compose.runOnIdle {
-                assertEquals(2 * SECOND, fixture.cursor)
+                assertEquals(checkAt, fixture.cursor)
                 fixture.replayOpen = false
             }
-            compose.onNodeWithTag("replay-arena-TEAM_ROCKET", useUnmergedTree = true).assertDoesNotExist()
-            val another = generateSequence(::testArchive).first {
-                com.example.overdex.ui.screens.observatory.selectReplayArena(it.matchId).name != "TEAM_ROCKET"
-            }
+            compose.onNodeWithTag("replay-arena-WOODLAND_COURT", useUnmergedTree = true).assertDoesNotExist()
+            val another = testArchive()
             val anotherDefault = com.example.overdex.ui.screens.observatory.selectReplayArena(another.matchId)
             compose.runOnIdle {
                 fixture.replayArchive = another
                 fixture.replayOpen = true
             }
             compose.waitUntil(15_000) { compose.onAllNodesWithTag("replay-arena-${anotherDefault.name}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
-            assertEquals("TEAM_ROCKET", saved.getString(key, null))
+            assertEquals("WOODLAND_COURT", saved.getString(key, null))
             compose.runOnIdle {
                 fixture.replayOpen = false
             }
@@ -122,7 +136,12 @@ class ReplayLcdLayoutDeviceTest {
                 fixture.replayArchive = archive
                 fixture.replayOpen = true
             }
-            compose.waitUntil(15_000) { compose.onAllNodesWithTag("replay-arena-TEAM_ROCKET", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(45_000) { compose.onAllNodesWithTag("replay-arena-WOODLAND_COURT", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            if (recording.isFile) {
+                File(context.cacheDir, "replay-woodland-court.png").outputStream().use {
+                    compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+                }
+            }
             openView("Menu")
             click("Playback settings")
             click("Battlefield: $label")
@@ -501,6 +520,7 @@ class ReplayLcdLayoutDeviceTest {
         archive: MatchArchive = testArchive(),
         privateContext: Context? = null,
         initialCursorNanos: Long? = null,
+        readyTimeoutMillis: Long = 15_000,
     ): Fixture {
         val fixture = Fixture(InstrumentationRegistry.getInstrumentation().targetContext, archive)
         compose.setContent {
@@ -536,7 +556,7 @@ class ReplayLcdLayoutDeviceTest {
                 }
             }
         }
-        compose.waitUntil(15_000) { compose.onAllNodes(hasText("Paused")).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(readyTimeoutMillis) { compose.onAllNodes(hasText("Paused")).fetchSemanticsNodes().isNotEmpty() }
         return fixture
     }
 

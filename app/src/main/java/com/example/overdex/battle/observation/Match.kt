@@ -111,6 +111,7 @@ class Match(
     /** Measurements of this pipeline only; none of these counters infer battle events. */
     internal val hpObservationDiagnostics = HpObservationDiagnostics()
     internal var finalHitRecording: FinalHitRecording? = null
+    @Volatile internal var playerSwitchBadgeLookback: PlayerSwitchBadgeLookback? = null
     @Volatile internal var hpCropLookback: HpCropLookback? = null
     /** Scheduling only: accepted reader text can prepare capture before ledger publication finishes. */
     internal val acceptedChargeCapturePreparation = AcceptedChargeCapturePreparation(matchId)
@@ -1351,6 +1352,7 @@ class Match(
             movePublicationBarrier.seal()
             withTimeoutOrNull(12_000L) { movePublicationBarrier.await() } == true
         }
+        playerSwitchBadgeLookback?.publishForArchive(this)
         finalHitRecording?.publishForArchive(this)
         awaitEvidenceQueueDrained()
         val audioWorker = departureAudioWorker

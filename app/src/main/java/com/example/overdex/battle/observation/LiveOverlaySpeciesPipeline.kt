@@ -190,7 +190,16 @@ internal class LiveOverlaySpeciesPipeline(
                         area = cropContract.crop.areaInRegion,
                     )
                         ?: return@supplyFrames
-                    if (verification) reservedAt.set(frame.capturedAtMonotonicTimeNanos)
+                    if (verification) {
+                        reservedAt.set(frame.capturedAtMonotonicTimeNanos)
+                        if (side == ActivePokemonSide.PLAYER && nativeBadge == true) {
+                            // A visible badge under verification is acquisition attention only.
+                            // Hold its neighbor pixels now, before the name enters OCR.
+                            match.playerSwitchBadgeLookback?.buffer?.reserve(
+                                match.observationAttemptStartedAtNanos, frame.capturedAtMonotonicTimeNanos
+                            )
+                        }
+                    }
                     val queued = liveCrops.trySend(
                         LiveSpeciesCrop(
                             resolved,

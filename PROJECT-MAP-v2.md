@@ -261,10 +261,12 @@ captured. See the [October 12 verification](docs/verification/2026-10-12-battle-
 renders the live Droidball HUD from presentation state. Presentation is allowed
 to react quickly, but it is not the historical authority.
 
-Match Replay chooses a decorative arena from the Match ID, so seeking and
-reopening the same recording keep the same court. This choice is not a claim
-about where the battle happened and does not change the archive. A future
-evidence-supported choice can replace the fallback in the arena selector.
+Match Replay offers Random, Match Theme, and manual arena selection. Random
+uses the Match ID to draw from the established courts. Match Theme uses a
+verified Team Leader VS reading or Rocket match context to choose the
+corresponding court and draws from the three neutral courts when neither is
+established. Arena preferences are saved per match. Woodland Court is an
+experimental manual choice. These settings select artwork for playback.
 Venue and line designs may vary; the over-the-shoulder projection, fighter
 ground points, and side assignment share one coordinate mapping.
 

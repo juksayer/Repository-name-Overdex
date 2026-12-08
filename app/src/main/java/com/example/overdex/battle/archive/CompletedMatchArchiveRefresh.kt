@@ -13,7 +13,7 @@ internal fun shouldRefreshCompletedMatchArchive(article: RealityArticle, complet
         // positive points; none is a faint conclusion.
         is TerminalParticleObservations -> payload.ended || payload.samples.isNotEmpty()
         is PlayerBenchHpMeasured, is PlayerPokeBallCountMeasured -> true
-        is CropCaptured -> article.sourceId.id == PlayerSwitchBallReservation.CAPTURE &&
+        is CropCaptured -> PlayerSwitchBallReservation.isCropSource(article.sourceId.id) &&
             payload.cropProvenance.cropName == com.example.overdex.battle.observation.BattleCropContracts.playerPokeBalls.cropName
         is RawTestimony -> article.sourceId.id in COMPLETED_MATCH_TEXT_SOURCES &&
             (payload.data as? String)?.isNotBlank() == true

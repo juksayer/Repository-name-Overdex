@@ -2183,6 +2183,18 @@ of the hint, including after the live count settles. Compact archives retain
 scheduled player badge crops so a match result arriving first cannot discard
 a later handoff's evidence. That extra capture does not confirm the hint.
 
+A changed player name with a cited same-frame native badge may also reserve
+the check without a send-in banner. The name identifies the active Pokémon;
+it does not distinguish a manual switch from replacement after a faint.
+Preserve the calibrated player Poké Ball strip from acquired pixels at a
+bounded cadence, independent of shared-frame delivery or OCR confirmation. A departure or a native
+badge under verification may pin an interval in memory without establishing
+a handoff. On archive review, only a qualified handoff may publish those
+strips under its original source window. The ordinary receipt-timed reader
+still measures the present count and cannot fill an earlier reservation.
+The owned buffer never carries frames across a capture stream, geometry,
+attempt, or match boundary.
+
 Replay's switch-badge review runs even when a live count arrived. It walks
 saved player identity evidence by source time, so a later overlay reading
 cannot cancel an earlier native send-in. For each explicit or reconstructed
