@@ -73,10 +73,10 @@ class HudChargeTextProtectionDeviceTest {
         try {
             val moves = listOf("Snarl", "Feint Attack", "Thunder Punch", "Ice Punch",
                 "Brick Break", "Avalanche", "Foul Play", "Aerial Ace")
-            fun assertAllMovesVisible() = moves.forEach { name ->
+            fun assertAllMovesVisible(pool: List<String>) = pool.forEach { name ->
                 compose.onNodeWithTag("move-text:$name", useUnmergedTree = true).assertIsDisplayed()
             }
-            assertAllMovesVisible()
+            assertAllMovesVisible(moves)
             compose.runOnUiThread {
                 p.recordOpponentFastMove(FastMoveIdentified(ActivePokemonSide.OPPONENT, "Sneasel",
                     "Snarl", 1_500_000_000L, null, 0, "EFFECTIVENESS_TEXT"))
@@ -101,7 +101,9 @@ class HudChargeTextProtectionDeviceTest {
                 assertEquals(origin.toList(), protectedOrigin.toList())
                 assertEquals("Native capture footprint stays fixed", expandedHeight, window.height)
             }
-            assertAllMovesVisible()
+            // Confirmed fast-move evidence narrows the candidates in the existing model.
+            assertAllMovesVisible(moves - "Feint Attack")
+            compose.onNodeWithTag("move-text:Feint Attack", useUnmergedTree = true).assertDoesNotExist()
             assertEquals(rosterBefore, compose.onNodeWithContentDescription("Sneasel sprite", useUnmergedTree = true)
                 .assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
             compose.runOnUiThread { p.markOpponentFainted("Sealeo") }

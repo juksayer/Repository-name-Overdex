@@ -90,13 +90,44 @@ class ReplayLcdLayoutDeviceTest {
             displayArena(auto)
             openView("Menu")
             click("Playback settings")
-            click("Battlefield: Auto")
-            displayArena("TEAM_INSTINCT")
-            click("Battlefield: Team Instinct")
-            displayArena("TEAM_ROCKET")
-            click("Battlefield: Team Rocket")
+            var label = "Random"
+            val saved = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            val key = com.example.overdex.ui.screens.observatory.replayArenaPreferenceKey(archive.matchId)
+            for (arena in com.example.overdex.ui.screens.observatory.ReplayArenaChoice.entries) {
+                click("Battlefield: $label")
+                displayArena(arena.name)
+                assertEquals(arena.name, saved.getString(key, null))
+                label = arena.label
+            }
+            compose.runOnIdle {
+                assertEquals(2 * SECOND, fixture.cursor)
+                fixture.replayOpen = false
+            }
+            compose.onNodeWithTag("replay-arena-TEAM_ROCKET", useUnmergedTree = true).assertDoesNotExist()
+            val another = generateSequence(::testArchive).first {
+                com.example.overdex.ui.screens.observatory.selectReplayArena(it.matchId).name != "TEAM_ROCKET"
+            }
+            val anotherDefault = com.example.overdex.ui.screens.observatory.selectReplayArena(another.matchId)
+            compose.runOnIdle {
+                fixture.replayArchive = another
+                fixture.replayOpen = true
+            }
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("replay-arena-${anotherDefault.name}", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals("TEAM_ROCKET", saved.getString(key, null))
+            compose.runOnIdle {
+                fixture.replayOpen = false
+            }
+            compose.onNodeWithTag("replay-arena-${anotherDefault.name}", useUnmergedTree = true).assertDoesNotExist()
+            compose.runOnIdle {
+                fixture.replayArchive = archive
+                fixture.replayOpen = true
+            }
+            compose.waitUntil(15_000) { compose.onAllNodesWithTag("replay-arena-TEAM_ROCKET", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            openView("Menu")
+            click("Playback settings")
+            click("Battlefield: $label")
             displayArena(auto)
-            compose.runOnIdle { assertEquals(2 * SECOND, fixture.cursor) }
+            assertFalse(saved.contains(key))
         } finally {
             context.deleteSharedPreferences(prefsName)
         }
@@ -471,7 +502,7 @@ class ReplayLcdLayoutDeviceTest {
         privateContext: Context? = null,
         initialCursorNanos: Long? = null,
     ): Fixture {
-        val fixture = Fixture(InstrumentationRegistry.getInstrumentation().targetContext)
+        val fixture = Fixture(InstrumentationRegistry.getInstrumentation().targetContext, archive)
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(
@@ -491,14 +522,16 @@ class ReplayLcdLayoutDeviceTest {
                         onUp = { up() }, onDown = { down() }, onLeft = { left() }, onRight = { right() },
                         onA = { a() }, onB = { b() },
                     ) {
-                        MatchReplayScreen(archive,
-                            initialCursorNanos = initialCursorNanos,
-                            onBack = { fixture.exits++ }, onLcdContentUpdate = { lcd = it },
-                            onUp = { up = it }, onDown = { down = it }, onLeft = { left = it }, onRight = { right = it },
-                            onA = { a = it }, onB = { b = it },
-                            onPlaybackSpeedChange = { fixture.speed = it }, onOpenEditor = { fixture.clipLibraries++ },
-                            pairedReplayScene = { scene, at -> fixture.cursor = at; scene },
-                        )
+                        if (fixture.replayOpen) androidx.compose.runtime.key(fixture.replayArchive.matchId) {
+                            MatchReplayScreen(fixture.replayArchive,
+                                initialCursorNanos = initialCursorNanos,
+                                onBack = { fixture.exits++ }, onLcdContentUpdate = { lcd = it },
+                                onUp = { up = it }, onDown = { down = it }, onLeft = { left = it }, onRight = { right = it },
+                                onA = { a = it }, onB = { b = it },
+                                onPlaybackSpeedChange = { fixture.speed = it }, onOpenEditor = { fixture.clipLibraries++ },
+                                pairedReplayScene = { scene, at -> fixture.cursor = at; scene },
+                            )
+                        }
                     }
                 }
             }
@@ -603,7 +636,9 @@ class ReplayLcdLayoutDeviceTest {
         ))
     }
 
-    private class Fixture(context: Context) : ActivityResultRegistryOwner {
+    private class Fixture(context: Context, initialArchive: MatchArchive) : ActivityResultRegistryOwner {
+        var replayOpen by mutableStateOf(true)
+        var replayArchive by mutableStateOf(initialArchive)
         val pickers = mutableListOf<Intent>()
         var cursor = -1L
         var speed = 1f

@@ -466,16 +466,17 @@ private fun OverlayPanel(
                     val unsubscribe = prefs.observeHud { appearance = it }
                     onDispose { unsubscribe() }
                 }
-                val fastCount = opponentMoves?.fastMoves?.size ?: 0
-                val moves = opponentMoves?.let { it.fastMoves + it.chargedMoves }.orEmpty()
+                val moves = opponentMoves?.let { pool ->
+                    pool.fastMoves.map { HudMoveRow(it, true) } +
+                        pool.chargedMoves.map { HudMoveRow(it, false) }
+                }.orEmpty()
                 val fastGain = opponentMoves?.fastMoves?.firstOrNull {
                     it.name.equals(estimate?.assumedMoveName, ignoreCase = true)
                 }?.energy
-                val moveColumn: @Composable (IntRange) -> Unit = { indices ->
+                val moveColumn: @Composable (List<HudMoveRow>) -> Unit = { rows ->
                     Column(Modifier.fillMaxWidth()) {
-                        indices.forEach { index ->
-                            val isFast = index < fastCount
-                            MovePossibilityLine(listOf(moves[index]), moveLabels, appearance,
+                        rows.forEach { (move, isFast) ->
+                            MovePossibilityLine(listOf(move), moveLabels, appearance,
                                 assumedMove = estimate?.takeUnless { !isFast || it.moveIdentified }?.assumedMoveName,
                                 energy = estimate?.energy?.takeUnless { isFast },
                                 fastGain = fastGain.takeUnless { isFast })
@@ -487,11 +488,11 @@ private fun OverlayPanel(
                     .testTag("battle-hud-moves")
                 if (available == null) {
                     Column(moveModifier.padding(start = 8.dp, bottom = 2.dp)) {
-                        moveColumn(moves.indices)
+                        moveColumn(moves)
                         Box(Modifier.padding(end = 2.dp)) { OpponentHudStatus(estimate) }
                     }
                 } else {
-                    FitBattleHudMoves(moveModifier, moves.size, moveColumn) { OpponentHudStatus(estimate) }
+                    FitBattleHudMoves(moveModifier, moves, appearance, moveColumn) { OpponentHudStatus(estimate) }
                 }
             }
             // Once explicitly selected, keep the experiment reachable after
@@ -503,41 +504,43 @@ private fun OverlayPanel(
     }
 }
 
+private data class HudMoveRow(val move: OverlayMovePossibility, val isFast: Boolean)
+
 /**
- * Keep every candidate inside the existing protected band. Try the normal list
- * first, then two columns, and fit the taller layout only when neither fits.
+ * Keep every candidate inside the existing protected band. Use columns for
+ * crowded docks, then fit the actual content if names wrap or text is enlarged.
  * Scaling changes presentation only; no row or evidence status is dropped.
  */
 @Composable
 private fun FitBattleHudMoves(
     modifier: Modifier,
-    moveCount: Int,
-    moves: @Composable (IntRange) -> Unit,
+    rows: List<HudMoveRow>,
+    appearance: HudMoveAppearance,
+    moves: @Composable (List<HudMoveRow>) -> Unit,
     status: @Composable () -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val natural = Constraints.fixedWidth(width)
-        val single = subcompose("single") {
-            Column(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp)) {
-                moves(0 until moveCount)
+        val rowHeight = maxOf(13.dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
+            appearance.rowPaddingDp.dp.roundToPx()
+        val moveCount = rows.size
+        val twoColumns = width >= 100.dp.roundToPx() && moveCount > 2 &&
+            height < moveCount * rowHeight + 12.dp.roundToPx()
+        // Compose the chosen layout only. Hidden probe rows still appear in
+        // Compose's semantics tree and would expose duplicate moves.
+        val content = subcompose("moves") {
+            Column(Modifier.fillMaxWidth().padding(start = if (twoColumns) 4.dp else 8.dp, bottom = 2.dp)) {
+                if (twoColumns) {
+                    val split = (moveCount + 1) / 2
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Box(Modifier.weight(1f)) { moves(rows.take(split)) }
+                        Box(Modifier.weight(1f)) { moves(rows.drop(split)) }
+                    }
+                } else moves(rows)
                 status()
             }
-        }.single().measure(natural)
-        val double = if (single.height > height && width >= 100.dp.roundToPx() && moveCount > 2) {
-            subcompose("double") {
-                val split = (moveCount + 1) / 2
-                Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 2.dp)) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f)) { moves(0 until split) }
-                        Box(Modifier.weight(1f)) { moves(split until moveCount) }
-                    }
-                    status()
-                }
-            }.single().measure(natural)
-        } else null
-        val content = double?.takeIf { it.height < single.height } ?: single
+        }.single().measure(Constraints.fixedWidth(width))
         val fittedHeight = content.height.coerceIn(constraints.minHeight, height)
         val scale = if (content.height > fittedHeight) fittedHeight.toFloat() / content.height else 1f
         layout(width, fittedHeight) {

@@ -664,11 +664,9 @@ private fun ReadyReplayContent(
         },
     )
     val replayPreferences = remember(context) { context.getSharedPreferences("match_replay", Context.MODE_PRIVATE) }
-    var battlefieldPreference by remember(replayPreferences) {
-        mutableStateOf(ReplayBattlefieldPreference.fromPreference(replayPreferences.getString("battlefield_theme", null)))
-    }
-    val replayBattleMode = remember(replayArchive) {
-        com.example.overdex.battle.history.battleRecordMode(replayArchive)
+    val battlefieldKey = replayArenaPreferenceKey(replayArchive.matchId)
+    var battlefieldPreference by remember(replayPreferences, battlefieldKey) {
+        mutableStateOf(replayArenaPreference(replayPreferences.getString(battlefieldKey, null)))
     }
     var eventBlipsEnabled by remember(replayPreferences) {
         mutableStateOf(replayPreferences.getBoolean("event_blips_enabled", false))
@@ -920,9 +918,10 @@ private fun ReadyReplayContent(
                     if (!attackSfxEnabled) attackSounds.stop()
                     replayPreferences.edit().putBoolean("attack_sfx_enabled", attackSfxEnabled).apply()
                 }),
-            ReplayLcdAction("battlefield", "Battlefield: ${battlefieldPreference.label}", run = {
-                battlefieldPreference = battlefieldPreference.next()
-                replayPreferences.edit().putString("battlefield_theme", battlefieldPreference.name).apply()
+            ReplayLcdAction("battlefield", "Battlefield: ${battlefieldPreference?.label ?: "Random"}", run = {
+                val next = nextReplayArenaPreference(battlefieldPreference)
+                battlefieldPreference = next
+                replayPreferences.edit().putString(battlefieldKey, next?.name).apply()
             }),
             ReplayLcdAction("restart", "Restart Replay", run = {
                 cursor = playbackStart
@@ -1246,8 +1245,8 @@ private fun ReadyReplayContent(
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val arena = remember(replayArchive.matchId, battlefieldPreference, replayBattleMode) {
-            battlefieldPreference.select(replayArchive.matchId, replayBattleMode)
+        val arena = remember(replayArchive.matchId, battlefieldPreference) {
+            battlefieldPreference ?: selectReplayArena(replayArchive.matchId)
         }
         ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena)
     }
