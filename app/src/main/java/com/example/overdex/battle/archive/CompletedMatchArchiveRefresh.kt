@@ -12,6 +12,9 @@ internal fun shouldRefreshCompletedMatchArchive(article: RealityArticle, complet
         // already taken its first archive snapshot. Preserve gaps as well as
         // positive points; none is a faint conclusion.
         is TerminalParticleObservations -> payload.ended || payload.samples.isNotEmpty()
+        is PlayerBenchHpMeasured, is PlayerPokeBallCountMeasured -> true
+        is CropCaptured -> article.sourceId.id == PlayerSwitchBallReservation.CAPTURE &&
+            payload.cropProvenance.cropName == com.example.overdex.battle.observation.BattleCropContracts.playerPokeBalls.cropName
         is RawTestimony -> article.sourceId.id in COMPLETED_MATCH_TEXT_SOURCES &&
             (payload.data as? String)?.isNotBlank() == true
         GetReadyWitnessed, AttackIncoming, ChargeMoveUsedAnnounced,
@@ -24,4 +27,4 @@ internal fun shouldRefreshCompletedMatchArchive(article: RealityArticle, complet
     }
 }
 
-private val COMPLETED_MATCH_TEXT_SOURCES = setOf("ANNOUNCEMENT_WITNESS", "QTE_PROGRESS_TEXT_WITNESS")
+private val COMPLETED_MATCH_TEXT_SOURCES = setOf("ANNOUNCEMENT_WITNESS", "QTE_PROGRESS_TEXT_WITNESS", PlayerSwitchBallReservation.SOURCE)

@@ -92,6 +92,7 @@ class TeamResourceSnapshotGate(
     private var lastEntry: Pair<String, Long>? = null
     private data class UnsidedEntry(val name: String, val at: Long, val received: Long)
     private var unsidedEntry: UnsidedEntry? = null
+    private var lastSwitchReservationAt = Long.MIN_VALUE
 
     /** Only inspect the adjacent strip while a known native count can still decrease. */
     @Synchronized fun opponentBallBaseline(at: Long): Int? {
@@ -236,6 +237,9 @@ class TeamResourceSnapshotGate(
         if (ended || at < attemptFrom || at > now() ||
             at <= (lastImpactAt ?: Long.MIN_VALUE) ||
             at <= (chargeDefender?.second ?: Long.MIN_VALUE)) return
+        // OCR from the lower prompt and a later upper text frame can describe
+        // the same choice even when their source frames are not identical.
+        if (chargeDefender?.let { it.first == defender && at - it.second <= 6_000_000_000L } == true) return
         chargeDefender = defender to at
         requestSnapshot(setOf(shieldCrop(defender)), at)
     }
@@ -349,8 +353,27 @@ class TeamResourceSnapshotGate(
             }
         }
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { gateScope ->
-            gateScope.launch(start = CoroutineStart.UNDISPATCHED) { match.articles.collect(::observe) }
+            gateScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                match.articles.collect { article ->
+                    reservePlayerSwitchBallCheck(match, article)
+                    observe(article)
+                }
+            }
         }
+    }
+    @Synchronized private fun reservePlayerSwitchBallCheck(match: Match, article: RealityArticle) {
+        val reservation = com.example.overdex.battle.archive.PlayerSwitchBallReservation
+        val articleAt = article.monotonicTimeNanos ?: return
+        val at = playerSwitchBallCueAt(article, startObserved, speciesBySide[ActivePokemonSide.PLAYER]) ?: return
+        if (article.payload is ActivePokemonSpeciesWitnessed &&
+            at <= (speciesAtBySide[ActivePokemonSide.PLAYER] ?: Long.MIN_VALUE)) return
+        if (article.matchId != MatchId(match.matchId) || ended || at < attemptFrom || at > now() ||
+            at <= lastSwitchReservationAt || (lastSwitchReservationAt != Long.MIN_VALUE &&
+                at - lastSwitchReservationAt < reservation.WINDOW_NANOS)) return
+        lastSwitchReservationAt = at
+        requestDepartureCheck(ActivePokemonSide.PLAYER, at)
+        match.custody.submitTestimony(SourceId(reservation.SOURCE), RawTestimony(reservation.OPENED),
+            article.perceivedAt + (at - articleAt) / 1_000_000L, null, listOf(article.id.value), at)
     }
     @Synchronized override fun stop() {
         preparationGeneration++
@@ -369,10 +392,34 @@ class TeamResourceSnapshotGate(
     private fun reset(from: Long) {
         ended = false; initialized = false; startObserved = false; attemptFrom = from; lifecycleAt = from; assignments.clear()
         opponentBallCount = null; lastAdjacentCheckAt = null; opponentCountAt = Long.MIN_VALUE; lastEntry = null; unsidedEntry = null
+        lastSwitchReservationAt = Long.MIN_VALUE
         awaitingRead.clear(); decodedThrough.clear(); impactCheckFrom = null; lastImpactAt = null; chargeDefender = null
         speciesBySide.clear(); speciesAtBySide.clear(); hpAtBySide.clear(); emptyHpSides.clear()
     }
     private companion object { const val ENTRY_SIDE_WAIT_NANOS = 2_000_000_000L }
+}
+
+/**
+ * This is an acquisition cue, not a species change or faint verdict.
+ * A sided send-in can confirm a real handoff without a window named SWITCH.
+ * DEPARTURE hints still wake capture through the frame-local path, but cannot
+ * make Replay wait: the same fighter can return from behind an occlusion.
+ */
+internal fun playerSwitchBallCueAt(article: RealityArticle, battleStarted: Boolean, previousPlayer: String?): Long? {
+    if (!battleStarted) return null
+    val at = article.monotonicTimeNanos ?: return null
+    return when (val cue = article.payload) {
+        is ForcedReplacementPromptWitnessed -> at
+        is SpeciesCheckMeasured -> cue.triggerMonotonicNanos.takeIf {
+            cue.side == ActivePokemonSide.PLAYER && cue.status == "OPENED" &&
+                cue.reason in setOf("SWITCH", "FAINT") && it <= at
+        }
+        is ActivePokemonSpeciesWitnessed -> at.takeIf {
+            cue.side == ActivePokemonSide.PLAYER && article.sourceId.id == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" &&
+                !previousPlayer.isNullOrBlank() && !cue.speciesName.equals(previousPlayer, ignoreCase = true)
+        }
+        else -> null
+    }
 }
 
 /** Initial player bench acquisition, then bounded assignments for player changes or replacement text. */

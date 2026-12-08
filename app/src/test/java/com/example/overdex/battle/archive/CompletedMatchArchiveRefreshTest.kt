@@ -20,6 +20,9 @@ class CompletedMatchArchiveRefreshTest {
         val evidence = listOf(
             article("announcement", RawTestimony("Camerupt used Rock Tomb!"), "ANNOUNCEMENT_WITNESS"),
             article("progress", RawTestimony("NICE!"), "QTE_PROGRESS_TEXT_WITNESS"),
+            article("reserved-player-count", RawTestimony(PlayerSwitchBallReservation.OPENED), PlayerSwitchBallReservation.SOURCE),
+            article("late-player-count", PlayerPokeBallCountMeasured(2)),
+            article("late-owned-hp", PlayerBenchHpMeasured(0, 2, "Turtonator", 776, "outgoing-card", 1498, 1f / 60)),
             article("ready", GetReadyWitnessed),
             article("incoming", AttackIncoming),
             article("used", ChargeMoveUsedAnnounced),

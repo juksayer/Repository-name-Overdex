@@ -15,6 +15,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AcceptedChargeCapturePreparationTest {
+    @Test fun `lower choice schedules only resources and shares that consumer's incoming episode`() {
+        val h = AcceptedChargeCapturePreparation(MATCH)
+        val hp = mutableListOf<AcceptedChargeCaptureCue>()
+        val resource = mutableListOf<AcceptedChargeCaptureCue>()
+        h.attach(hp::add)
+        h.attach(AcceptedChargeCaptureConsumer.TEAM_RESOURCES, resource::add)
+        val lower = crop("low", 10).let { row ->
+            val capture = row.payload as CropCaptured
+            row.copy(sourceId = SourceId(LowerShieldChoiceProbe.SOURCE),
+                payload = capture.copy(cropProvenance = capture.cropProvenance.copy(cropName = LowerShieldChoiceProbe.CROP)))
+        }
+        assertTrue(!h.offerLowerShieldChoice(lower, "BLOCKED!", 11 * SECOND))
+        assertTrue(!h.offerLowerShieldChoice(lower, "Attack incoming! Use a Protect Shield?", 13 * SECOND))
+        assertTrue(h.offerLowerShieldChoice(lower, "Attack incoming! Use a Protect Shield?", 11 * SECOND))
+        assertTrue(hp.isEmpty())
+        assertEquals(listOf("low"), resource.map { it.cropArticleId })
+        offer(h, crop("upper", 11), "Attack incoming")
+        assertEquals(listOf("upper"), hp.map { it.cropArticleId })
+        assertEquals(listOf("low"), resource.map { it.cropArticleId })
+        h.observeChargeCompletion(12 * SECOND)
+        offer(h, crop("next", 14), "Attack incoming")
+        assertEquals(listOf("upper", "next"), hp.map { it.cropArticleId })
+        assertEquals(listOf("low", "next"), resource.map { it.cropArticleId })
+    }
+
     @Test
     fun `ready handoff retains source crop and both clocks without publishing testimony`() {
         val handoff = AcceptedChargeCapturePreparation(MATCH)

@@ -27,6 +27,7 @@ internal class AcceptedChargeCapturePreparation(private val matchId: String) {
     private val subscribers = mutableMapOf<AcceptedChargeCaptureConsumer, Subscriber>()
     private val getReady = AnnouncementPhraseEpisodes { announcementContainsPhrase(it, "GETREADY") }
     private val incoming = IncomingAttackAnnouncementEpisodes()
+    private val resourceIncoming = IncomingAttackAnnouncementEpisodes()
     private var lastQteCaptureAt: Long? = null
 
     private class Subscriber(val listener: (AcceptedChargeCaptureCue) -> Unit) {
@@ -74,9 +75,34 @@ internal class AcceptedChargeCapturePreparation(private val matchId: String) {
             BattleCropContracts.matchOutcome, crop, text, recognizedAtNanos, incomingOnly = true)
     }
 
+    /** Lower dialogue supplies shield sampling only; it does not enter the normal announcement feed. */
+    fun offerLowerShieldChoice(crop: RealityArticle, acceptedText: String, recognizedAtNanos: Long): Boolean {
+        val at = crop.monotonicTimeNanos ?: return false
+        val pixels = crop.payload as? CropCaptured ?: return false
+        if (crop.sourceId.id != LowerShieldChoiceProbe.SOURCE ||
+            pixels.cropProvenance.cropName != LowerShieldChoiceProbe.CROP || pixels.overlayBounds != null ||
+            crop.matchId?.value != matchId || crop.id.value.isBlank() ||
+            recognizedAtNanos - at !in 0..LowerShieldChoiceProbe.MAX_AGE_NANOS ||
+            !LowerShieldChoiceProbe.isExactPrompt(acceptedText)) return false
+        val target = synchronized(lock) {
+            if (closed) return false
+            val subscriber = subscribers[AcceptedChargeCaptureConsumer.TEAM_RESOURCES]?.takeIf { it.active }
+                ?: return false
+            if (!resourceIncoming.accept(acceptedText, at, LowerShieldChoiceProbe.SOURCE)) return false
+            subscriber
+        }
+        if (!target.active) return false
+        target.listener(AcceptedChargeCaptureCue(AcceptedChargeCaptureCueKind.ATTACK_INCOMING,
+            crop.id.value, at, recognizedAtNanos, crop.perceivedAt))
+        return true
+    }
+
     /** A completed charge cannot keep a positive-only outcome prompt visibly active. */
     fun observeChargeCompletion(at: Long) = synchronized(lock) {
-        if (!closed) incoming.observeChargeCompletion(at)
+        if (!closed) {
+            incoming.observeChargeCompletion(at)
+            resourceIncoming.observeChargeCompletion(at)
+        }
     }
 
     private fun offerValidated(
@@ -103,6 +129,8 @@ internal class AcceptedChargeCapturePreparation(private val matchId: String) {
             // the canonical witnesses. They do not emit a scheduling hint themselves.
             val ready = !incomingOnly && getReady.accept(readerSourceId, acceptedText, at)
             val attack = incoming.accept(acceptedText, at, readerSourceId)
+            val resources = subscribers[AcceptedChargeCaptureConsumer.TEAM_RESOURCES]
+            val resourceAttack = resources != null && resourceIncoming.accept(acceptedText, at, readerSourceId)
             val gradeLane = readerSourceId == "QTE_PROGRESS_TEXT_WITNESS"
             val exactGrade = gradeLane && isPlayerQteGradeText(acceptedText)
             val grade = exactGrade &&
@@ -113,12 +141,17 @@ internal class AcceptedChargeCapturePreparation(private val matchId: String) {
             val hudGrade = gradeLane && !exactGrade && acceptedText.lineSequence().any(::isPlayerQteGradeText)
             val kind = when {
                 ready -> AcceptedChargeCaptureCueKind.GET_READY
-                attack -> AcceptedChargeCaptureCueKind.ATTACK_INCOMING
+                attack || resourceAttack -> AcceptedChargeCaptureCueKind.ATTACK_INCOMING
                 grade || hudGrade -> AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS
                 else -> return
             }
-            val recipients = if (hudGrade && kind == AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS)
-                listOfNotNull(subscribers[AcceptedChargeCaptureConsumer.HUD]) else targets
+            val recipients = when {
+                kind == AcceptedChargeCaptureCueKind.ATTACK_INCOMING ->
+                    targets.filter { if (it === resources) resourceAttack else attack }
+                hudGrade && kind == AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS ->
+                    listOfNotNull(subscribers[AcceptedChargeCaptureConsumer.HUD])
+                else -> targets
+            }
             val gradeText = if (grade) acceptedText.trim().removeSuffix("!").uppercase(java.util.Locale.ROOT) else null
             recipients to AcceptedChargeCaptureCue(kind, crop.id.value, at, recognizedAtNanos, crop.perceivedAt, gradeText)
         }

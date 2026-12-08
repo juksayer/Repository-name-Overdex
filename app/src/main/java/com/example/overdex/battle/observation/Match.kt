@@ -204,6 +204,10 @@ class Match(
         recordArticleId?.invoke(receipt.sequenceNumber) ?: ArticleId(UUID.nameUUIDFromBytes(
             "overdex/announcement/$matchId/${receipt.sequenceNumber}".encodeToByteArray()).toString())
 
+    /** Scheduling from a preserved crop must not wait for the serial Timeline publisher. */
+    internal fun offerLowerShieldChoice(receipt: TestimonyRecord, text: String, recognizedAtNanos: Long): Boolean =
+        acceptedChargeCapturePreparation.offerLowerShieldChoice(receipt.asRawArticle(recordedAt = 0L), text, recognizedAtNanos)
+
     // OCR needs the same evidence ID before the serial publisher reaches this crop.
     // Only the publisher appends the article and assigns its real recordedAt clock.
     internal val acceptedOutcomeCrops get() = custody.acceptedCrops(BattleCropContracts.matchOutcome.cropName)
@@ -213,7 +217,8 @@ class Match(
         val id = when {
             sourceId.id == BattleWitnessContracts.announcementCropCapture.witnessId ||
                 sourceId.id == BattleWitnessContracts.chargedImpactAnnouncementCapture.witnessId ||
-                sourceId.id == "ANNOUNCEMENT_WITNESS_OCR" -> announcementEvidenceId(this)
+                sourceId.id == "ANNOUNCEMENT_WITNESS_OCR" ||
+                sourceId.id == LowerShieldChoiceProbe.SOURCE -> announcementEvidenceId(this)
             (payload as? CropCaptured)?.cropProvenance?.cropName == BattleCropContracts.matchOutcome.cropName ->
                 recordArticleId?.invoke(sequenceNumber) ?: ArticleId(UUID.nameUUIDFromBytes(
                     "overdex/outcome/$matchId/$sequenceNumber".encodeToByteArray()).toString())

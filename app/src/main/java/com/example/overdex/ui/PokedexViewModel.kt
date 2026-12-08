@@ -1383,6 +1383,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                 onAnnouncementPixels = announcementPreview::inspect)
         )
         observationDispatcher.register(PersistedAnnouncementWitness(cropArtifactStore, announcementPreview))
+        if (input.supportsIndependentFrameCollectors) observationDispatcher.register(
+            com.example.overdex.battle.observation.LowerShieldChoiceWitness(input, cropArtifactStore, battleEvidenceLive)
+        )
         // Read the independently calibrated higher QTE band without publishing
         // its grades or partial words into the species/used-move announcement lane.
         observationDispatcher.register(PersistedAnnouncementWitness(cropArtifactStore,

@@ -1435,7 +1435,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             .background(Color(0xCC233545), RoundedCornerShape(8.dp))
                             .padding(horizontal = 12.dp, vertical = 6.dp))
                 }
-                val concession = scene.trainerConcession ?: scene.likelyConcession
+                val concession = scene.trainerConcession ?: scene.reviewedConcession ?: scene.likelyConcession
                     ?: ReplayCorrectionSide.PLAYER.takeIf { scene.inferredPlayerConcession }
                 val recordedResult = scene.outcome?.let(::replayOutcomeLabel)
                 val resultLabel = concession?.concessionLabel ?: recordedResult
@@ -1454,6 +1454,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             if (concession != null) {
                                 Text(when {
                                     scene.trainerConcession != null -> "Trainer entry"
+                                    scene.reviewedConcession != null -> "Reviewed recording"
                                     scene.likelyConcession != null -> "Likely · saved evidence"
                                     else -> "Inferred from saved evidence"
                                 },

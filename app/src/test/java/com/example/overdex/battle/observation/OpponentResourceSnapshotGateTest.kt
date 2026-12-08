@@ -529,6 +529,9 @@ class TeamResourceSnapshotGateTest {
         gate.measured(playerShields, now)
         gate.observe(article(AttackIncoming, captured))
         assertFalse(gate.isEnabled(playerShields))
+        now += SECOND
+        gate.observe(article(AttackIncoming, now))
+        assertFalse("A later source frame of the same choice does not rearm", gate.isEnabled(playerShields))
         now = captured + 8 * SECOND
         gate.observe(article(ChargeMoveUsedAnnounced, now))
         assertTrue(gate.isEnabled(playerShields))

@@ -2145,3 +2145,58 @@ Disguise cry does not meet the departure rule.
 - Accepted charge-warning text may wake a bounded crop for the defending side before its typed report reaches the Timeline. A scheduling cue is not a block or a spend. Do not wake Poké Ball readers for that cue. Coalesce its later typed duplicate, but preserve the separate impact-triggered check. Two readable, independent badge frames still confirm a count.
 - On December 7's first Altaria Moonblast in the 7:39 Moondrop match, the existing impact region contains a Protect Shield pattern while the badge still reads two; the later badge reads one. The panel-shaped choice preview also matched on an earlier frame. Therefore a panel match without phase and side does not prove the player spent a shield. An unshielded Foul Play and the retained Mimikyu Disguise strips did not supply a qualifying panel in the sampled evidence. The Disguise strips do not establish full-frame detector accuracy.
 - Proposed follow-up: keep a badge observation and an independently supported spend estimate separate. Do not deduct twice for one charge, overwrite the badge count, or deduct for Disguise alone. If accepted required work has not resolved by Match End, keep its source-time reservation open through a bounded search of retained evidence. A finished search with no qualifying evidence can record “not observed”; an unavailable or interrupted reader is not a completed search and must not unlock Replay. The durable reservations and spend-ledger reconciliation are not implemented by the early crop wake.
+
+**Lower positive-choice scheduling (December 7).** The native “Attack incoming! Use a Protect Shield?” dialogue may be below the usual announcement strip. A small center-button color probe can admit an attempt to read the lower strip; neither the colors nor a partial line prove an incoming choice. A sourced, complete positive-choice read can wake the player's shield badge reader before the typed announcement. Keep the upper announcement and centered no-shields lanes unchanged. This lower cue has no other consumer, cannot prove a shield spend, and does not replace the later impact check. On saved Moondrop footage, Foul Play could match the color preflight but not the required words. The holdout covered ten actual choice episodes in two saved battles; live OCR/timing on the new build still requires a recorded positive and a let-through charge.
+
+### Reviewed concession: camera leaves and returns during one outgoing QTE
+
+If a source video shows the camera hop from the player to a visibly living
+last opponent and back to the player in the same active QTE, then a blackout
+before release/impact and a native WIN, Replay may present **Win by concession**
+as a reviewed classification. The native result is still WIN; do not invent a
+finishing hit, faint, or zero-ball reading. Bind the review to the recording
+hash, ordered frame times and same-match QTE, last ball, living HP and outcome.
+A normal cut to the opponent after release, one black frame, a timeout or
+connection-interruption report, or conflicting finish evidence must not be
+promoted by this rule.
+
+December 7 Forretress: GREAT remains active across the opponent-side view,
+Gourgeist returns at EXCELLENT, and the result follows without a visible
+release. Normal control in the same video: the earlier Seed Bomb stays on
+Gourgeist through the QTE, then cuts to the opponent after the release. This
+rule is for a reviewed recording; it does not assert that archive-only replay
+or ordinary camera motion can detect the jump. A future live candidate should
+trigger a bounded review of the nearby phase, native badge, impact and result
+rather than wider continuous capture.
+
+### Player switch badge reservations
+
+An opened player switch/faint identity check, a forced-replacement prompt, or a
+sided native send-in naming a different player Pokémon after GO may reserve a
+player Poké Ball badge check at the cue's monotonic source time. A departure
+hint can still wake capture, but it cannot make Replay wait on its own. In the
+December 7 Ninetales recording, Turtonator stayed active through an early
+departure hint; its three-ball pair does not fill the later Gourgeist handoff.
+The reservation is not itself a switch, faint, or count. Retain a bounded set
+of native player badge crops for that match's three-second source window unless
+a confirmed count already fills it. A late live count or owned bench HP reading
+can refresh the same completed archive; it must not change the next match.
+
+Before playback, review unmatched reservations in source order using the
+original badge counter and two independently timed matching frames. An
+unreadable badge or an exhausted source window is not an invented count.
+Missing or corrupt required media is a failed check and leaves Replay locked.
+Keep the original archive chronology and candidate evidence intact; add
+findings only to the reviewed view. A confirmed team loss can narrow a faint's
+time but is not an exact faint frame. This first reservation lane does not
+reserve bench HP, resolve appearance identity, or cover shields and concession.
+
+### Reviewed concession: native blackout begins during an unfinished QTE
+
+A separately reviewed recording can show QTE targets persisting over the native
+blackout without a camera hop back from the defender. Match the recording clock
+to the outgoing Get Ready, accepted QTE grade, known living final opponent, and
+native WIN. Missing cry is not proof of concession. A witnessed release,
+finishing damage/faint, timeout, or connection conflict defeats this review.
+Treat the 18:46 Camerupt versus Ninetales fade as distinct from the reviewed
+Forretress camera cut. Neither classification manufactures a release or KO.

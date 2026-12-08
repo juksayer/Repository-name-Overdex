@@ -1390,6 +1390,7 @@ class MatchReplayModel(
     }
 
     private val savedConcession by lazy {
+        checkedVideoReview?.let { ReviewedQteConcession.resolve(archive, it) }?.let { return@lazy it }
         if (likelyConcessionContradicted) return@lazy null
         MatchEndConcession.saved(archive)?.takeUnless { decision ->
             replayArticles.any { row ->
@@ -1405,10 +1406,18 @@ class MatchReplayModel(
         val outcome = if (decision.result == "WIN") "Win" else "Loss"
         val active = combatantFor(decision.concedingSide, decision.lastLivingHpAtNanos)?.displayName
         val subject = active?.let { " · $it on field" }.orEmpty()
+        val label = if (decision.reviewedQte) "$outcome by concession$subject" else "$outcome by likely concession$subject"
+        val explanation = when {
+            decision.reviewedQte && checkedVideoReview?.qteBlackout != null ->
+                "Reviewed video: QTE targets remained on screen through the blackout before any release or finishing hit."
+            decision.reviewedQte ->
+                "Reviewed video: the camera cut to the living opponent and back during the same QTE, before any finishing hit."
+            else -> "Both Pokémon still had HP when the field went dark. The recorded result followed."
+        }
         ReplayEventMarker("inferred-concession:${decision.atNanos}", ReplayEventMarkerKind.CONCESSION,
-            decision.resultAtNanos, decision.concedingSide, "$outcome by likely concession$subject",
+            decision.resultAtNanos, decision.concedingSide, label,
             sourceAtNanos = decision.atNanos, sourceArticleIds = decision.sourceArticleIds,
-            inferenceExplanation = "Both Pokémon still had HP when the field went dark. The recorded result followed.")
+            inferenceExplanation = explanation)
     }
 
     private val playerConcession by lazy {
@@ -1850,7 +1859,10 @@ class MatchReplayModel(
             candidateSpeciesId = candidate?.candidates?.maxByOrNull { it.similarity }?.speciesId,
             candidateSimilarity = candidate?.candidates?.maxByOrNull { it.similarity }?.similarity,
             inferredPlayerConcession = playerConcession?.let { monotonicTimeNanos >= it.atNanos } == true,
-            likelyConcession = savedConcession?.takeIf { monotonicTimeNanos >= it.resultAtNanos }
+            reviewedConcession = ReplayCorrectionSide.OPPONENT.takeIf {
+                savedConcession?.let { it.reviewedQte && monotonicTimeNanos >= it.resultAtNanos } == true
+            },
+            likelyConcession = savedConcession?.takeIf { !it.reviewedQte && monotonicTimeNanos >= it.resultAtNanos }
                 ?.let { if (it.concedingSide == "OPPONENT") ReplayCorrectionSide.OPPONENT else ReplayCorrectionSide.PLAYER },
             outcome = (articles.lastOrNull { it.payload is ArchivedMatchEnded }?.payload as? ArchivedMatchEnded)?.result,
             playerResources = playerResourceTrack.stateAt(monotonicTimeNanos),
@@ -4248,6 +4260,7 @@ data class ReplayScene(
     val trainerConcession: ReplayCorrectionSide? = null,
     val inferredPlayerConcession: Boolean = false,
     val likelyConcession: ReplayCorrectionSide? = null,
+    val reviewedConcession: ReplayCorrectionSide? = null,
     val heldPlayerSprite: ReplayCombatant? = null,
     val heldOpponentSprite: ReplayCombatant? = null,
     val combatEnded: Boolean = false,

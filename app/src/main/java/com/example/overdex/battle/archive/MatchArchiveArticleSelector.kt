@@ -25,6 +25,10 @@ object MatchArchiveArticleSelector {
             ReplayEndingHpFrames.select(it)
         }.mapTo(hashSetOf()) { it.frame.articleId }
 
+        val switchBallCropIds = articles.groupBy { it.matchId }.flatMap { (matchId, rows) ->
+            PlayerSwitchBallReservation.checks(rows, matchId).flatMap { it.crops }
+        }.mapTo(hashSetOf()) { it.articleId }
+
         // The timeline remains intact. Raw artifact records join it only when a
         // retained observation explicitly cites them as evidence. The bounded,
         // explicitly named QTE/hand/charged-HP calibration samples and a bounded real-battle
@@ -34,7 +38,7 @@ object MatchArchiveArticleSelector {
         articles.filter {
             !isRawArtifact(it) || isCalibrationSample(it) ||
                 it.articleId in previewIds || it.articleId in endingAnnouncementIds || it.articleId in endingHpFrameIds ||
-                it.articleId in exchangeAudioIds
+                it.articleId in exchangeAudioIds || it.articleId in switchBallCropIds
         }.forEach { article ->
             retainedIds += article.articleId
             article.referencedArticleIds().forEach(pendingIds::addLast)
