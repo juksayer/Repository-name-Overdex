@@ -32,6 +32,19 @@ class InactiveBenchSnapshotGateTest {
         assertTrue(crops.none(gate::isEnabled))
     }
 
+    @Test fun `advice refresh wakes only the native pair crop`() {
+        val pair = BattleCropContracts.playerInactiveSpritePair.cropName
+        val gate = InactiveBenchSnapshotGate(setOf(pair, upperHp, lowerHp)) { now }
+        gate.requestSpritePair(now)
+        assertTrue(gate.isEnabled(pair))
+        assertFalse(gate.isEnabled(upperHp))
+        assertFalse(gate.isEnabled(lowerHp))
+        val row = article(PlayerInactiveSpeciesSpriteFingerprintMeasured(1, "0123", 0, 0, 8, 8))
+            .copy(sourceId = SourceId(PersistedPlayerBenchSpritePairWitness.SOURCE_ID))
+        gate.observe(row)
+        assertFalse(gate.isEnabled(pair))
+    }
+
     @Test fun `opponent alone never wakes bench but first player surface does`() {
         val gate = gate()
         gate.observe(article(ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, "Golbat")))

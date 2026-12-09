@@ -152,6 +152,46 @@ class ReplayLcdLayoutDeviceTest {
         }
     }
 
+    @Test fun reviewedBattlefieldDefaultsToWoodlandAndSurvivesViewerOverride() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefsName = "replay-reviewed-arena-test-${UUID.randomUUID()}"
+        val isolated = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                super.getSharedPreferences(if (name == "match_replay") prefsName else name, mode)
+        }
+        val recording = File(context.cacheDir, "replay-reviewed-woodland.odxmatch.zip")
+        val matchId = "ad0fe685-5a72-4034-b724-1e410b5c154b"
+        val archive = if (recording.isFile) {
+            recording.inputStream().use(MatchArchivePackageReader::read).copy(mediaIncluded = false)
+        } else testArchive().copy(matchId = matchId)
+        assertEquals(matchId, archive.matchId)
+        val before = MatchArchiveSerializer.serialize(archive)
+        val checkAt = requireNotNull(archive.articles.first { it.payload is ArchivedMatchStarted }.monotonicTimeNanos)
+        val key = com.example.overdex.ui.screens.observatory.replayArenaPreferenceKey(archive.matchId)
+        val saved = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        try {
+            val fixture = mountReplay(360, 1f, archive, privateContext = isolated,
+                initialCursorNanos = checkAt, readyTimeoutMillis = 60_000)
+            compose.onNodeWithTag("replay-arena-WOODLAND_COURT", useUnmergedTree = true).assertIsDisplayed()
+            assertFalse(saved.contains(key))
+            openView("Menu")
+            click("Playback settings")
+            click("Battlefield: Match Battlefield")
+            click("Battlefield: Match Theme")
+            compose.onNodeWithTag("replay-arena-FINCH_OBSERVATORY", useUnmergedTree = true).assertIsDisplayed()
+            assertEquals("FINCH_OBSERVATORY", saved.getString(key, null))
+            pressCaseButton("B")
+            click("Match details")
+            assertReadableText("Recorded battlefield: Outdoor wooded court")
+            compose.runOnIdle {
+                assertEquals(checkAt, fixture.cursor)
+                assertEquals(before, MatchArchiveSerializer.serialize(archive))
+            }
+        } finally {
+            context.deleteSharedPreferences(prefsName)
+        }
+    }
+
     @Test fun fullMatchClockAndScrubberStartAtGoEvenWithLongSetup() {
         val fixtureArchive = testArchive()
         val leadIn = 197 * SECOND

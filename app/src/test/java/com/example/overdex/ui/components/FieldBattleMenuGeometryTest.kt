@@ -1,5 +1,6 @@
 package com.example.overdex.ui.components
 
+import com.example.overdex.battle.observation.DroidballOverlayMode
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -27,6 +28,25 @@ class FieldBattleMenuGeometryTest {
                 val screenTop = FieldBattleMenuGeometry.windowTopPx(height, inset) + inset
                 org.junit.Assert.assertTrue(screenTop > restrictionBottom)
                 assertEquals(FieldBattleMenuGeometry.bottomPx(height), screenTop + FieldBattleMenuGeometry.heightPx(height))
+            }
+        }
+    }
+
+    @Test fun teamSelectMovesLeftAndGrowsOnlyAtTheTopByOnePhysicalPixel() {
+        val geometry = FieldBattleMenuGeometry
+        for ((width, height) in listOf(1080 to 2280, 1080 to 2400, 2160 to 4560)) {
+            val select = DroidballOverlayMode.TEAM_SELECT
+            assertEquals(geometry.leftPx(width) - 1, geometry.leftPx(width, select))
+            assertEquals(geometry.topPx(height) - 1, geometry.topPx(height, select))
+            assertEquals(geometry.heightPx(height) + 1, geometry.heightPx(height, select))
+            for (inset in listOf(0, 84, -24)) {
+                val screenTop = geometry.windowTopPx(height, inset, select) + inset
+                assertEquals(geometry.bottomPx(height), screenTop + geometry.heightPx(height, select))
+            }
+            for (mode in DroidballOverlayMode.entries.filterNot { it == select }) {
+                assertEquals(geometry.leftPx(width), geometry.leftPx(width, mode))
+                assertEquals(geometry.topPx(height), geometry.topPx(height, mode))
+                assertEquals(geometry.heightPx(height), geometry.heightPx(height, mode))
             }
         }
     }

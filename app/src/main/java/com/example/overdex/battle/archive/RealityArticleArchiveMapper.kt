@@ -244,7 +244,8 @@ object RealityArticleArchiveMapper {
                 speciesId = p.speciesId,
                 ownedPokemonId = p.ownedPokemonId,
                 cp = p.cp,
-                filledFraction = p.filledFraction
+                filledFraction = p.filledFraction,
+                spriteFingerprint = p.spriteFingerprint,
             )
             is PlayerPokeBallCountMeasured -> ArchivedPlayerPokeBallCountMeasured(
                 visibleCount = p.visibleCount,

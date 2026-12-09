@@ -85,7 +85,6 @@ import com.example.overdex.battle.observation.LiveActiveHpBarFrameHub
 import com.example.overdex.battle.observation.LivePlayerChargeMoveEnergyFillWitness
 import com.example.overdex.battle.observation.PersistedPlayerChargeMoveEnergyFillCadenceWitness
 import com.example.overdex.battle.observation.LiveOverlaySpeciesPipeline
-import com.example.overdex.battle.observation.PersistedPlayerInactiveSpeciesSpriteWitness
 import com.example.overdex.battle.observation.PersistedTrainerInactiveTimerOverlayClearanceWitness
 import com.example.overdex.battle.observation.PersistedOpponentBattleResourceWitness
 import com.example.overdex.battle.observation.PersistedPlayerPokeBallWitness
@@ -815,8 +814,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         val calibrationReferenceStore = com.example.overdex.data.BattleCalibrationReferenceStore(getApplication<Application>().filesDir)
         var calibrationReferenceSaved = false
         val inactiveBenchCrops = setOf(
-            BattleWitnessContracts.playerInactiveUpperSpeciesSpriteCapture.crop.cropName,
-            BattleWitnessContracts.playerInactiveLowerSpeciesSpriteCapture.crop.cropName,
+            BattleWitnessContracts.playerInactiveSpritePairCapture.crop.cropName,
             BattleWitnessContracts.playerInactiveUpperHpBarCapture.crop.cropName,
             BattleWitnessContracts.playerInactiveLowerHpBarCapture.crop.cropName
         )
@@ -840,6 +838,12 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                 BattleWitnessContracts.opponentPokeBallsCapture.crop.cropName
             )
         )
+        match.refreshBenchPairForSwitchAdvice = inactiveBenchSnapshotGate::requestSpritePair
+        match.refreshPlayerCountForSwitchAdvice = {
+            teamResourceSnapshotGate.requestDepartureCheck(
+                com.example.overdex.battle.custody.ActivePokemonSide.PLAYER, System.nanoTime()
+            )
+        }
         val matchOutcomeCaptureGate = MatchOutcomeCaptureGate()
         val speciesCaptureAllowed = {
             // Before battle, the pipeline probes for a native badge or an entry
@@ -1454,8 +1458,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         observationDispatcher.register(PersistedAnnouncementPhraseWitness.getReady(cropArtifactStore))
         observationDispatcher.register(PersistedAnnouncementPhraseWitness.chargeMoveUsed(cropArtifactStore))
         listOf(
-            BattleWitnessContracts.playerInactiveUpperSpeciesSpriteCapture to "Player Inactive Upper Species Sprite Capture",
-            BattleWitnessContracts.playerInactiveLowerSpeciesSpriteCapture to "Player Inactive Lower Species Sprite Capture",
+            BattleWitnessContracts.playerInactiveSpritePairCapture to "Player Bench Sprite Pair Capture",
             BattleWitnessContracts.playerInactiveUpperHpBarCapture to "Player Inactive Upper HP Bar Capture",
             BattleWitnessContracts.playerInactiveLowerHpBarCapture to "Player Inactive Lower HP Bar Capture"
         ).forEach { (contract, name) ->
@@ -1509,8 +1512,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         )
         observationDispatcher.register(PersistedPlayerInactiveHpBarWitness.upper(cropArtifactStore, inactiveBenchSnapshotGate::acceptsFrame))
         observationDispatcher.register(PersistedPlayerInactiveHpBarWitness.lower(cropArtifactStore, inactiveBenchSnapshotGate::acceptsFrame))
-        observationDispatcher.register(PersistedPlayerInactiveSpeciesSpriteWitness.upper(cropArtifactStore))
-        observationDispatcher.register(PersistedPlayerInactiveSpeciesSpriteWitness.lower(cropArtifactStore))
+        observationDispatcher.register(com.example.overdex.battle.observation.PersistedPlayerBenchSpritePairWitness(
+            cropArtifactStore, inactiveBenchSnapshotGate::acceptsFrame
+        ))
         observationDispatcher.register(PersistedOutOfBattleMenuWitness(cropArtifactStore))
         observationDispatcher.register(CropCaptureWitness(input, calibration, BattleWitnessContracts.battlePartyTabsCapture, cropArtifactStore,
             isEnabled = { session.phase.value == com.example.overdex.battle.observation.DroidballSessionPhase.RESULT },

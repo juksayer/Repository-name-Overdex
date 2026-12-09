@@ -81,6 +81,12 @@ internal object BattleHudOverlayGeometry {
 
     data class PanelBox(val left: Int, val top: Int, val width: Int, val height: Int, val badgeJointPx: Int = 0)
 
+    /** Position-only pixel trim, applied after anchoring so it cannot change the saved geometry. */
+    fun fieldWindowBox(box: PanelBox, screenOffsetY: Int): PanelBox {
+        val topLimit = minOf(box.top, screenOffsetY.coerceAtLeast(0))
+        return box.copy(left = (box.left - 1).coerceAtLeast(0), top = (box.top - 1).coerceAtLeast(topLimit))
+    }
+
     private fun protectedRegions(calibration: BattleCalibration) = with(calibration) {
         listOf(playerTeamInfoRegion, playerPokeBallsRegion, playerShieldsRegion,
             opponentTeamInfoRegion, opponentPokeBallsRegion, opponentShieldsRegion,
@@ -286,7 +292,7 @@ fun BattleOverlay(
     val overlayView = LocalView.current
     val bodyCanvasSize = with(LocalDensity.current) { bodyCanvasWidthPx.toDp() }
     val travelPaddingSize = with(LocalDensity.current) { DroidballFieldGeometry.travelPaddingPx(bodyCanvasWidthPx).toDp() }
-    LaunchedEffect(anchoredToBattleHud, panelIsVisible) {
+    LaunchedEffect(anchoredToBattleHud, panelIsVisible, mode == DroidballOverlayMode.TEAM_SELECT) {
         onLayoutStateChanged(anchoredToBattleHud, panelIsVisible)
     }
     val interactionModifier = if (anchoredToBattleHud && badgeSeen) {
@@ -405,7 +411,8 @@ private fun OverlayPanel(
     val trainerFaints by DroidballOverlayPresentation.trainerReportedFaints.collectAsState()
     if (!isBattleHud) {
         FieldBattleMenu(mode, inferredPlayerTeam, playerTeamConfirmed, configuredPlayerTeam,
-            teamEditingAllowed, fieldMenuWidthPx, fieldMenuHeightPx, fieldBody, recentRecordText)
+            teamEditingAllowed, fieldMenuWidthPx, fieldMenuHeightPx + FieldBattleMenuGeometry.teamSelectTrimPx(mode),
+            fieldBody, recentRecordText)
         return
     }
     // Match the calibrated opponent badge exactly at every display width.

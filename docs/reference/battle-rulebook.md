@@ -382,6 +382,51 @@ bounded confirmation tail; cue identity/order remains source-timed. Replacement-
 timer assignments have source-time hard deadlines. None of these scheduling
 choices changes when the underlying battle event happened.
 
+### Post-faint player choice
+
+The in-battle bench and post-faint chooser are separate layouts of the
+witnessed party order. For a two-card projection, keep the order actually
+seen at Team Select and exclude the active and confirmed fainted Pokémon.
+The ordinary bench reads top to bottom; the post-faint chooser reads left to
+right. This is an order inference, not a witness of the prompt, a card, or
+a tap. Leave the position unknown when the roster or identity is ambiguous.
+Do not assign a side to a single choice.
+
+The [saved Moondrop reference](../../app/src/main/assets/battle_samples/moondrop-20261110-14-switchinanewpokemon.jpg)
+shows a two-card chooser. In the December 8 opening-order recording
+(`Moondrop-2026-12-08_10-29-10-Nj0sgR.mp4`), Camerupt (CP 1486) is
+top and Gourgeist (CP 1481) bottom at 1:20. After Turtonator departs,
+Camerupt is left and Gourgeist right at 1:32. In match `29cbd1ed`,
+the trainer saw Turtonator above Camerupt after Gourgeist entered from the lower
+card. At 13:26:36 Central, after Gourgeist fainted, the native screenshot
+shows Turtonator left and Camerupt right. The two other December 8 chooser
+screenshots (13:22:36 and 13:24:55 Central) show Turtonator left and
+Gourgeist right after Camerupt fainted. The three archived matches lack a
+published replacement-prompt article despite screenshot evidence.
+
+The wider saved native crops in match `f2cd92ea` distinguish two competing
+bench rules. With the witnessed party Turtonator/Camerupt/Gourgeist, the
+crop at GO+33.819 shows Turtonator above Camerupt while Gourgeist is active.
+After Gourgeist switches out for Camerupt at GO+64.791, the crop at GO+67.004
+shows Turtonator still on top and Gourgeist below. The outgoing Pokémon
+neither inherits the vacated row nor always jumps to the top.
+
+**Selection animation (candidate evidence).** In that same recording,
+around 1:33.0–1:33.1, the left Camerupt card shrinks while the right
+Gourgeist card stays the same size. Camerupt disappears first, and the
+remaining card recenters. The later Camerupt send-in corroborates the
+choice for this match. Compare a card's size against its own earlier
+frames and its neighbor before the whole dialog moves. A panel-wide
+dismissal or the remaining card's recentering is not a selection. Preserve
+the individual response and later appearance separately; animation alone
+does not prove a physical tap rather than another selection mechanism.
+
+
+The existing OBS-03 witness reads only the prompt text. It does not attest to
+either choice card, a tap, or which Pokémon entered. If choice-card testimony
+is added, preserve the two visible positions and their own evidence separately
+from the prompt and the subsequent confirmed active appearance.
+
 ### Player bench HP ownership
 
 If two source-timed images in the same bench-card assignment show a native card
@@ -916,6 +961,57 @@ add missing HP measurements to an existing archive.
 | MOVE-04 | A supported Fast Move impact lacks a resolved reference duration. | Replay may show a neutral decorative flight ending at its source impact, clipped to the current appearance and ordinary-play window; an impact exactly at entry can be an impact-only marker. | The decoration cannot identify the move, assert its cadence, generate energy/extra uses, shift source HP time, or borrow flight time from a previous appearance or charge sequence. |
 | MOVE — repeated charged banner in completed Replay | A fresh announcement crop names one active performer. Its OCR retains the move up to a merged final double `l` and exclamation mark. The same appearance has an earlier independently recorded use with an exact announcement and matching energy-spend record. | Recover the unique legal spelling on the later attack and retain the later crop’s time. The earlier use corroborates only the spelling. | A competing spelling, ambiguous side, different appearance, missing fresh announcement or uncorroborated prior use leaves this repair unavailable. Pixel archive `d2895133` contains two distinct Shadow Balls. |
 | MOVE-04 — Fast Move timing in Replay | A known Fast Move has a same-time recipient damage reading near the start of an appearance, and only part of its windup fits on screen. | Keep the observed impact and shorten the displayed windup. Mark the adjusted animation timing as inferred. | Within a continuous exchange a later witness can align to a nearby beat. The evidence schedule retains the observed uses. MOVE-04a supplies any additional beats for playback. |
+
+### Pre-QTE player Charged Move identity (candidate rules)
+
+**A ring is not a use.** A white ripple over a future charge slot while
+the button is hidden or unconfirmed can indicate an attempted tap (trainer
+testimony), not readiness, accepted input, or an energy spend. In the
+December 8 Moondrop recording, rings persist over the Brutal Swing area
+around 1:05 even though the controls are hidden. The trainer also reported
+roughly once-per-second ripples synchronized at both button centers.
+Treat that pattern as a common-mode negative control for tap attribution,
+not as proof of a tap on either slot or of where the animation originates.
+Cadence alone cannot identify a physical tap; a ring is optional corroboration.
+
+**Track the native control, not the ripple.** If one correctly identified
+control, in the same player appearance and geometry, shows a local press
+response (the button itself enlarges, its move label grows and moves
+down, and its lower effectiveness line may move out of view), record that
+slot as an early candidate. Compare with its own baseline where visible
+and with the other control in the same frames. A positively observed
+non-ready alternate that stays unchanged is a useful rejection; an
+unreadable fill is not non-ready. Neither same-type QTE nor a common camera
+move identifies a particular move. An independently supported transition
+into the player's preparation can corroborate the candidate. An accepted
+move name or genuinely linked spend settles identity; contradictory
+evidence cancels the candidate. Do not declare release, damage, shield,
+energy spend, or a KO from the response animation. If both controls respond
+or no slot can be resolved, keep the name unknown.
+
+**Reference, not a live detector.** Around 1:06.2 in
+`Moondrop-2026-12-08_10-29-10-Nj0sgR.mp4`, Brutal Swing is enlarged and
+lower while Dragon Pulse is smaller and partially filled. The controls
+then disappear and “Get Ready!” appears by 1:07.2; the later named
+announcement independently confirms Brutal Swing. The slot response is
+brief and the archived fill witness did not retain a usable paired
+sample of it. A bounded high-rate native control sample is a test target,
+not evidence that the app already sees this. Test both-ready and
+same-type alternatives, symmetric ripples, hidden or obscured buttons,
+and attempted taps with no preparation before promoting this rule.
+
+Independent offline controls: in the [October 23 Moondrop recording review](../verification/2026-10-23-charge-video-99fe41cb.md),
+the right-hand Dragon Pulse disk and its own label enlarge around 1:09.1
+while Brutal Swing's label stays at its baseline. The selected control
+briefly returns toward normal size within the same transition. Around
+1:26.1 the left-hand Brutal Swing disk and label show the mirror pattern
+despite overlapping white touches. Around 1:36.2–1:36.7 there are rings
+with no native disks or move labels. Treat brief recovery as part of one
+possible episode, not proof that the candidate failed or that a second use
+occurred. A [one-clip sampling check](../verification/2026-10-23-charge-button-growth.md)
+shows why requiring two enlarged frames can miss brief responses; it is
+not a cross-match accuracy estimate. These are manually reviewed test
+windows, not an implemented live detector or confirmation from ring shape.
 
 **MOVE-04a — Continuous Fast Moves in completed Replay (presentation only).**
 Once a timed use identifies a Fast Move and its duration, Replay assumes the same
@@ -2223,3 +2319,44 @@ native WIN. Missing cry is not proof of concession. A witnessed release,
 finishing damage/faint, timeout, or connection conflict defeats this review.
 Treat the 18:46 Camerupt versus Ninetales fade as distinct from the reviewed
 Forretress camera cut. Neither classification manufactures a release or KO.
+
+### Defensive switch suggestion (HUD only)
+
+A pressure warning uses the currently compatible opponent move types; many
+exclamation marks are not proof the opponent carries or can currently throw
+those moves. If a distinct player bench Pokémon is supported by the roster,
+named losses, and a fresh player ball count, the HUD may highlight it only
+when it lowers worst-case incoming type effectiveness without increasing
+any listed threat. Missing or conflicting roster, count, identity, or play
+visibility means no hint. Keep the existing energy estimate visible.
+
+Availability here is deliberately conservative and is not an observed
+switch dial. A known unchanged opening can be eligible once combat and the
+bench are established. After a player appearance change, a late initial
+identity, or a faint/replacement cue, require 60 seconds of observed visible
+battlefield time, ignoring camera gaps, before suggesting again. This exceeds
+the documented 45-second GO Battle League switch clock
+([Precious Paths update](https://pokemongo.com/news/go-battle-league-precious-paths)).
+Exclude positively identified non-GBL modes and conflicting mode evidence.
+If the fresh count is missing, a bounded request may wake only the existing
+player ball reader; it cannot turn stale or historical frames into a current
+count. The colored cell belongs to Overdex’s HUD. Project bench order
+from the source-timed Team Select cards; exclude the active Pokémon and
+confirmed named faints. A saved team cannot establish physical order.
+If only identity is supported, recommend by name without a positional
+highlight. A delayed identity recheck cannot reorder the party. This does
+not declare which native coordinates are tappable or cover a native evidence
+crop. The visual cross-check compares both native bench sprites from one
+retained frame against earlier templates from independently CP-identified
+owned cards in the same match. When both references exist, the advice can
+request one additional bounded pair snapshot per player appearance; it
+does not submit extra CP reads. It checks both one-to-one assignments. Both
+cards must be good matches and the winning pair must be clearly better.
+Flat, obscured, mixed-frame, stale and weak inputs are not counterexamples.
+A strong reversal flags the cards for review and leaves the HUD suggestion
+by name only, without changing Team Order. One supported frame is not grounds
+to revise the rule. The horizontal chooser uses its own layout and is not
+sampled by the vertical bench witness.
+
+No automatic
+action, damage calculation, or Timeline testimony follows from the hint.

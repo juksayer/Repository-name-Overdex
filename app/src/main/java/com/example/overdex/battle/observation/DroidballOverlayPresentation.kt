@@ -72,6 +72,13 @@ object DroidballOverlayPresentation {
     private val _opponentEnergyHud = MutableStateFlow(OpponentEnergyHud())
     internal val opponentEnergyHud = _opponentEnergyHud.asStateFlow()
     private var energyForecastMatchId: String? = null
+    private val _saferSwitchHint = MutableStateFlow<com.example.overdex.battle.forecast.SaferSwitchHint?>(null)
+    internal val saferSwitchHint = _saferSwitchHint.asStateFlow()
+
+    @Synchronized internal fun setSaferSwitchHint(matchId: String, hint: com.example.overdex.battle.forecast.SaferSwitchHint?) {
+        if (energyForecastMatchId == matchId) _saferSwitchHint.value = hint
+    }
+
     private val _finishingCredit = MutableStateFlow<HudFinishingCredit?>(null)
     internal val finishingCredit = _finishingCredit.asStateFlow()
 
@@ -89,6 +96,7 @@ object DroidballOverlayPresentation {
 
     @Synchronized fun beginEnergyForecast(matchId: String) {
         energyForecastMatchId = matchId
+        _saferSwitchHint.value = null
         _finishingCredit.value = null
         _opponentEnergyHud.value = OpponentEnergyHud()
         _trainerReportedFaints.value = emptySet()
@@ -549,6 +557,7 @@ object DroidballOverlayPresentation {
     fun reset() {
         _chargeTextProtected.value = false
         energyForecastMatchId = null
+        _saferSwitchHint.value = null
         lastAutomaticallyOpenedMatchId = null
         matchStartRequestedHud = false
         _panelAllowed.value = false

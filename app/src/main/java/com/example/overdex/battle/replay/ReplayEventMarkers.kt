@@ -26,6 +26,8 @@ data class ReplayEventMarker(
     val bestGuess: ReplayFinishingGuess? = null,
     val trainerCause: ReplayTrainerCorrection? = null,
     val supportingArticleIds: List<String> = emptyList(),
+    /** Battlefield caption for this already-admitted Replay event. */
+    val lifecycleAnnouncement: String? = null,
 ) {
     internal val initiatingSide: String? get() = when (kind) {
         ReplayEventMarkerKind.MATCH_START -> null
@@ -180,6 +182,11 @@ internal object ReplayEventMarkers {
         // The lead's first recognition is an identity, not a switch into battle.
         appearances.drop(1).map { appearance ->
             val afterKo = knockouts.any { it.side == side && it.replacementAtNanos == appearance.atNanos }
+            val source = appearance.articleId?.let(articlesById::get)
+            val archivedEntrance = source?.sourceId == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" ||
+                (source?.sourceId == "ANNOUNCEMENT_WITNESS" &&
+                    (source.payload as? com.example.overdex.battle.archive.ArchivedRawText)?.value
+                        ?.trim()?.startsWith("Go,", ignoreCase = true) == true)
             ReplayEventMarker(
                 id = "entry:$side:${appearance.atNanos}",
                 kind = ReplayEventMarkerKind.ACTIVE_CHANGE,
@@ -187,7 +194,12 @@ internal object ReplayEventMarkers {
                 side = side,
                 // An entry without a known faint cannot establish why the previous actor left.
                 label = "${if (afterKo) "Send in" else "Active change"} → ${BattleSpeciesDisplay.name(appearance.speciesName)}",
-                sourceAtNanos = appearance.articleId?.let(articlesById::get)?.monotonicTimeNanos ?: appearance.atNanos,
+                lifecycleAnnouncement = if (afterKo || archivedEntrance) {
+                    "Go, ${BattleSpeciesDisplay.name(appearance.speciesName)}!"
+                } else {
+                    "${BattleSpeciesDisplay.name(appearance.speciesName)} is now active!"
+                },
+                sourceAtNanos = source?.monotonicTimeNanos ?: appearance.atNanos,
                 sourceArticleIds = (listOfNotNull(appearance.articleId) + appearance.evidenceArticleIds).distinct(),
             )
         }

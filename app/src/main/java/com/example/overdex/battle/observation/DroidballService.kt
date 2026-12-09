@@ -709,7 +709,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         HpCropLookback.Source(streamId, it.observationAttemptStartedAtNanos, imgWidth, imgHeight)
                     }
                     fun retainOwnedCrops(wallTime: Long, hud: AnchorRegion?, statusBarBottom: Int) {
-                        if (hpRows == null || hpSource == null || hpMatch == null || visualStreamId != streamId ||
+                        if (hpRows == null || hpSource == null || visualStreamId != streamId ||
                             fieldViewModel.droidballSession.value !== captureSession ||
                             hpMatch.observationAttemptStartedAtNanos != hpSource.attempt ||
                             !captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) return
@@ -1386,8 +1386,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             overlayPanelVisible = DroidballOverlayPresentation.panelAllowed.value && DroidballOverlayPresentation.expanded.value &&
                 com.example.overdex.ui.components.battleOverlayPanelAvailable(displayMode, DroidballOverlayPresentation.setupHidden.value)
             overlayAnchoredToBattleHud = overlayPanelVisible &&
-                battleOverlayDisplayMode(DroidballOverlayPresentation.mode.value, DroidballOverlayPresentation.battleBadgeSeen.value) in
-                    setOf(DroidballOverlayMode.BATTLE_HUD, DroidballOverlayMode.BATTLE_LIVE)
+                displayMode in setOf(DroidballOverlayMode.BATTLE_HUD, DroidballOverlayMode.BATTLE_LIVE)
             val bounds = displayBounds()
             if (overlayAnchoredToBattleHud) {
                 params.width = WindowManager.LayoutParams.WRAP_CONTENT
@@ -1395,9 +1394,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 applyBattleHudWindowPosition(view, params, bounds, windowScreenOffsetY = screenOffsetBefore)
             } else if (overlayPanelVisible) {
                 params.width = FieldBattleMenuGeometry.widthPx(bounds.width())
-                params.height = FieldBattleMenuGeometry.heightPx(bounds.height())
-                params.x = FieldBattleMenuGeometry.leftPx(bounds.width())
-                params.y = FieldBattleMenuGeometry.windowTopPx(bounds.height(), screenOffsetBefore)
+                params.height = FieldBattleMenuGeometry.heightPx(bounds.height(), displayMode)
+                params.x = FieldBattleMenuGeometry.leftPx(bounds.width(), displayMode)
+                params.y = FieldBattleMenuGeometry.windowTopPx(bounds.height(), screenOffsetBefore, displayMode)
             } else {
                 params.width = WindowManager.LayoutParams.WRAP_CONTENT
                 params.height = WindowManager.LayoutParams.WRAP_CONTENT
@@ -1471,8 +1470,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val bounds = displayBounds()
         val windowScreenOffsetY = overlayWindowScreenOffsetY(view, params)
         val current = draggedBattleHudLayout
-        val x = ((current?.windowX ?: params.x) + deltaX.toInt()).coerceIn(0, (bounds.width() - view.width).coerceAtLeast(0))
-        val top = current?.windowY?.let { BattleHudOverlayGeometry.windowTopForSavedSeam(it, bounds.width()) } ?: params.y
+        val untrimmed = battleHudBox.value
+        val x = ((current?.windowX ?: untrimmed.left) + deltaX.toInt()).coerceIn(0, (bounds.width() - view.width).coerceAtLeast(0))
+        val top = current?.windowY?.let { BattleHudOverlayGeometry.windowTopForSavedSeam(it, bounds.width()) }
+            ?: (untrimmed.top - windowScreenOffsetY)
         val minY = BattleHudOverlayGeometry.minimumEditableWindowTopPx(windowScreenOffsetY)
         val y = (top + deltaY.toInt()).coerceIn(minY, (bounds.height() - view.height).coerceAtLeast(minY))
         draggedBattleHudLayout = BattleHudLayout(windowX = x,
@@ -1533,8 +1534,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     ) {
         val box = resolveHudBox(bounds, layout, windowScreenOffsetY)
         battleHudBox.value = box
-        params.x = box.left
-        params.y = box.top - windowScreenOffsetY
+        val fieldBox = BattleHudOverlayGeometry.fieldWindowBox(box, windowScreenOffsetY)
+        params.x = fieldBox.left
+        params.y = fieldBox.top - windowScreenOffsetY
     }
 
     private fun resolveHudBox(bounds: android.graphics.Rect, layout: BattleHudLayout, screenOffsetY: Int):
@@ -1633,17 +1635,20 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val view = overlayView ?: return
         val params = overlayParams ?: return
         val bounds = displayBounds()
+        val displayMode = battleOverlayDisplayMode(
+            DroidballOverlayPresentation.mode.value, DroidballOverlayPresentation.battleBadgeSeen.value,
+        )
         val width = if (overlayPanelVisible) FieldBattleMenuGeometry.widthPx(bounds.width())
             else WindowManager.LayoutParams.WRAP_CONTENT
-        val height = if (overlayPanelVisible) FieldBattleMenuGeometry.heightPx(bounds.height())
+        val height = if (overlayPanelVisible) FieldBattleMenuGeometry.heightPx(bounds.height(), displayMode)
             else WindowManager.LayoutParams.WRAP_CONTENT
         // The wide menu is fixed to the native party-card reference. Keep the
         // collapsed body's edge dock separate so opening/closing never saves a
         // new body position or changes the user's battle HUD calibration.
-        val x = if (overlayPanelVisible) FieldBattleMenuGeometry.leftPx(bounds.width())
+        val x = if (overlayPanelVisible) FieldBattleMenuGeometry.leftPx(bounds.width(), displayMode)
             else freeOverlayX ?: params.x
         val y = if (overlayPanelVisible) FieldBattleMenuGeometry.windowTopPx(
-            bounds.height(), overlayWindowScreenOffsetY(view, params))
+            bounds.height(), overlayWindowScreenOffsetY(view, params), displayMode)
             else (freeOverlayY ?: params.y).coerceIn(0, (bounds.height() - view.height.coerceAtLeast(1)).coerceAtLeast(0))
         if (params.x != x || params.y != y || params.width != width || params.height != height) {
             params.width = width

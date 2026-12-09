@@ -352,7 +352,8 @@ data class PlayerBenchHpMeasured(
     val speciesId: Int,
     val ownedPokemonId: String,
     val cp: Int,
-    val filledFraction: Float
+    val filledFraction: Float,
+    val spriteFingerprint: String? = null,
 ) : TestimonyPayload
 
 /** A stable count read from the player's purpose-specific Poké Ball badge crop. */

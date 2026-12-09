@@ -20,6 +20,20 @@ class BattleHudOverlayGeometryTest {
             BattleHudOverlayGeometry.defaultPanelBox(2160, 4800, 864, calibration, 6f))
     }
 
+    @Test fun `field window shifts one physical pixel without changing its saved anchor or size`() {
+        val geometry = BattleHudOverlayGeometry
+        for (scale in listOf(1, 2)) {
+            val anchor = geometry.defaultPanelBox(
+                1080 * scale, 2400 * scale, 432 * scale, BattleCalibration(), 3f * scale,
+            )
+            val actual = geometry.fieldWindowBox(anchor, 26 * scale)
+            assertEquals(anchor.copy(left = anchor.left - 1, top = anchor.top - 1), actual)
+            assertEquals(actual, geometry.fieldWindowBox(anchor, 26 * scale))
+        }
+        val atInset = BattleHudOverlayGeometry.PanelBox(0, 26, 300, 200)
+        assertEquals(atInset, geometry.fieldWindowBox(atInset, 26))
+    }
+
     @Test fun `full list leaves a cramped stock dock for a protected clear band`() {
         val calibration = BattleCalibration()
         val box = BattleHudOverlayGeometry.defaultFullListBox(1080, 2400, 432, calibration, 3f)

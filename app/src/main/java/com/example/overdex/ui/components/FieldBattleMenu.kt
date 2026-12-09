@@ -24,13 +24,19 @@ import kotlin.math.roundToInt
 
 /** Physical screenshot coordinates, including system bars, from the Pixel 4 reference. */
 internal object FieldBattleMenuGeometry {
+    fun teamSelectTrimPx(mode: DroidballOverlayMode?): Int =
+        if (mode == DroidballOverlayMode.TEAM_SELECT) 1 else 0
+
     fun widthPx(displayWidth: Int): Int = (displayWidth * 930f / 1080f).roundToInt()
-    fun leftPx(displayWidth: Int): Int = (displayWidth - widthPx(displayWidth)) / 2
-    fun topPx(displayHeight: Int): Int = (displayHeight * 1001f / 2280f).roundToInt()
+    fun leftPx(displayWidth: Int, mode: DroidballOverlayMode? = null): Int =
+        ((displayWidth - widthPx(displayWidth)) / 2 - teamSelectTrimPx(mode)).coerceAtLeast(0)
+    fun topPx(displayHeight: Int, mode: DroidballOverlayMode? = null): Int =
+        ((displayHeight * 1001f / 2280f).roundToInt() - teamSelectTrimPx(mode)).coerceAtLeast(0)
     fun bottomPx(displayHeight: Int): Int = (displayHeight * 1485f / 2280f).roundToInt()
-    fun heightPx(displayHeight: Int): Int = bottomPx(displayHeight) - topPx(displayHeight)
-    fun windowTopPx(displayHeight: Int, windowScreenOffsetY: Int): Int =
-        topPx(displayHeight) - windowScreenOffsetY
+    fun heightPx(displayHeight: Int, mode: DroidballOverlayMode? = null): Int =
+        bottomPx(displayHeight) - topPx(displayHeight, mode)
+    fun windowTopPx(displayHeight: Int, windowScreenOffsetY: Int, mode: DroidballOverlayMode? = null): Int =
+        topPx(displayHeight, mode) - windowScreenOffsetY
 }
 
 // Sampled from the opaque interior of GO's Team Select card, rather than the shaded scene.

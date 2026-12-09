@@ -665,8 +665,12 @@ private fun ReadyReplayContent(
     )
     val replayPreferences = remember(context) { context.getSharedPreferences("match_replay", Context.MODE_PRIVATE) }
     val battlefieldKey = replayArenaPreferenceKey(replayArchive.matchId)
-    var battlefieldPreference by remember(replayPreferences, battlefieldKey) {
-        mutableStateOf(replayArenaPreference(replayPreferences.getString(battlefieldKey, null)))
+    val battlefieldReview = remember(replayArchive.matchId) {
+        ReplayBattlefieldCatalog.reviewFor(replayArchive.matchId)
+    }
+    val battlefieldWitnessed = battlefieldReview != null
+    var battlefieldPreference by remember(replayPreferences, battlefieldKey, battlefieldWitnessed) {
+        mutableStateOf(replayArenaPreference(replayPreferences.getString(battlefieldKey, null), battlefieldWitnessed))
     }
     var eventBlipsEnabled by remember(replayPreferences) {
         mutableStateOf(replayPreferences.getBoolean("event_blips_enabled", false))
@@ -919,9 +923,9 @@ private fun ReadyReplayContent(
                     replayPreferences.edit().putBoolean("attack_sfx_enabled", attackSfxEnabled).apply()
                 }),
             ReplayLcdAction("battlefield", "Battlefield: ${battlefieldPreference.label}", run = {
-                val next = nextReplayArenaPreference(battlefieldPreference)
+                val next = nextReplayArenaPreference(battlefieldPreference, battlefieldWitnessed)
                 battlefieldPreference = next
-                replayPreferences.edit().putString(battlefieldKey, next.storedValue).apply()
+                replayPreferences.edit().putString(battlefieldKey, next.valueForMatch(battlefieldWitnessed)).apply()
             }),
             ReplayLcdAction("restart", "Restart Replay", run = {
                 cursor = playbackStart
@@ -1195,6 +1199,8 @@ private fun ReadyReplayContent(
                             }
                             ReplayLcdSection.Legend -> ReplayMarkerLegend()
                             ReplayLcdSection.Details -> {
+                                ReplayLcdText("Recorded battlefield: " +
+                                    (battlefieldReview?.battlefield?.label ?: "Not observed"))
                                 scene.countdownFrame?.let { ReplayLcdText(it.lcdLabel) }
                                 ReplayLcdText("Estimated energy", heading = true)
                                 ReplayLcdText("Player ${energyLedger(scene.playerEnergy)}")
@@ -1245,8 +1251,8 @@ private fun ReadyReplayContent(
         }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        val arena = remember(replayArchive, battlefieldPreference) {
-            resolveReplayArena(replayArchive, battlefieldPreference)
+        val arena = remember(replayArchive, battlefieldPreference, battlefieldReview) {
+            resolveReplayArena(replayArchive, battlefieldPreference, battlefieldReview)
         }
         ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena)
     }
@@ -1440,17 +1446,22 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         modifier = Modifier.align(Alignment.Center).offset(y = (-76).dp),
                     )
                 }
-                scene.announcement?.takeIf { scene.outcome == null && scene.trainerConcession == null }?.let { announcement ->
-                    Text(announcement, color = Color.White, fontSize = 12.sp,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
-                            .background(Color(0xCC233545), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp))
-                }
                 val concession = scene.trainerConcession ?: scene.reviewedConcession ?: scene.likelyConcession
                     ?: ReplayCorrectionSide.PLAYER.takeIf { scene.inferredPlayerConcession }
                 val recordedResult = scene.outcome?.let(::replayOutcomeLabel)
                 val resultLabel = concession?.concessionLabel ?: recordedResult
+                val lifecycle = scene.lifecycleAnnouncement?.takeUnless { concession != null }
+                val charge = scene.announcement?.takeUnless {
+                    resultLabel != null || lifecycle?.lineSequence()?.any { line -> line == it } == true
+                }
+                listOfNotNull(lifecycle, charge).joinToString("\n").takeIf(String::isNotEmpty)?.let { announcement ->
+                    Text(announcement, color = Color.White, fontSize = 12.sp,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .padding(bottom = if (resultLabel == null) 12.dp else 60.dp)
+                            .background(Color(0xCC233545), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp))
+                }
                 resultLabel?.let { label ->
                     Box(
                         modifier = Modifier

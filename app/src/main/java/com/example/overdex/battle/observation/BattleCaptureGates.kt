@@ -480,6 +480,10 @@ class InactiveBenchSnapshotGate(
     @Synchronized fun acceptsFrame(cropName: String, at: Long): Boolean =
         !ended && at >= attemptFrom && assignments.accepts(cropName, at)
     fun captured(@Suppress("UNUSED_PARAMETER") cropName: String) = Unit
+    @Synchronized internal fun requestSpritePair(at: Long) {
+        val name = BattleCropContracts.playerInactiveSpritePair.cropName
+        if (!ended && at >= attemptFrom && !assignments.enabled(name)) assignments.request(setOf(name), at)
+    }
     private fun initialize(at: Long) {
         if (initialized || ended || at < attemptFrom || at > now()) return
         initialized = true; requestSnapshot(at)
@@ -515,8 +519,13 @@ class InactiveBenchSnapshotGate(
                         BattleCropContracts.playerInactiveUpperHpBar.cropName else BattleCropContracts.playerInactiveLowerHpBar.cropName, at)
                     is PlayerBenchHpMeasured -> measured(if (payload.screenSlot == 0)
                         BattleCropContracts.playerInactiveUpperHpBar.cropName else BattleCropContracts.playerInactiveLowerHpBar.cropName, at)
-                    is PlayerInactiveSpeciesSpriteFingerprintMeasured -> measured(if (payload.slot == 0)
-                        BattleCropContracts.playerInactiveUpperSpeciesSprite.cropName else BattleCropContracts.playerInactiveLowerSpeciesSprite.cropName, at)
+                    is PlayerInactiveSpeciesSpriteFingerprintMeasured -> {
+                        if (article.sourceId.id == PersistedPlayerBenchSpritePairWitness.SOURCE_ID) {
+                            // The paired witness emits both only after both were measured on the same crop.
+                            if (payload.slot == 1) measured(BattleCropContracts.playerInactiveSpritePair.cropName, at)
+                        } else measured(if (payload.slot == 0) BattleCropContracts.playerInactiveUpperSpeciesSprite.cropName
+                            else BattleCropContracts.playerInactiveLowerSpeciesSprite.cropName, at)
+                    }
                     else -> Unit
                 }
             }

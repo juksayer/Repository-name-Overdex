@@ -142,8 +142,13 @@ class Match(
         )
     }
 
+    private val saferSwitchPresentation = LiveSaferSwitchPresentation(pokemonKnowledge)
+    @Volatile internal var refreshBenchPairForSwitchAdvice: ((Long) -> Unit)? = null
+    @Volatile internal var refreshPlayerCountForSwitchAdvice: (() -> Unit)? = null
+
     internal fun observeForecastBattlefield(at: Long, bothBarsVisible: Boolean) {
         opponentEnergyForecast.observeBattlefield(at, bothBarsVisible)
+        saferSwitchPresentation.battlefield(at, bothBarsVisible)
     }
     // Fast Move sound analysis now follows the shared PCM stream independently.
     private val fastMoveUseInference = FastMoveUseInference(onRebuild = rebuildCounter("fast_move"), faintHistoryCache = faintHistoryCache)
@@ -653,11 +658,22 @@ class Match(
                     else -> Unit
                 }
                 opponentEnergyForecast.observe(article)
+                saferSwitchPresentation.observe(article)
             }
         }
         matchScope.launch {
             while (!speciesChecks.isStopped()) {
                 DroidballOverlayPresentation.setOpponentEnergyHud(matchId, opponentEnergyForecast.hudSnapshot(System.nanoTime()))
+                val hint = if (recordedEnd == null && !DroidballOverlayPresentation.chargeTextProtected.value &&
+                    ActivePokemonSide.entries.none { speciesChecks.needsNativeBadge(it) })
+                    saferSwitchPresentation.hint(
+                        System.nanoTime(), DroidballOverlayPresentation.activeOpponentMovePossibilities.value,
+                        refreshBenchPair = { at -> refreshBenchPairForSwitchAdvice?.invoke(at) },
+                    ) {
+                        refreshPlayerCountForSwitchAdvice?.invoke()
+                    }
+                else null
+                DroidballOverlayPresentation.setSaferSwitchHint(matchId, hint)
                 kotlinx.coroutines.delay(250)
             }
         }

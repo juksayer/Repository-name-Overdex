@@ -185,6 +185,9 @@ object BattleCropContracts {
     )
     // The inactive-card territory is bisected horizontally. Upper and lower
     // witnesses receive separate artifacts and never inspect the other card.
+    val playerInactiveSpritePair = BattleCropContract(
+        "PlayerInactiveSpritePairCrop", BattleRegionId.PLAYER_INACTIVE_POKEMON
+    )
     val playerInactiveUpperSpeciesSprite = BattleCropContract(
         "PlayerInactiveUpperSpeciesSpriteCrop", BattleRegionId.PLAYER_INACTIVE_POKEMON,
         areaInRegion = CropAreaInRegion(y = 0f, height = 0.5f)
@@ -372,6 +375,11 @@ object BattleWitnessContracts {
     )
     val chargedImpactAnnouncementCapture = announcementCropCapture.copy(
         witnessId = "CHARGED_IMPACT_ANNOUNCEMENT_CAPTURE",
+    )
+    val playerInactiveSpritePairCapture = BattleWitnessContract(
+        witnessId = "PLAYER_INACTIVE_SPRITE_PAIR_CAPTURE",
+        crop = BattleCropContracts.playerInactiveSpritePair,
+        testimonyType = CropCaptured::class
     )
     val playerInactiveUpperSpeciesSpriteCapture = BattleWitnessContract(
         witnessId = "PLAYER_INACTIVE_UPPER_SPECIES_SPRITE_CAPTURE",

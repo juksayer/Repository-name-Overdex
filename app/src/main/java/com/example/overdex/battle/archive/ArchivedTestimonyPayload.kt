@@ -318,7 +318,8 @@ data class ArchivedPlayerBenchHpMeasured(
     val speciesId: Int,
     val ownedPokemonId: String,
     val cp: Int,
-    val filledFraction: Float
+    val filledFraction: Float,
+    val spriteFingerprint: String? = null,
 ) : ArchivedTestimonyPayload
 
 @Serializable

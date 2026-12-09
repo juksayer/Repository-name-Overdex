@@ -73,6 +73,65 @@ class PersistedPlayerInactiveSpeciesSpriteWitness(
     }
 }
 
+/** Splits one retained native bench capture; two half-crops from different frames are never paired. */
+internal class PersistedPlayerBenchSpritePairWitness(
+    private val store: FileCropArtifactStore,
+    private val acceptsFrame: (String, Long) -> Boolean,
+) : Observer {
+    override val observerId = ObserverId(SOURCE_ID, ObserverSource.SCREEN_CAPTURE)
+    override val name = "Player Bench Sprite Pair"
+    private var scope: CoroutineScope? = null
+
+    override fun start(match: Match) {
+        if (scope != null) return
+        scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { worker ->
+            worker.launch {
+                match.articles.collect { article ->
+                    val crop = article.payload as? CropCaptured ?: return@collect
+                    val name = crop.cropProvenance.cropName
+                    if (name != BattleCropContracts.playerInactiveSpritePair.cropName) return@collect
+                    val at = article.monotonicTimeNanos ?: return@collect
+                    if (!acceptsFrame(name, at)) return@collect
+                    val bitmap = store.loadVerifiedPng(crop.artifact, crop.cropProvenance) ?: return@collect
+                    val samples = try { measurePair(bitmap.width, bitmap.height, bitmap::getPixel) }
+                        finally { bitmap.recycle() }
+                    if (samples == null || !acceptsFrame(name, at)) return@collect
+                    samples.forEachIndexed { slot, sample ->
+                        match.custody.submitTestimony(
+                            sourceId = SourceId(SOURCE_ID),
+                            payload = PlayerInactiveSpeciesSpriteFingerprintMeasured(
+                                slot, sample.fingerprint, sample.left, sample.top, sample.right, sample.bottom
+                            ),
+                            timestamp = article.perceivedAt,
+                            confidence = null,
+                            evidenceReferences = listOf(article.id.value),
+                            monotonicTimeNanos = at,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun stop() { scope?.cancel("Bench sprite pair stopped"); scope = null }
+
+    companion object {
+        const val SOURCE_ID = "PLAYER_BENCH_SPRITE_PAIR_WITNESS"
+
+        internal fun measurePair(width: Int, height: Int, pixelAt: (Int, Int) -> Int): List<SpriteFingerprintSample>? {
+            val middle = height / 2
+            return (0..1).map { slot ->
+                val top = if (slot == 0) 0 else middle
+                val size = if (slot == 0) middle else height - middle
+                val read: (Int, Int) -> Int = { x, y -> pixelAt(x, top + y) }
+                PlayerBenchCardHpMeasurer.measure(width, size, read) ?: return null
+                val sample = PlayerInactiveSpriteFingerprinter.measure(width, size, read) ?: return null
+                sample.copy(top = sample.top + top, bottom = sample.bottom + top)
+            }
+        }
+    }
+}
+
 internal data class SpriteFingerprintSample(
     val fingerprint: String,
     val left: Int,
@@ -84,7 +143,7 @@ internal data class SpriteFingerprintSample(
 /**
  * Samples the sprite portion of each 160×160 inactive card, excluding the CP
  * label above and HP bar below. Its 8×8 luminance hash is a measurement for a
- * future appearance-reference matcher, never a species assertion on its own.
+ * reference comparison, never a species assertion on its own.
  */
 internal object PlayerInactiveSpriteFingerprinter {
     private const val REFERENCE_WIDTH = 160f
@@ -117,9 +176,12 @@ internal object PlayerInactiveSpriteFingerprinter {
                 add(luminance(pixelAt(x, y)))
             }
         }
+        // Empty/obscured fields would otherwise collapse to the same all-ones hash.
+        if (samples.max() - samples.min() < 16) return null
         val mean = samples.average()
         var bits = 0UL
         samples.forEachIndexed { index, value -> if (value >= mean) bits = bits or (1UL shl index) }
+        if (bits.countOneBits() !in 4..60) return null
         return SpriteFingerprintSample(bits.toString(16).padStart(16, '0'), left, slotTop, right, bottom)
     }
 

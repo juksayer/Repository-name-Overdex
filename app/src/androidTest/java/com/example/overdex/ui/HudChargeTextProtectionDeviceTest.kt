@@ -77,6 +77,38 @@ class HudChargeTextProtectionDeviceTest {
                 compose.onNodeWithTag("move-text:$name", useUnmergedTree = true).assertIsDisplayed()
             }
             assertAllMovesVisible(moves)
+            val switch = compose.onNodeWithText("Top · Safer switch: Turtonator", useUnmergedTree = true)
+            val nameOnly = compose.onNodeWithTag("safer-switch-name", useUnmergedTree = true)
+            val recommendedCard = compose.onNodeWithTag("recommended-player-bench", useUnmergedTree = true)
+            switch.assertDoesNotExist()
+            compose.runOnUiThread {
+                p.setSaferSwitchHint("docked-test", com.example.overdex.battle.forecast.SaferSwitchHint(
+                    "Sneasel", "Turtonator", 776, emptyList()))
+            }
+            nameOnly.assertIsDisplayed()
+            recommendedCard.assertDoesNotExist()
+            assertAllMovesVisible(moves)
+            compose.runOnUiThread {
+                p.setSaferSwitchHint("docked-test", com.example.overdex.battle.forecast.SaferSwitchHint(
+                    "Sneasel", "Turtonator", 776, emptyList(), cardConflict = true))
+            }
+            compose.onNodeWithText("Safer switch: Turtonator · check cards", useUnmergedTree = true)
+                .assertIsDisplayed()
+            recommendedCard.assertDoesNotExist()
+            assertAllMovesVisible(moves)
+            compose.runOnUiThread {
+                p.setSaferSwitchHint("docked-test", com.example.overdex.battle.forecast.SaferSwitchHint("Sneasel", "Turtonator", 776, listOf(
+                    com.example.overdex.battle.forecast.SaferSwitchCell("Turtonator", 776),
+                    com.example.overdex.battle.forecast.SaferSwitchCell("Camerupt", 323))))
+            }
+            switch.assertIsDisplayed()
+            recommendedCard.assertIsDisplayed()
+            compose.onNodeWithText("Bottom · Camerupt", useUnmergedTree = true).assertIsDisplayed()
+            nameOnly.assertDoesNotExist()
+            compose.onNodeWithTag("player-bench", useUnmergedTree = true).assertIsDisplayed()
+            assertAllMovesVisible(moves)
+            compose.runOnUiThread { p.setSaferSwitchHint("docked-test", null) }
+            switch.assertDoesNotExist()
             compose.runOnUiThread {
                 p.recordOpponentFastMove(FastMoveIdentified(ActivePokemonSide.OPPONENT, "Sneasel",
                     "Snarl", 1_500_000_000L, null, 0, "EFFECTIVENESS_TEXT"))

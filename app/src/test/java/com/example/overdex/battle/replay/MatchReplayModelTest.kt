@@ -350,6 +350,30 @@ class MatchReplayModelTest {
         assertEquals(null, model.sceneAt(19).opponent?.faintedAtNanos)
     }
 
+    @Test fun `replay announces projected handoffs and evidence backed faints at their marker time`() {
+        val second = 1_000_000_000L
+        val model = MatchReplayModel(MatchArchive(matchId = "match", articles = listOf(
+            article("lead", "PLAYER", "Turtonator", 776, second),
+            article("camerupt", "PLAYER", "Camerupt", 323, 5 * second),
+            article("repeat", "PLAYER", "Camerupt", 323, 8 * second),
+            timed("faint", ArchivedActivePokemonFaintedWitnessed(
+                "PLAYER", "Camerupt", 323, "POKE_BALLS"), 10 * second),
+            article("gourgeist", "PLAYER", "Gourgeist", 711, 14 * second),
+        )))
+
+        val handoff = model.eventMarkers.first { it.kind == ReplayEventMarkerKind.ACTIVE_CHANGE }
+        assertTrue(handoff.sourceArticleIds.contains("camerupt"))
+        assertEquals(null, model.sceneAt(handoff.atNanos - 1).lifecycleAnnouncement)
+        assertEquals("Camerupt is now active!", model.sceneAt(handoff.atNanos).lifecycleAnnouncement)
+        assertEquals(null, model.sceneAt(8 * second).lifecycleAnnouncement)
+        val faint = model.eventMarkers.single { it.kind == ReplayEventMarkerKind.FAINT }
+        assertTrue(faint.sourceArticleIds.contains("faint"))
+        assertEquals("Camerupt fainted!", model.sceneAt(faint.atNanos).lifecycleAnnouncement)
+        val replacement = model.eventMarkers.last { it.kind == ReplayEventMarkerKind.ACTIVE_CHANGE }
+        assertEquals("Go, Gourgeist!", model.sceneAt(replacement.atNanos).lifecycleAnnouncement)
+        assertEquals("Camerupt is now active!", model.sceneAt(handoff.atNanos).lifecycleAnnouncement)
+    }
+
     @Test fun `repeated faint evidence keeps first KO time and never affects mirror opponent`() {
         val archive = MatchArchive(matchId = "mirror", articles = listOf(
             article("player", "PLAYER", "Sneasel", 215, 10),

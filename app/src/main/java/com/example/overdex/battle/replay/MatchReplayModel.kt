@@ -1525,7 +1525,8 @@ class MatchReplayModel(
                         ?: (knockout.sourceArticleIds + fallback?.sourceArticleIds.orEmpty()).distinct(),
                     finishingAttribution = association,
                     lastWitnessedAttack = fallback,
-                    bestGuess = guess)))
+                    bestGuess = guess,
+                    lifecycleAnnouncement = "${BattleSpeciesDisplay.name(knockout.speciesName)} fainted!")))
             }
             finishingFastMoveAssociations.filter { (it.basis in ReplayLastOpponentFastFinish.bases || it.basis == ReplayMissingTickFinish.BASIS) &&
                 presentedKnockouts.none { ko -> ko.side == it.recipientSide && ko.appearanceAtNanos == it.recipientAppearanceAtNanos }
@@ -1533,7 +1534,8 @@ class MatchReplayModel(
                 add(faintMarker(null, link, ReplayEventMarker("recovered-faint:${link.recipientSide}:${link.recipientAppearanceAtNanos}",
                     ReplayEventMarkerKind.FAINT, link.faintSourceAtNanos, link.recipientSide,
                     "Faint · ${link.recipientSpeciesName} · ${link.creditLabel()} · inferred",
-                    sourceAtNanos = link.faintSourceAtNanos, sourceArticleIds = link.evidenceArticleIds, finishingAttribution = link)))
+                    sourceAtNanos = link.faintSourceAtNanos, sourceArticleIds = link.evidenceArticleIds, finishingAttribution = link,
+                    lifecycleAnnouncement = "${BattleSpeciesDisplay.name(link.recipientSpeciesName)} fainted!")))
             }
             finishingChargeAssociations.filter { it.basis in setOf(ReplayFinishingEvidence.INCOMING_WHOLE_CRY, ReplayFinishingEvidence.INCOMING_CRY, ReplayTerminalAudioAssociation.BASIS, ReplayTerminalAudioAssociation.ANNOUNCED, ReplayTerminalAudioAssociation.ANNOUNCED_PARTIAL, ReplayImpactFinish.BASIS, ReplaySoundMatchedBanner.BASIS) &&
                 presentedKnockouts.none { ko -> ko.side == it.recipientSide && ko.appearanceAtNanos == it.recipientAppearanceAtNanos }
@@ -1543,7 +1545,8 @@ class MatchReplayModel(
                     "Faint · ${BattleSpeciesDisplay.name(link.recipientSpeciesName)} · ${link.creditLabel()}" +
                         if (link.basis == ReplayTerminalAudioAssociation.BASIS) " · audio reconstruction" else "",
                     sourceAtNanos = link.faintSourceAtNanos, sourceArticleIds = link.evidenceArticleIds,
-                    finishingAttribution = link)))
+                    finishingAttribution = link,
+                    lifecycleAnnouncement = "${BattleSpeciesDisplay.name(link.recipientSpeciesName)} fainted!")))
             }
             addAll(ReplayUnnamedOpponentFaints.markers(battleArchive, this).map { marker ->
                 // An unnamed zero-HP marker already proves this was the last
@@ -1618,6 +1621,51 @@ class MatchReplayModel(
             .distinctBy { it.id }
             .sortedWith(compareBy<ReplayEventMarker> { it.atNanos }.thenBy { it.kind.ordinal }
                 .thenBy { it.side.orEmpty() }.thenBy { it.id })
+    }
+
+    private val lifecycleAnnouncements by lazy {
+        val lifecycle = eventMarkers.filter { it.lifecycleAnnouncement != null }
+        val claimed = lifecycle.filter { it.kind == ReplayEventMarkerKind.ACTIVE_CHANGE }
+            .flatMapTo(hashSetOf()) { it.sourceArticleIds }
+        val recordedEntries = replayArticles.mapNotNull { article ->
+            val entry = article.payload as? ArchivedActivePokemonSpeciesWitnessed ?: return@mapNotNull null
+            val at = article.monotonicTimeNanos ?: return@mapNotNull null
+            if (article.sourceId != "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" || article.articleId in claimed ||
+                (matchEndNanos != null && at > matchEndNanos)
+            ) return@mapNotNull null
+            ReplayLifecycleCue(at, entry.side, "Go, ${BattleSpeciesDisplay.name(entry.speciesName)}!")
+        }
+        val reconstructedOpening = listOf(playerIdentityTrack, opponentIdentityTrack).mapNotNull { track ->
+            val lead = track.appearances().firstOrNull() ?: return@mapNotNull null
+            val article = lead.articleId?.let(replayArticlesById::get) ?: return@mapNotNull null
+            val text = (article.payload as? ArchivedRawText)?.value ?: return@mapNotNull null
+            val at = article.monotonicTimeNanos ?: return@mapNotNull null
+            if (article.sourceId != "ANNOUNCEMENT_WITNESS" || !ENTRY_PATTERN.matches(text.trim()) ||
+                (matchEndNanos != null && at > matchEndNanos)
+            ) return@mapNotNull null
+            ReplayLifecycleCue(at, lead.side, "Go, ${BattleSpeciesDisplay.name(lead.speciesName)}!")
+        }
+        (recordedEntries + reconstructedOpening + lifecycle.map {
+            ReplayLifecycleCue(it.atNanos, it.side, requireNotNull(it.lifecycleAnnouncement))
+        }).sortedBy { it.atNanos }
+    }
+
+    private fun lifecycleAnnouncementAt(cursor: Long): String? {
+        val cues = lifecycleAnnouncements
+        var low = 0
+        var high = cues.size
+        while (low < high) {
+            val middle = (low + high) ushr 1
+            if (cues[middle].atNanos <= cursor) low = middle + 1 else high = middle
+        }
+        // One current moment per side. If a faint and send-in share a frame,
+        // retain both; a later send-in otherwise replaces the outgoing caption.
+        return cues.subList(0, low).asReversed()
+            .takeWhile { cursor - it.atNanos < 2_500_000_000L }
+            .groupBy { it.side }
+            .values.flatMap { side -> side.takeWhile { it.atNanos == side.first().atNanos }.asReversed() }
+            .map { it.text }.distinct()
+            .joinToString("\n").ifEmpty { null }
     }
 
     fun hapticEventsBetween(fromExclusiveNanos: Long, toInclusiveNanos: Long): List<ReplayHapticEvent> {
@@ -1903,6 +1951,7 @@ class MatchReplayModel(
                     if (monotonicTimeNanos < it.announcementAtNanos) "$name charging…"
                     else "$name used ${it.moveName}!"
                 },
+            lifecycleAnnouncement = lifecycleAnnouncementAt(monotonicTimeNanos),
             latestEvidenceLabel = latest?.payload?.let(::payloadLabel) ?: "Awaiting first timed evidence",
             playerHp = player?.let { replayHpAt("PLAYER", it, monotonicTimeNanos) },
             opponentHp = opponent?.let { replayHpAt("OPPONENT", it, monotonicTimeNanos) },
@@ -4217,6 +4266,8 @@ data class ReplayIdentityObservation(
     val ocrMatchBasis: String? = null,
 )
 
+private data class ReplayLifecycleCue(val atNanos: Long, val side: String?, val text: String)
+
 data class ReplayScene(
     /** The fixed replay coordinate system: PLAYER is left; OPPONENT is right. */
     val player: ReplayCombatant?,
@@ -4264,6 +4315,7 @@ data class ReplayScene(
     val heldPlayerSprite: ReplayCombatant? = null,
     val heldOpponentSprite: ReplayCombatant? = null,
     val combatEnded: Boolean = false,
+    val lifecycleAnnouncement: String? = null,
 )
 
 data class ReplayFastMoveAction(

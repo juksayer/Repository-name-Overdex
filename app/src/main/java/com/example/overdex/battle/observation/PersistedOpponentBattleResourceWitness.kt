@@ -134,7 +134,8 @@ class PersistedPlayerPokeBallWitness(
                 match.articles.collect { article ->
                     confirmation.observeLifecycle(article)
                     val captured = article.payload as? CropCaptured ?: return@collect
-                    if (captured.cropProvenance.cropName != BattleCropContracts.playerPokeBalls.cropName) return@collect
+                    if (captured.cropProvenance.cropName != BattleCropContracts.playerPokeBalls.cropName ||
+                        article.sourceId.id == com.example.overdex.battle.archive.PlayerSwitchBallReservation.LOOKBACK) return@collect
                     val at = article.monotonicTimeNanos ?: return@collect
                     val bitmap = artifactStore.loadVerifiedPng(captured.artifact, captured.cropProvenance)
                     if (bitmap == null) {

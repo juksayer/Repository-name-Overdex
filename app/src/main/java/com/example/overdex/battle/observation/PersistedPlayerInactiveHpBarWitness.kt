@@ -63,7 +63,8 @@ class PersistedPlayerInactiveHpBarWitness(
                                 at - first.at !in 1..1_000_000_000L || !acceptsFrame(crop.cropName, first.at)) return@collect
                             evidence.addAll(listOf(first.cropId, owner.id.value))
                             PlayerBenchHpMeasured(slot, member.slot, member.speciesName, member.speciesId,
-                                card.ownedPokemonId, cp, reading.filledFraction)
+                                card.ownedPokemonId, cp, reading.filledFraction,
+                                PlayerInactiveSpriteFingerprinter.measure(bitmap)?.fingerprint)
                         } else {
                             // A real card was seen, but its roster owner is unresolved.
                             previous = null
