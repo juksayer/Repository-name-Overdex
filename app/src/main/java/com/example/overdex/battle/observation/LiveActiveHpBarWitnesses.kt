@@ -125,6 +125,7 @@ internal class LiveActiveHpBarWitness(
     private val chargedImpactHpRegion: AnchorRegion = com.example.overdex.data.BattleCalibration().chargedImpactHpRegion,
     private val onBattlefieldReturn: (Long) -> Unit = {},
     private val onPlayerGradeVisualHint: (Long) -> Unit = {},
+    private val onReceivingPromptVisualHint: (Long) -> Unit = {},
     private val onCompleteColorCaptured: (com.example.overdex.battle.custody.CompleteHpBarObserved, Long) -> Unit = { _, _ -> },
 ) : Observer {
     override val observerId = ObserverId("ACTIVE_HP_BARS_FRAME_WITNESS", ObserverSource.SCREEN_CAPTURE)
@@ -220,7 +221,7 @@ internal class LiveActiveHpBarWitness(
         )
         lastPublishedAt[side] = at
         match.hpObservationDiagnostics.onSubmission(side, at, System.nanoTime(), ordinaryPath)
-        match.custody.submitTestimony(
+        val receipt = match.custody.submitTestimony(
             sourceId = if (phaseCueIds == null) sources.getValue(side) else SourceId(ChargedImpactHpSource.id(side)),
             payload = ActiveHpBarMeasured(
                 side, measurement.left, measurement.top, measurement.right, measurement.bottom,
@@ -232,6 +233,8 @@ internal class LiveActiveHpBarWitness(
             evidenceReferences = phaseCueIds.orEmpty(),
             monotonicTimeNanos = at,
         )
+        if (phaseCueIds == null && fillColor != null && match.liveFaintEvidenceEnabled())
+            match.previewLiveFaintEvidence(match.acceptedLiveEvidenceArticle(receipt))
         val hub = if (side == ActivePokemonSide.PLAYER) playerFrameHub else opponentFrameHub
         hub.publish(LiveActiveHpBarSample(measurement, appearance, recipientVisual,
             frame.capturedAtWallTimeMillis, at, frame.bitmap.width, frame.bitmap.height,
@@ -288,25 +291,56 @@ internal class LiveActiveHpBarWitness(
             frame.canObserve(PlayerQteGradeAttention.bounds(bitmap.width, bitmap.height)) &&
             PlayerQteGradeAttention.matches(bitmap.width, bitmap.height, bitmap::getPixel) &&
             chargedImpactWatch.prepareFromVisualGrade(at)) onPlayerGradeVisualHint(at)
+        checkReceivingPrompt(match, frame)
         checkChargedImpactFrame(match, frame)
         checkRecipientFrame(frame)
     }
 
+    private fun checkReceivingPrompt(match: Match, frame: CapturedVisualFrame) {
+        val bitmap = frame.bitmap
+        val at = frame.capturedAtMonotonicTimeNanos
+        if (!chargedImpactWatch.mayProbeReceivingPrompt(bitmap.width, bitmap.height, at)) return
+        val bounds = ReceivingShieldPromptAttention.bounds(bitmap.width, bitmap.height)
+        val region = AnchorRegion(bounds.left.toFloat() / bitmap.width, bounds.top.toFloat() / bitmap.height,
+            (bounds.right - bounds.left).toFloat() / bitmap.width, (bounds.bottom - bounds.top).toFloat() / bitmap.height)
+        if (!frame.canObserve(bounds) || !SpeciesCaptureVisibility.canRead(region, frame.overlayRegion) ||
+            !ReceivingShieldPromptAttention.matches(bitmap.width, bitmap.height, bitmap::getPixel)) return
+        synchronized(stateLock) {
+            if (ended || !isEnabled() || activeMatch !== match ||
+                !chargedImpactWatch.prepareFromReceivingPromptPixels(at)) return
+            recipientWatch.prepare(at)
+            departureChecks.prepare(at)
+            match.custody.submitTestimony(chargePreparationDiagnosticSource,
+                RawTestimony("stage=EARLY_VISUAL_PREPARATION kind=RECEIVING_SHIELD_PROMPT " +
+                    chargedImpactWatch.preparationDescription()), frame.capturedAtWallTimeMillis, null, emptyList(), at)
+        }
+        onReceivingPromptVisualHint(at)
+    }
+
     private fun recordComplete(match: Match, frame: CapturedVisualFrame, side: ActivePokemonSide,
-        sample: CompleteHpBarSample, generation: Long, cueIds: List<String> = emptyList()) =
+        sample: CompleteHpBarSample, generation: Long, cueIds: List<String> = emptyList(), chargedCamera: Boolean = false) {
+        val width = frame.bitmap.width
+        val height = frame.bitmap.height
+        val box = sample.bounds
+        val visuallyClear = !chargedCamera || SpeciesCaptureVisibility.canRead(AnchorRegion(
+            box.left.toFloat() / width, box.top.toFloat() / height,
+            (box.right - box.left).toFloat() / width, (box.bottom - box.top).toFloat() / height), frame.overlayRegion)
         recordComplete(match, frame.capturedAtWallTimeMillis, frame.capturedAtMonotonicTimeNanos,
-            frame.bitmap.width, frame.bitmap.height, frame.publication?.sequenceNumber, side, sample, generation, cueIds)
+            width, height, frame.publication?.sequenceNumber, side, sample, generation, cueIds,
+            chargedCamera = chargedCamera, visuallyClear = visuallyClear)
+    }
 
     private fun recordComplete(match: Match, wallTime: Long, at: Long, width: Int, height: Int,
         sequence: Long?, side: ActivePokemonSide, sample: CompleteHpBarSample, generation: Long,
-        cueIds: List<String>, buffered: Boolean = false) = synchronized(stateLock) {
+        cueIds: List<String>, buffered: Boolean = false, chargedCamera: Boolean = false,
+        visuallyClear: Boolean = true) = synchronized(stateLock) {
         if (ended || !isEnabled() || completeTrack.generation(side) != generation) return@synchronized
-        val change = completeTrack.accept(side, sample, at, generation)
-        val path = if (cueIds.isEmpty()) "COMPLETE" else "CHARGED_IMPACT"
+        val change = completeTrack.accept(side, sample, at, generation, trackUnresolvedDamage = chargedCamera && visuallyClear)
+        val path = if (chargedCamera) "CHARGED_IMPACT" else "COMPLETE"
         match.finalHitRecording?.recordHp(wallTime, at, sequence, side, lastAppearanceAt[side],
             if (buffered) "${path}_BUFFERED" else path,
             change?.status ?: sample.hpSample?.fillColor?.name ?: "GEOMETRY_ONLY", sample.hpSample, sample)
-        if (side == ActivePokemonSide.OPPONENT && cueIds.isEmpty()) {
+        if (side == ActivePokemonSide.OPPONENT && !chargedCamera) {
             completeTrack.settledSample(side, at)?.takeIf { it === sample }?.let { match.observeSettledOpponentHp(it, at) }
         }
         if (change == null) return@synchronized
@@ -315,12 +349,15 @@ internal class LiveActiveHpBarWitness(
                 width, height, sample.interiorColumns, sample.liveColumns,
                 sample.damageColumns, change.status, change.candidateSince, lastAppearanceAt[side],
                 sample.railBrightness, sample.backgroundBrightness,
-                sample.backgroundMaskedColumns, sample.unmaskedUncertainColumns)
+                sample.backgroundMaskedColumns, sample.unmaskedUncertainColumns,
+                sample.coherentDamage.takeIf { chargedCamera && visuallyClear && change.status == "UNRESOLVED_COLOR" })
         val receipt = match.custody.submitTestimony(SourceId("COMPLETE_${side.name}_HP_BAR_FRAME_WITNESS"), payload,
             wallTime, sample.confidence, cueIds, at)
         // Scheduling only; the accepted testimony still follows the normal
         // ledger path with its original source time and independent evidence.
         if (!buffered) {
+            if (!chargedCamera && change.status == "LIVE_COLOR" && match.liveFaintEvidenceEnabled())
+                match.previewLiveFaintEvidence(match.acceptedLiveEvidenceArticle(receipt))
             match.finalHitRecording?.considerHpExchange(match, payload, at, receipt.sequenceNumber)
             onCompleteColorCaptured(payload, at)
         }
@@ -454,7 +491,7 @@ internal class LiveActiveHpBarWitness(
         synchronized(stateLock) {
             if (ended || !isEnabled() || !chargedImpactWatch.current(request) ||
                 !chargedImpactWatch.acceptGeometry(request, complete.anchor(), frame.capturedAtMonotonicTimeNanos)) return
-            recordComplete(match, frame, request.side, complete, completeGeneration, request.cueArticleIds)
+            recordComplete(match, frame, request.side, complete, completeGeneration, request.cueArticleIds, chargedCamera = true)
             if (sample == null) return
             // Camera acquisition has its own appearance/phase token. An
             // ordinary locator finishing a real relocation must not invalidate
@@ -502,7 +539,7 @@ internal class LiveActiveHpBarWitness(
             synchronized(stateLock) {
                 if (hpLookback.current(crop) && chargedImpactWatch.canReviewBuffered(request, crop.at)) {
                     recordComplete(match, crop.wallTime, crop.at, source.width, source.height,
-                        null, request.side, sample, generation, request.cueArticleIds, buffered = true)
+                        null, request.side, sample, generation, request.cueArticleIds, buffered = true, chargedCamera = true)
                     impactReviewAttempts = MAX_IMPACT_LOOKBACK_ATTEMPTS
                 }
             }

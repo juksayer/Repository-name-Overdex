@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.rememberScrollState
@@ -64,12 +65,16 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -85,7 +90,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.battle.replay.ReplayEventSource
 import com.example.overdex.battle.replay.ReplayEvidenceRecheck
@@ -96,12 +100,20 @@ import com.example.overdex.battle.replay.ReplayChargedMoveAction
 import com.example.overdex.battle.replay.ReplayChargePose
 import com.example.overdex.battle.replay.ReplayChargePhase
 import com.example.overdex.battle.replay.ReplayScene
+import com.example.overdex.battle.replay.ReplayResultVisualFrame
+import com.example.overdex.battle.replay.ReplayResultVisualPhase
+import com.example.overdex.battle.replay.ReplayResultRewardFrame
+import com.example.overdex.battle.replay.ReplayResultRewardKind
 import com.example.overdex.battle.replay.ReplayCropProgress
 import com.example.overdex.battle.replay.MatchReplayModel
 import com.example.overdex.battle.replay.ReplayCombatant
 import com.example.overdex.battle.replay.ReplayIdentityObservation
 import com.example.overdex.battle.replay.ReplayHpState
 import com.example.overdex.battle.replay.ReplayCombatantEndPose
+import com.example.overdex.battle.replay.ReplayFaintVisualInterval
+import com.example.overdex.battle.replay.ReplaySendInMaterializationFrame
+import com.example.overdex.battle.replay.ReplaySendInMaterializationPhase
+import com.example.overdex.battle.replay.ReplaySendInPose
 import com.example.overdex.battle.replay.ReplayAttackSounds
 import com.example.overdex.battle.replay.replayAttackSoundsBetween
 import com.example.overdex.battle.replay.ReplayTransportSounds
@@ -230,12 +242,20 @@ fun MatchReplayScreen(
         }
     }
     val reviewed = preparation.playableReplay
-    if (reviewed == null) {
-        LockedReplayContent(preparation, ::retry, onBack, onUp, onDown, onLeft, onRight, onA, onB,
+    val preparedArt by androidx.compose.runtime.key(reviewed) {
+        produceState<Map<ReplaySpriteArtKey, ReplaySpriteArt>?>(null) {
+            if (reviewed != null) value = prepareReplaySpriteArt(replayContext, reviewed.model.combatantAppearancesForSprites(),
+                reviewed.model.combatantAlternateFacingsForSprites())
+        }
+    }
+    val art = preparedArt
+    if (reviewed == null || art == null) {
+        val status = if (reviewed == null) preparation else ReplayPreparationState(progress = ReplayCropProgress("LOADING BATTLE SPRITES"))
+        LockedReplayContent(status, ::retry, onBack, onUp, onDown, onLeft, onRight, onA, onB,
             onLcdTap, onLcdDrag, onLcdContentUpdate)
     } else {
         androidx.compose.runtime.key(reviewed) {
-            ReadyReplayContent(archive, reviewed, onBack, onUp, onDown, onA, onB, onLcdTap, onLcdDrag,
+            ReadyReplayContent(archive, reviewed, art, onBack, onUp, onDown, onA, onB, onLcdTap, onLcdDrag,
                 onLcdUpdate, onLcdContentUpdate, resolveSpeciesId, resolveSpeciesTypes, resolveChargedMoveType, preparedArchiveUri,
                 initialCursorNanos, playbackWindow, autoplay, playbackLabel, sharedReplay, onPlaybackComplete,
                 onOpenEditor, allowClipSave, initialPlaybackSpeed, onPlaybackSpeedChange, onLeft, onRight,
@@ -321,6 +341,7 @@ private fun LockedReplayContent(
 private fun ReadyReplayContent(
     archive: MatchArchive,
     reviewed: com.example.overdex.battle.replay.PreparedReplay,
+    baseArt: Map<ReplaySpriteArtKey, ReplaySpriteArt>,
     onBack: () -> Unit,
     onUp: (() -> Unit) -> Unit,
     onDown: (() -> Unit) -> Unit,
@@ -352,15 +373,18 @@ private fun ReadyReplayContent(
     val replayContext = LocalContext.current
     var pairedEvidence by remember(archive) { mutableStateOf<com.example.overdex.battle.replay.PairedReplayEvidence?>(null) }
     val baseModel = reviewed.model
-    val projectedModel by androidx.compose.runtime.key(baseModel, pairedEvidence) {
-        produceState(baseModel) {
+    val (model, preparedArt) = androidx.compose.runtime.key(baseModel, pairedEvidence) {
+        val projection by produceState(baseModel to baseArt) {
             val evidence = pairedEvidence
             if (evidence != null) {
-                value = withContext(Dispatchers.Default) { baseModel.pairedWith(evidence) }
+                val paired = withContext(Dispatchers.Default) { baseModel.pairedWith(evidence) }
+                val art = prepareReplaySpriteArt(replayContext, paired.combatantAppearancesForSprites(),
+                    paired.combatantAlternateFacingsForSprites())
+                value = paired to art
             }
         }
+        projection
     }
-    val model = if (pairedEvidence == null) baseModel else projectedModel
     val archivedCropIdentities = reviewed.identities
     val fastMovesBySpecies = reviewed.fastMoves
     val chargedMovesBySpecies = reviewed.chargedMoves
@@ -466,7 +490,8 @@ private fun ReadyReplayContent(
     }
     val currentAttackSoundEvents by rememberUpdatedState(attackSoundEvents)
     val duration = (playbackEnd - playbackStart).coerceAtLeast(1L)
-    val displayedMatchStart = model.matchStartNanos ?: model.countdown?.goAtNanos
+    val reviewedGo = model.reviewedGoAtNanos?.takeIf { playbackWindow == null }
+    val displayedMatchStart = reviewedGo ?: model.matchStartNanos ?: model.countdown?.goAtNanos
         ?.takeUnless { model.countdown?.timingBasis == com.example.overdex.battle.replay.ReplayCountdownTiming.PRESENTATION_ONLY }
     val matchStartFraction = displayedMatchStart?.takeIf { it in playbackStart..playbackEnd }?.let { matchStartNanos ->
         ((matchStartNanos - playbackStart).toFloat() / duration).coerceIn(0f, 1f)
@@ -1079,7 +1104,7 @@ private fun ReadyReplayContent(
                     ReplayLcdView.Playback -> {
                         playbackLabel?.let { ReplayLcdText(it) }
                         ReplayLcdTimeline(cursor, playbackStart, duration, playing, eventMarkers, matchStartFraction,
-                            ::scrubBy, transportSounds::endScrub)
+                            ::scrubBy, transportSounds::endScrub, reviewedGo)
                         ReplayLcdActionRow(playbackActions, stackControls) { action, modifier ->
                             Action(action, modifier, alignedStart = stackControls)
                         }
@@ -1260,7 +1285,68 @@ private fun ReadyReplayContent(
         val arena = remember(replayArchive, battlefieldPreference, battlefieldReview) {
             resolveReplayArena(replayArchive, battlefieldPreference, battlefieldReview)
         }
-        ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena)
+        ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena, preparedArt = preparedArt)
+    }
+}
+
+@Composable
+private fun ReplaySendInBall(flight: Float, player: Boolean, x: Dp, y: Dp, spriteSize: Dp) {
+    val side = if (player) "Player" else "Opponent"
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$side send-in Poké Ball" }) {
+        val startX = size.width * .92f
+        val endX = size.width * .5f + x.toPx()
+        val startY = size.height * (if (player) .76f else .36f)
+        val endY = size.height * .5f + y.toPx() + spriteSize.toPx() * .31f
+        val lift = 4f * flight * (1f - flight) * size.height * .16f
+        val position = Offset(startX + (endX - startX) * flight, startY + (endY - startY) * flight - lift)
+        val radius = (16f - 8f * flight) * if (player) 1f else .72f
+        rotate(flight * 540f, position) { drawReplayPokeBall(position, radius.dp.toPx()) }
+    }
+}
+
+@Composable
+private fun ReplaySendInLight(frame: ReplaySendInMaterializationFrame, player: Boolean, x: Dp, groundY: Dp, sprite: Dp) {
+    val side = if (player) "Player" else "Opponent"
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$side send-in light" }) {
+        val foot = Offset(center.x + x.toPx(), center.y + groundY.toPx())
+        val height = sprite.toPx()
+        val blue = Color(0xFF63CEFF)
+        when (frame.phase) {
+            ReplaySendInMaterializationPhase.UPPER_ORB -> {
+                val orb = foot - Offset(0f, height * .95f)
+                val radius = height * (.08f + .26f * frame.progress)
+                drawCircle(Brush.radialGradient(listOf(Color.White, blue.copy(alpha = .55f),
+                    blue.copy(alpha = 0f)), orb, radius), radius, orb)
+                drawCircle(Color(0xFFF1FBFF), radius * .57f, orb)
+            }
+            ReplaySendInMaterializationPhase.BODY_HALO -> {
+                val origin = foot - Offset(0f, height * .24f)
+                val radius = height * (.24f + .24f * frame.progress)
+                drawCircle(Brush.radialGradient(
+                    0f to Color(0xFFDDF6FF).copy(alpha = .77f),
+                    .58f to blue.copy(alpha = .60f),
+                    .82f to Color(0xFF498BFF).copy(alpha = .50f),
+                    1f to blue.copy(alpha = 0f), center = origin, radius = radius,
+                ), radius, origin)
+                drawCircle(blue.copy(alpha = .52f), radius * .76f, origin, style = Stroke(height * .014f))
+            }
+            ReplaySendInMaterializationPhase.FEET_BLOOM -> {
+                val origin = foot - Offset(0f, height * .09f)
+                val radius = height * (if (player) .68f else .58f) *
+                    (1f - frame.progress) * (.24f + .76f * frame.bloomGrowth)
+                if (radius <= 0f) return@Canvas
+                drawCircle(Brush.radialGradient(listOf(Color.White, Color(0xFFDDF6FF).copy(alpha = .82f),
+                    blue.copy(alpha = 0f)), origin, radius), radius, origin)
+                for (ray in 0 until 8) {
+                    rotate(ray * 45f + 15f, origin) {
+                        drawLine(Color(0xFFEBFAFF).copy(alpha = .58f * (1f - frame.progress)),
+                            origin, origin - Offset(0f, radius * if (ray % 2 == 0) 1.25f else .98f),
+                            strokeWidth = radius * .06f, cap = StrokeCap.Round)
+                    }
+                }
+                drawCircle(Color(0xFFF3FCFF), radius * .65f, origin)
+            }
+        }
     }
 }
 
@@ -1268,7 +1354,8 @@ private fun ReadyReplayContent(
 internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Context,
                                speciesTypes: Map<String, List<PokemonType>> = emptyMap(),
                                playerTypeReference: String? = null,
-                               arena: ReplayArenaChoice? = null) {
+                               arena: ReplayArenaChoice? = null,
+                               preparedArt: Map<ReplaySpriteArtKey, ReplaySpriteArt> = emptyMap()) {
     Box(Modifier.fillMaxSize()) {
         Box(
             Modifier
@@ -1278,7 +1365,16 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 .border(1.dp, TerminalGreen),
             contentAlignment = Alignment.Center
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize()) {
+            val result = scene.resultTransition
+            val concession = scene.trainerConcession ?: scene.reviewedConcession ?: scene.likelyConcession
+                ?: ReplayCorrectionSide.PLAYER.takeIf { scene.inferredPlayerConcession }
+            if (result != null && result.phase != ReplayResultVisualPhase.FADING) {
+                ReplayResultVisual(result, scene, arena, concession)
+                return@Box
+            }
+            BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+                val fieldWidth = maxWidth
+                val fieldHeight = maxHeight
                 // Shared centers for fighter slots, ground marks, and attack endpoints.
                 val viewport = arena?.let { ReplayArenaViewport(maxWidth.value, maxHeight.value, it) }
                 val travelHalfWidth = viewport?.let { -it.playerX.dp } ?: maxWidth * .18f
@@ -1290,16 +1386,23 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val opponentSpriteSize = spriteSize * (.90f * .925f)
                 val healthBarWidth = maxWidth * .33f
                 val shieldSize = replayProtectShieldSize(spriteSize, maxHeight)
-                if (arena != null) ReplayArenaBackdrop(arena, Modifier.fillMaxSize())
-                else ReplayArenaGround(Modifier.fillMaxSize(), maxWidth, maxHeight, travelHalfWidth, playerSpriteSize, opponentSpriteSize)
                 val playerArtworkCombatant = scene.player ?: scene.heldPlayerSprite
-                val opponentArtworkCombatant = scene.opponent ?: scene.heldOpponentSprite
-                var playerArt by remember(playerArtworkCombatant?.speciesId, playerArtworkCombatant?.speciesName) {
+                val opponentArtworkCombatant = scene.opponentArtworkCombatant
+                val opponentArtworkMatchesState = scene.opponentArtworkMatchesState
+                val playerDrawsBack = !scene.playerFacesCamera
+                val playerPreparedArt = playerArtworkCombatant.spriteArtKey(back = playerDrawsBack)?.let(preparedArt::get)
+                val opponentPreparedArt = opponentArtworkCombatant.spriteArtKey(back = false)?.let(preparedArt::get)
+                var playerDecodedBack by remember(playerArtworkCombatant?.speciesId, playerArtworkCombatant?.speciesName) {
                     mutableStateOf<ReplaySpriteVisibleBounds?>(null)
                 }
-                var opponentArt by remember(opponentArtworkCombatant?.speciesId, opponentArtworkCombatant?.speciesName) {
+                var playerDecodedFront by remember(playerArtworkCombatant?.speciesId, playerArtworkCombatant?.speciesName) {
                     mutableStateOf<ReplaySpriteVisibleBounds?>(null)
                 }
+                var opponentDecodedArt by remember(opponentArtworkCombatant?.speciesId, opponentArtworkCombatant?.speciesName) {
+                    mutableStateOf<ReplaySpriteVisibleBounds?>(null)
+                }
+                val playerArt = playerPreparedArt?.bounds ?: if (playerDrawsBack) playerDecodedBack else playerDecodedFront
+                val opponentArt = opponentPreparedArt?.bounds ?: opponentDecodedArt
                 val opponentFrontFraction = opponentArt?.let { art ->
                     val leadingEdge = if (opponentArtworkCombatant?.speciesId == 776) 1f - art.right else art.left
                     // A small inset overlaps the facing silhouette instead of targeting
@@ -1307,8 +1410,13 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                     leadingEdge + (art.right - art.left) * .10f
                 } ?: .22f
                 // Position the sprite by the visible foot, not the padding of its image node.
+                val playerBaseArt = if (playerDrawsBack) playerArt else {
+                    playerArtworkCombatant.spriteArtKey(back = true)?.let(preparedArt::get)?.bounds ?: playerDecodedBack
+                }
+                val playerBaseBottom = playerBaseArt?.bottom ?: .87f
+                val playerFootCorrection = playerSpriteSize * (playerBaseBottom - (playerArt?.bottom ?: .87f))
                 val playerCenterY = viewport?.let {
-                    it.playerGroundY.dp - playerSpriteSize * ((playerArt?.bottom ?: .87f) - .5f)
+                    it.playerGroundY.dp - playerSpriteSize * (playerBaseBottom - .5f)
                 } ?: 24.dp
                 val opponentCenterY = viewport?.let {
                     it.opponentGroundY.dp - opponentSpriteSize * ((opponentArt?.bottom ?: .87f) - .5f)
@@ -1321,80 +1429,151 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                     // can float above short, wide art.
                     art.top + (art.bottom - art.top) * .45f - .5f
                 } ?: -.12f)
-                // Keep the far combatant behind the attack plane and the player's
-                // rear-facing sprite in front. Opponent-side glyphs remain visible
-                // over its forward shoulder without painting over the player.
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(Modifier.weight(1f))
-                    ReplayCombatantSlot(
-                        combatant = opponentArtworkCombatant,
-                        cursorNanos = cursor,
-                        hp = scene.opponentHp,
-                        context = context,
-                        useBackSprite = false,
-                        fastAction = scene.fastMoveActions.lastOrNull { scene.opponent != null && it.performerOnField && it.side == "OPPONENT" },
-                        chargedAction = scene.chargedMoveActions.lastOrNull { scene.opponent != null && it.performerOnField && it.side == "OPPONENT" },
-                        qteMilestone = scene.qteMilestone.takeIf { scene.opponent != null && scene.qteMilestoneSide == "OPPONENT" },
-                        statChanges = scene.statChanges.filter { scene.opponent != null && it.side == "OPPONENT" },
-                        spriteSize = opponentSpriteSize,
-                        onVisibleArt = { opponentArt = it },
-                        hpMaxWidth = healthBarWidth,
-                        modifier = Modifier.weight(1f).offset(x = -opponentSlotInset),
-                        arenaSpriteY = opponentCenterY.takeIf { viewport != null },
-                    )
+                val camera = scene.chargeCamera?.poseAt(cursor)
+                val archivedFinish = scene.chargeFinishingVisual
+                val nativeImpact = archivedFinish?.contactAtNanos?.let { at ->
+                    (cursor - at).takeIf { it in 0 until 220_000_000L }?.let { it / 220_000_000f }
                 }
-                // Within the space between sprites, the near shield covers the projectile.
-                Box(Modifier.fillMaxSize()) {
-                    scene.protectShield?.let { shield ->
-                        val playerDefends = shield.defendingSide == "PLAYER"
-                        val x = shieldCenterX(playerDefends, travelHalfWidth, playerSpriteSize, opponentForwardX)
-                        ProtectShieldGraphic(shield, Modifier.align(Alignment.Center)
-                            .zIndex(if (playerDefends) 1f else 0f)
-                            .offset(x, if (playerDefends) playerCenterY else opponentForwardY)
-                            .graphicsLayer {
-                                translationY = if (playerDefends) playerBaselinePixels else 0f
-                            }.size(shieldSize))
-                    }
-                    scene.fastMoveActions.forEach { action ->
-                        FastMoveReplayIndicator(action, travelHalfWidth, opponentForwardX, opponentForwardY,
-                            Modifier.align(Alignment.Center), playerCenterY = playerCenterY,
-                            playerBaselinePixels = playerBaselinePixels)
-                    }
-                    scene.chargedMoveActions.forEach { action ->
-                        val visible = if (action.side == "OPPONENT" && cursor < action.announcementAtNanos &&
-                            !(action.hitsProtectShield && action.phase == ReplayChargePhase.STRIKING))
-                            action.copy(moveName = null, type = null) else action
-                        ChargedMoveReplayIndicator(visible, travelHalfWidth, playerSpriteSize,
-                            opponentForwardX, opponentForwardY, Modifier.align(Alignment.Center),
-                            playerCenterY = playerCenterY, playerBaselinePixels = playerBaselinePixels)
-                    }
+                val nativeDeparture = archivedFinish?.departureVisual?.let {
+                    (it.startedAtNanos until it.clearedAtNanos).takeIf { frames -> cursor in frames }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).align(Alignment.Center),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ReplayCombatantSlot(
-                        combatant = playerArtworkCombatant,
-                        cursorNanos = cursor,
-                        hp = scene.playerHp,
-                        context = context,
-                        useBackSprite = true,
-                        fastAction = scene.fastMoveActions.lastOrNull { scene.player != null && it.performerOnField && it.side == "PLAYER" },
-                        chargedAction = scene.chargedMoveActions.lastOrNull { scene.player != null && it.performerOnField && it.side == "PLAYER" },
-                        qteMilestone = scene.qteMilestone.takeIf { scene.player != null && scene.qteMilestoneSide == "PLAYER" },
-                        statChanges = scene.statChanges.filter { scene.player != null && it.side == "PLAYER" },
-                        spriteSize = playerSpriteSize,
-                        hpMaxWidth = healthBarWidth,
-                        modifier = Modifier.weight(1f).offset(x = playerSlotInset),
-                        onVisibleArt = { playerArt = it },
-                        arenaSpriteY = playerCenterY.takeIf { viewport != null },
-                    )
-                    Box(Modifier.weight(1f))
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    camera?.let { pose ->
+                        scaleX = pose.scale
+                        scaleY = pose.scale
+                        translationX = pose.horizontalTranslation(size.width)
+                        translationY = pose.verticalTranslation(size.height)
+                    }
+                }) {
+                    if (arena != null) ReplayArenaBackdrop(arena, Modifier.fillMaxSize())
+                    else ReplayArenaGround(Modifier.fillMaxSize(), fieldWidth, fieldHeight, travelHalfWidth,
+                        playerSpriteSize, opponentSpriteSize)
+                    val opponentLight = scene.opponentSendInMaterialization
+                    val playerLight = scene.playerSendInMaterialization
+                    val opponentGround = viewport?.opponentGroundY?.dp ?: opponentSpriteSize * .37f
+                    val playerGround = viewport?.playerGroundY?.dp ?: (24.dp + playerSpriteSize * .37f)
+                    opponentLight?.takeUnless { it.phase == ReplaySendInMaterializationPhase.FEET_BLOOM }?.let {
+                        ReplaySendInLight(it, false, opponentX, opponentGround, opponentSpriteSize)
+                    }
+                    playerLight?.takeUnless { it.phase == ReplaySendInMaterializationPhase.FEET_BLOOM }?.let {
+                        ReplaySendInLight(it, true, -travelHalfWidth, playerGround, playerSpriteSize)
+                    }
+                    // Keep the far combatant behind the attack plane and the near
+                    // combatant in front through both views. Opponent-side glyphs remain visible
+                    // over its forward shoulder without painting over the player.
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(Modifier.weight(1f))
+                        ReplayCombatantSlot(
+                            combatant = opponentArtworkCombatant,
+                            cursorNanos = cursor,
+                            hp = scene.opponentHp.takeIf { opponentArtworkMatchesState },
+                            context = context,
+                            useBackSprite = false,
+                            fastAction = scene.fastMoveActions.lastOrNull { opponentArtworkMatchesState && scene.opponent != null && it.performerOnField && it.side == "OPPONENT" },
+                            chargedAction = scene.chargedMoveActions.lastOrNull { opponentArtworkMatchesState && scene.opponent != null && it.performerOnField && it.side == "OPPONENT" },
+                            qteMilestone = scene.qteMilestone.takeIf { opponentArtworkMatchesState && scene.opponent != null && scene.qteMilestoneSide == "OPPONENT" },
+                            statChanges = scene.statChanges.filter { opponentArtworkMatchesState && scene.opponent != null && it.side == "OPPONENT" },
+                            spriteSize = opponentSpriteSize,
+                            onVisibleArt = { opponentDecodedArt = it },
+                            hpMaxWidth = healthBarWidth,
+                            modifier = Modifier.weight(1f).offset(x = -opponentSlotInset),
+                            arenaSpriteY = opponentCenterY.takeIf { viewport != null },
+                            faintVisualInterval = scene.opponentFaintVisualInterval.takeIf { opponentArtworkMatchesState },
+                            sendInPose = scene.opponentSwitchArtwork?.pose,
+                            reviewedFastMoveBodyProgress = scene.reviewedFastMoveBodyProgress["OPPONENT"].takeIf { opponentArtworkMatchesState },
+                            preparedArt = opponentPreparedArt,
+                            drawBody = scene.opponentBodyInFrame,
+                        )
+                    }
+                    opponentLight?.takeIf { it.phase == ReplaySendInMaterializationPhase.FEET_BLOOM }?.let {
+                        ReplaySendInLight(it, false, opponentX, opponentGround, opponentSpriteSize)
+                    }
+                    if (archivedFinish?.recipientSide == "OPPONENT") {
+                        nativeImpact?.let { ReplayChargeContactEffect(it, opponentX, opponentCenterY, opponentSpriteSize,
+                            receiver = "Opponent") }
+                        nativeDeparture?.let { ReplayFaintDepartureBurst(cursor, it, opponentX, opponentGround,
+                            opponentSpriteSize, participant = "Opponent") }
+                    }
+                    // Within the space between sprites, the near shield covers the projectile.
+                    Box(Modifier.fillMaxSize()) {
+                        scene.protectShield?.takeIf { opponentArtworkMatchesState || it.defendingSide == "PLAYER" }?.let { shield ->
+                            val playerDefends = shield.defendingSide == "PLAYER"
+                            val x = shieldCenterX(playerDefends, travelHalfWidth, playerSpriteSize, opponentForwardX)
+                            ProtectShieldGraphic(shield, Modifier.align(Alignment.Center)
+                                .zIndex(if (playerDefends) 1f else 0f)
+                                .offset(x, if (playerDefends) playerCenterY else opponentForwardY)
+                                .graphicsLayer {
+                                    translationY = if (playerDefends) playerBaselinePixels else 0f
+                                }.size(shieldSize))
+                        }
+                        scene.fastMoveArtworkActions.forEach { action ->
+                            if (!opponentArtworkMatchesState && action.side == "OPPONENT") return@forEach
+                            FastMoveReplayIndicator(action, travelHalfWidth, opponentForwardX, opponentForwardY,
+                                Modifier.align(Alignment.Center), playerCenterY = playerCenterY,
+                                playerBaselinePixels = playerBaselinePixels)
+                        }
+                        scene.playerSendInPose?.ballProgress?.let { flight ->
+                            ReplaySendInBall(flight, true, -travelHalfWidth, playerCenterY, playerSpriteSize)
+                        }
+                        scene.opponentSwitchArtwork?.pose?.ballProgress?.let { flight ->
+                            ReplaySendInBall(flight, false, opponentX, opponentCenterY, opponentSpriteSize)
+                        }
+                        scene.chargedMoveActions.forEach { action ->
+                            if (!opponentArtworkMatchesState && action.side == "OPPONENT") return@forEach
+                            val visible = if (action.side == "OPPONENT" && cursor < action.announcementAtNanos &&
+                                !(action.hitsProtectShield && action.phase == ReplayChargePhase.STRIKING))
+                                action.copy(moveName = null, type = null) else action
+                            ChargedMoveReplayIndicator(visible, travelHalfWidth, playerSpriteSize,
+                                opponentForwardX, opponentForwardY, Modifier.align(Alignment.Center),
+                                playerCenterY = playerCenterY, playerBaselinePixels = playerBaselinePixels)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp).align(Alignment.Center),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ReplayCombatantSlot(
+                            combatant = playerArtworkCombatant,
+                            cursorNanos = cursor,
+                            hp = scene.playerHp.takeIf { scene.playerSendInPose == null },
+                            context = context,
+                            useBackSprite = true,
+                            fastAction = scene.fastMoveActions.lastOrNull { scene.player != null && it.performerOnField && it.side == "PLAYER" },
+                            chargedAction = scene.chargedMoveActions.lastOrNull { scene.player != null && it.performerOnField && it.side == "PLAYER" },
+                            qteMilestone = scene.qteMilestone.takeIf { scene.player != null && scene.qteMilestoneSide == "PLAYER" },
+                            statChanges = scene.statChanges.filter { scene.player != null && it.side == "PLAYER" },
+                            spriteSize = playerSpriteSize,
+                            hpMaxWidth = healthBarWidth,
+                            modifier = Modifier.weight(1f).offset(x = playerSlotInset),
+                            onVisibleArt = { if (playerDrawsBack) playerDecodedBack = it else playerDecodedFront = it },
+                            arenaSpriteY = playerCenterY.takeIf { viewport != null },
+                            faintVisualInterval = scene.playerFaintVisualInterval,
+                            sendInPose = scene.playerSendInPose,
+                            reviewedFastMoveBodyProgress = scene.reviewedFastMoveBodyProgress["PLAYER"],
+                            preparedArt = playerPreparedArt,
+                            drawBackSprite = playerDrawsBack,
+                            footCorrection = playerFootCorrection,
+                            drawBody = scene.playerBodyInFrame,
+                        )
+                        Box(Modifier.weight(1f))
+                    }
+                    playerLight?.takeIf { it.phase == ReplaySendInMaterializationPhase.FEET_BLOOM }?.let {
+                        ReplaySendInLight(it, true, -travelHalfWidth, playerGround, playerSpriteSize)
+                    }
+                    (scene.playerChargeImpactProgress ?: nativeImpact.takeIf { archivedFinish?.recipientSide == "PLAYER" })
+                        ?.let { progress ->
+                        ReplayChargeContactEffect(progress, -travelHalfWidth, playerCenterY, playerSpriteSize)
+                    }
+                    (scene.playerFaintBurst ?: nativeDeparture.takeIf { archivedFinish?.recipientSide == "PLAYER" })
+                        ?.let { interval ->
+                        ReplayFaintDepartureBurst(cursor, interval, -travelHalfWidth,
+                            playerCenterY + playerSpriteSize * (playerBaseBottom - .5f), playerSpriteSize)
+                    }
                 }
                 Row(
                     Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 18.dp),
@@ -1404,11 +1583,13 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         speciesTypes[name?.uppercase()?.filter(Char::isLetterOrDigit)].orEmpty()
                     ReplayResourceBadge(scene.playerResources, "Player", scene.playerEnergy,
                         types = typesFor(playerTypeReference ?: scene.player?.speciesName ?: scene.heldPlayerSprite?.speciesName))
-                    ReplayResourceBadge(scene.opponentResources, "Opponent", scene.opponentEnergy, mirrored = true,
-                        types = typesFor(scene.opponent?.speciesName ?: scene.heldOpponentSprite?.speciesName))
+                    ReplayResourceBadge(scene.opponentResources, "Opponent",
+                        scene.opponentEnergy.takeIf { opponentArtworkMatchesState }, mirrored = true,
+                        types = typesFor(opponentArtworkCombatant?.speciesName))
                 }
-                if (scene.player != null && !scene.player.isFainted && !scene.combatEnded && scene.outcome == null && scene.trainerConcession == null &&
-                    scene.decisionTimer == null && scene.chargedMoveActions.isEmpty()) {
+                if (scene.player != null && scene.playerSendInPose == null && !scene.player.isFainted && !scene.combatEnded && scene.outcome == null && scene.trainerConcession == null &&
+                    scene.decisionTimer == null && scene.chargedMoveActions.isEmpty() && scene.chargeCamera == null &&
+                    !scene.chargeControlsHeld) {
                     ReplayChargeButtons(scene.playerChargedMoves, scene.playerEnergy,
                         Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 18.dp))
                 }
@@ -1452,8 +1633,6 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         modifier = Modifier.align(Alignment.Center).offset(y = (-76).dp),
                     )
                 }
-                val concession = scene.trainerConcession ?: scene.reviewedConcession ?: scene.likelyConcession
-                    ?: ReplayCorrectionSide.PLAYER.takeIf { scene.inferredPlayerConcession }
                 val recordedResult = scene.outcome?.let(::replayOutcomeLabel)
                 val resultLabel = concession?.concessionLabel ?: recordedResult
                 val lifecycle = scene.lifecycleAnnouncement?.takeUnless { concession != null }
@@ -1481,13 +1660,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             Text(label, color = Color.White, fontSize = if (concession == null) 40.sp else 22.sp,
                                 fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                             if (concession != null) {
-                                Text(when {
-                                    scene.trainerConcession != null -> "Trainer entry"
-                                    scene.reviewedConcession != null -> "Reviewed recording"
-                                    scene.likelyConcession != null -> "Likely · saved evidence"
-                                    else -> "Inferred from saved evidence"
-                                },
-                                    color = Color.White, fontSize = 14.sp)
+                                Text(replayConcessionProvenance(scene), color = Color.White, fontSize = 14.sp)
                                 val expected = if (concession == ReplayCorrectionSide.OPPONENT) "YOU WIN" else "GOOD EFFORT"
                                 if (recordedResult != null && recordedResult != expected) {
                                     Text("Recorded result · $recordedResult", color = Color.White, fontSize = 14.sp)
@@ -1497,6 +1670,142 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                     }
                 }
             }
+            if (result != null) Box(Modifier.fillMaxSize()
+                .background(Color.Black.copy(alpha = result.fadeAlpha))
+                .semantics { contentDescription = "Battlefield fading" })
+        }
+    }
+}
+
+@Composable
+private fun ReplayResultVisual(
+    visual: ReplayResultVisualFrame,
+    scene: ReplayScene,
+    arena: ReplayArenaChoice?,
+    concession: ReplayCorrectionSide?,
+) {
+    if (visual.phase == ReplayResultVisualPhase.BLACKOUT) {
+        Box(Modifier.fillMaxSize().background(Color.Black)
+            .semantics { contentDescription = "Battlefield blackout" })
+        return
+    }
+
+    Box(Modifier.fillMaxSize().clipToBounds().background(Color(0xFF163721))
+        .semantics { contentDescription = "Result field" }, contentAlignment = Alignment.Center) {
+        // Reframe the arena art for the result while hiding the combatants,
+        // battle HUD, and transient battle effects.
+        if (arena != null) ReplayArenaBackdrop(arena, Modifier.fillMaxSize().graphicsLayer {
+            scaleX = 1.5f
+            scaleY = 1.5f
+            translationY = size.height * .14f
+        })
+        if (visual.shadeAlpha > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = visual.shadeAlpha)))
+        visual.reward?.let { ReplayResultReward(it) }
+        visual.caption?.let { caption ->
+            Column(Modifier.graphicsLayer { alpha = visual.captionAlpha }, horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(caption, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.background(Color.Black.copy(alpha = .56f), RoundedCornerShape(6.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp))
+                if (concession != null) {
+                    Text("${concession.concessionLabel} · ${replayConcessionProvenance(scene)}",
+                        color = Color.White, fontSize = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.background(Color.Black.copy(alpha = .56f)).padding(6.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplayResultReward(reward: ReplayResultRewardFrame) {
+    val medal = reward.kind == ReplayResultRewardKind.LEAGUE_MEDAL
+    val description = if (medal) "League medal reward" else "Fast TM reward"
+    val light = if (medal) Color(0xFFB5E9DB) else Color(0xFFFFDA82)
+    val value = reward.value?.let { amount ->
+        remember(amount) { java.text.NumberFormat.getIntegerInstance(Locale.US).format(amount) }
+    }
+    Column(Modifier.graphicsLayer { alpha = reward.alpha }, horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(Modifier.size(164.dp).semantics { contentDescription = description }) {
+            val span = size.minDimension
+            val radius = span * .34f
+            drawCircle(Color(0xEE142F2B), radius)
+            drawCircle(light, radius, style = Stroke(span * .024f))
+            drawCircle(light.copy(alpha = .48f), radius * .84f, style = Stroke(span * .013f))
+            if (medal) {
+                drawCircle(light, span * .12f, style = Stroke(span * .018f))
+                for (direction in 0..3) {
+                    rotate(direction * 90f) {
+                        drawLine(light, center + Offset(0f, -span * .16f), center + Offset(0f, -span * .24f),
+                            strokeWidth = span * .026f, cap = StrokeCap.Round)
+                    }
+                }
+                drawCircle(light, span * .032f)
+            } else {
+                val edge = span * .16f
+                val step = span * .075f
+                for (band in -1..1) {
+                    val down = band * step
+                    drawLine(light, center + Offset(-edge, down + step), center + Offset(edge, down - step),
+                        strokeWidth = span * .022f, cap = StrokeCap.Round)
+                }
+            }
+            reward.pulseProgress?.let { progress ->
+                for (delay in listOf(0f, .28f)) {
+                    val phase = (progress - delay) / (1f - delay)
+                    if (phase in 0f..1f) {
+                        drawCircle(light.copy(alpha = .72f * (1f - phase)), radius + span * .14f * phase,
+                            style = Stroke(span * .009f))
+                    }
+                }
+            }
+        }
+        // Preserve the emblem center when the numeric readout appears later.
+        Box(Modifier.height(28.dp), contentAlignment = Alignment.Center) {
+            val label = if (medal) value else "Fast TM"
+            if (label != null) Text(label, color = light, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.background(Color(0xDD142F2B), RoundedCornerShape(4.dp)).padding(horizontal = 8.dp))
+        }
+    }
+}
+
+private fun replayConcessionProvenance(scene: ReplayScene): String = when {
+    scene.trainerConcession != null -> "Trainer entry"
+    scene.reviewedConcession != null -> "Reviewed recording"
+    scene.likelyConcession != null -> "Likely · saved evidence"
+    else -> "Inferred from saved evidence"
+}
+
+@Composable
+private fun ReplayChargeContactEffect(progress: Float, x: Dp, y: Dp, spriteSize: Dp, receiver: String = "Player") {
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$receiver charged move impact" }) {
+        val point = center + Offset(x.toPx(), y.toPx())
+        val unit = spriteSize.toPx()
+        val glow = 1f - progress
+        drawCircle(Color(0xFFCAF3FF).copy(alpha = .44f * glow), unit * (.16f + .26f * progress), point)
+        drawCircle(Color.White.copy(alpha = .85f * glow), unit * (.09f + .15f * progress), point,
+            style = Stroke(unit * .023f * glow))
+        drawCircle(Color.White.copy(alpha = .7f * glow * glow), unit * .055f * glow, point)
+    }
+}
+
+@Composable
+private fun ReplayFaintDepartureBurst(
+    cursor: Long, interval: LongRange, x: Dp, y: Dp, spriteSize: Dp, participant: String = "Player",
+) {
+    val progress = ((cursor - interval.first).toDouble() / (interval.last + 1 - interval.first)).toFloat().coerceIn(0f, 1f)
+    Canvas(Modifier.fillMaxSize().semantics { contentDescription = "$participant faint departure" }) {
+        val origin = center + Offset(x.toPx(), y.toPx())
+        val unit = spriteSize.toPx()
+        for (particle in 0 until 12) {
+            val angle = particle * (Math.PI * 2 / 12)
+            val growth = progress * (.27f + (particle % 4) * .10f) * unit
+            val point = origin + Offset(kotlin.math.cos(angle).toFloat() * growth,
+                sin(angle).toFloat() * growth - progress * .18f * unit)
+            val alpha = (1f - progress) * (.48f + (particle % 3) * .15f)
+            val radius = unit * (.027f + (particle % 3) * .007f) * (1f - progress * .68f)
+            drawCircle(Color(0xFFCEF5FF).copy(alpha = alpha * .25f), radius * 1.8f, point)
+            drawCircle(Color.White.copy(alpha = alpha), radius, point)
         }
     }
 }
@@ -1643,6 +1952,7 @@ private fun ReplayLcdTimeline(
     goFraction: Float?,
     scrubBy: (Long) -> Unit,
     onScrubFinished: () -> Unit,
+    reviewedGoAtNanos: Long?,
 ) {
     val scrub by rememberUpdatedState(scrubBy)
     val finish by rememberUpdatedState(onScrubFinished)
@@ -1671,7 +1981,10 @@ private fun ReplayLcdTimeline(
     }, verticalArrangement = Arrangement.Center) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp),
             itemVerticalAlignment = Alignment.CenterVertically) {
-            ReplayLcdText("${formatReplayTime(elapsed)} / ${formatReplayTime(duration)}", heading = true)
+            val go = reviewedGoAtNanos
+            val clock = if (go == null || cursor < go) "${formatReplayTime(elapsed)} / ${formatReplayTime(duration)}"
+                else "GO+${formatReplayTime(cursor - go)} / ${formatReplayTime(start + duration - go)}"
+            ReplayLcdText(clock, heading = true)
             ReplayLcdText(if (playing) "Playing" else "Paused")
         }
         BoxWithConstraints(Modifier.fillMaxWidth().height(9.dp)) {
@@ -1711,85 +2024,108 @@ internal fun ReplayCombatantSlot(
     hpMaxWidth: androidx.compose.ui.unit.Dp = 132.dp,
     onVisibleArt: (ReplaySpriteVisibleBounds) -> Unit = {},
     arenaSpriteY: Dp? = null,
+    faintVisualInterval: ReplayFaintVisualInterval? = null,
+    sendInPose: ReplaySendInPose? = null,
+    reviewedFastMoveBodyProgress: Float? = null,
+    preparedArt: ReplaySpriteArt? = null,
+    drawBackSprite: Boolean = useBackSprite,
+    footCorrection: Dp = 0.dp,
+    drawBody: Boolean = true,
 ) {
-    val endPose = ReplayCombatantEndPose.at(combatant, cursorNanos, useBackSprite)
+    val endPose = if (sendInPose == null) ReplayCombatantEndPose.at(combatant, cursorNanos, useBackSprite, faintVisualInterval) else null
     val inactive = endPose != null
+    val departure = sendInPose?.departureProgress
+    val transitionOpacity = departure?.let { 1f - it } ?: sendInPose?.spriteOpacity ?: 1f
+    val transitionScale = departure?.let { 1f - .9f * it } ?: sendInPose?.spriteScale ?: 1f
     Box(
         modifier = modifier.height(150.dp),
         contentAlignment = Alignment.Center
     ) {
-        combatant?.speciesId?.let { speciesId ->
-            val spriteUrl = remember(context, speciesId, combatant.speciesName, useBackSprite) {
-                LocalSpriteProvider(context.assets).getReplaySpriteUrl(speciesId, combatant.speciesName, useBackSprite)
+        combatant?.speciesId?.takeIf { drawBody && (faintVisualInterval == null || endPose?.opacity != 0f) }?.let { speciesId ->
+            var decodedBounds by remember(speciesId, combatant.speciesName, drawBackSprite) {
+                mutableStateOf<ReplaySpriteVisibleBounds?>(null)
             }
-            var visibleTop by remember(spriteUrl) { mutableFloatStateOf(0f) }
-            val spriteRequest = remember(context, spriteUrl) {
-                ImageRequest.Builder(context).data(spriteUrl).allowHardware(false)
-                    .size(coil.size.Size.ORIGINAL)
-                    .transformations(ReplaySpriteSmoothing)
-                    .build()
+            val bounds = preparedArt?.bounds ?: decodedBounds
+            val description = when {
+                transitionOpacity == 0f -> null
+                combatant.isFainted -> "${combatant.displayName}, fainted"
+                inactive && faintVisualInterval == null -> "${combatant.displayName}, defeated"
+                else -> combatant.displayName
             }
-            AsyncImage(
-                model = spriteRequest,
-                onSuccess = { state ->
-                    // Measure visible art once per decoded sprite, including rear art.
-                    // Set the pivot with image success to avoid an initial wrong-anchor frame.
-                    val art = (state.result.drawable as? BitmapDrawable)?.bitmap
-                        ?.let(::replaySpriteVisibleBounds) ?: ReplaySpriteVisibleBounds(0f, 0f, 1f, 1f)
-                    visibleTop = art.top
-                    onVisibleArt(art)
-                },
-                contentDescription = if (combatant.isFainted) "${combatant.displayName}, fainted"
-                    else if (inactive) "${combatant.displayName}, defeated" else combatant.displayName,
-                modifier = Modifier
-                    .requiredSize(spriteSize)
-                    // Pokémon GO places the player's back-facing combatant
-                    // lower in the field. A small downward offset aligns its
-                    // head with the opponent while preserving the left/right
-                    // battle orientation.
-                    .offset(y = arenaSpriteY ?: if (useBackSprite) 24.dp else 0.dp)
-                    .graphicsLayer {
-                        // The bundled Turtonator front/rear art faces opposite
-                        // to the other battle sprites. Face the other combatant
-                        // before applying the KO rotation; keep the PNG intact.
-                        scaleX = if (speciesId == 776) -1f else 1f
-                        // Fit artwork can contain transparent top padding and letterboxing.
-                        transformOrigin = if (inactive) TransformOrigin.Center
-                            else TransformOrigin(0.5f, visibleTop)
-                        // Keep fading on the transformed layer so a separate
-                        // opacity layer cannot clip the falling sprite.
-                        alpha = endPose?.opacity ?: 1f
-                        // Cursor-driven pixels: pausing and scrubbing preserve the pose.
-                        val attackOffset = chargedAction?.let { ReplayChargePose.at(it, useBackSprite).risePixels }
-                            ?: fastAction?.let {
-                                // Keep the short, sharp sprite bounce while the
-                                // complete attack cycle uses its reference duration.
-                                it.progress * it.durationNanos / (450_000_000L * REPLAY_BOB_DURATION_FRACTION)
+            val imageModifier = Modifier
+                .requiredSize(spriteSize)
+                // Pokémon GO places the player's combatant
+                // lower in the field. A small downward offset aligns its
+                // head with the opponent while preserving the left/right
+                // battle orientation.
+                .offset(y = (arenaSpriteY ?: if (useBackSprite) 24.dp else 0.dp) + footCorrection)
+                .graphicsLayer {
+                    // Correct Turtonator's authored orientation for both views.
+                    // In a close front shot its head points left, as in the recording.
+                    val scale = transitionScale * (endPose?.scale ?: 1f)
+                    scaleX = if (speciesId == 776) -scale else scale
+                    scaleY = scale
+                    // Fit artwork can contain transparent top padding and letterboxing.
+                    transformOrigin = if (sendInPose != null || faintVisualInterval?.contraction == true)
+                        TransformOrigin(.5f, bounds?.bottom ?: 1f)
+                        else if (inactive) TransformOrigin.Center
+                        else TransformOrigin(0.5f, bounds?.top ?: 0f)
+                    // Keep fading on the transformed layer so a separate
+                    // opacity layer cannot clip the falling sprite.
+                    alpha = endPose?.opacity ?: transitionOpacity
+                    // Cursor-driven pixels: pausing and scrubbing preserve the pose.
+                    val attackOffset = chargedAction?.let { ReplayChargePose.at(it, useBackSprite).risePixels }
+                        ?: reviewedFastMoveBodyProgress?.let { -6f * it }
+                        ?: fastAction?.let {
+                            // Keep the short, sharp sprite bounce while the
+                            // complete attack cycle uses its reference duration.
+                            it.progress * it.durationNanos / (450_000_000L * REPLAY_BOB_DURATION_FRACTION)
+                        }
+                        ?.coerceIn(0f, 1f)
+                        ?.let { quickProgress ->
+                            val amplitudePixels = if (useBackSprite) 16f else 8f
+                            if (quickProgress <= FAST_MOVE_RISE_FRACTION) {
+                                val rise = quickProgress / FAST_MOVE_RISE_FRACTION
+                                -amplitudePixels * sin(rise * Math.PI / 2.0).toFloat()
+                            } else {
+                                val drop = (quickProgress - FAST_MOVE_RISE_FRACTION) /
+                                    (1f - FAST_MOVE_RISE_FRACTION)
+                                -amplitudePixels * (1f - drop).pow(3)
                             }
-                            ?.coerceIn(0f, 1f)
-                            ?.let { quickProgress ->
-                                val amplitudePixels = if (useBackSprite) 16f else 8f
-                                if (quickProgress <= FAST_MOVE_RISE_FRACTION) {
-                                    val rise = quickProgress / FAST_MOVE_RISE_FRACTION
-                                    -amplitudePixels * sin(rise * Math.PI / 2.0).toFloat()
-                                } else {
-                                    val drop = (quickProgress - FAST_MOVE_RISE_FRACTION) /
-                                        (1f - FAST_MOVE_RISE_FRACTION)
-                                    -amplitudePixels * (1f - drop).pow(3)
-                                }
-                            }
-                            ?: 0f
-                        // Fine positioning uses physical pixels, independent of display density.
-                        translationX = (endPose?.shakePixels ?: 0f) + (endPose?.withdrawalPixels ?: 0f)
-                        rotationZ = endPose?.rotationDegrees ?: 0f
-                        translationY = (if (inactive) endPose?.dropPixels ?: 0f else attackOffset) +
-                            if (useBackSprite && arenaSpriteY == null) 25f else 0f
+                        }
+                        ?: 0f
+                    // Fine positioning uses physical pixels, independent of display density.
+                    val reviewedLunge = (reviewedFastMoveBodyProgress ?: 0f) * size.width *
+                        if (useBackSprite) .045f else -.045f
+                    translationX = (endPose?.shakePixels ?: 0f) + (endPose?.withdrawalPixels ?: 0f) + reviewedLunge
+                    rotationZ = endPose?.rotationDegrees ?: 0f
+                    translationY = (if (inactive) endPose?.dropPixels ?: 0f else attackOffset) +
+                        if (useBackSprite && arenaSpriteY == null) 25f else 0f
+                }
+            val tint = if (inactive) {
+                ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(endPose?.saturation ?: 1f) })
+            } else null
+            if (preparedArt != null) {
+                Image(preparedArt.image, description, imageModifier, contentScale = ContentScale.Fit, colorFilter = tint)
+            } else {
+                val request = remember(context, speciesId, combatant.speciesName, drawBackSprite) {
+                    val url = LocalSpriteProvider(context.assets).getReplaySpriteUrl(speciesId, combatant.speciesName, drawBackSprite)
+                    replaySpriteRequest(context, url)
+                }
+                AsyncImage(
+                    model = request,
+                    onSuccess = { state ->
+                        val art = (state.result.drawable as? BitmapDrawable)?.bitmap
+                            ?.let(::replaySpriteVisibleBounds) ?: ReplaySpriteVisibleBounds(0f, 0f, 1f, 1f)
+                        decodedBounds = art
+                        onVisibleArt(art)
                     },
-                contentScale = ContentScale.Fit,
-                colorFilter = if (inactive) {
-                    ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(endPose?.saturation ?: 1f) })
-                } else null
-            )
+                    contentDescription = description,
+                    modifier = imageModifier,
+                    contentScale = ContentScale.Fit,
+                    colorFilter = tint,
+                )
+            }
         }
         if (combatant != null && hp != null) {
             ReplayHpBar(
@@ -1889,6 +2225,7 @@ internal fun ReplayHpBar(hp: ReplayHpState, label: String, modifier: Modifier = 
         stateDescription = if (hp.assumedInitialFull) "Full HP assumed on first entry"
             else if (hp.estimatedBetweenMeasurements && fraction != null) "Estimated ${(fraction * 100).toInt()} percent between HP readings"
             else if (lastSeen) "Earlier reading ${(fraction!! * 100).toInt()} percent. Current HP unknown"
+            else if (fraction == null && hp.damageTrailFraction != null) "Damage color observed. Remaining HP unknown"
             else fraction?.let { "${(it * 100).toInt()} percent" } ?: "HP not recorded"
     }) {
       Canvas(Modifier.fillMaxSize()) {
@@ -1898,10 +2235,11 @@ internal fun ReplayHpBar(hp: ReplayHpState, label: String, modifier: Modifier = 
         drawRoundRect(Color.Black.copy(alpha = 0.55f), cornerRadius = CornerRadius(inset))
         if (fraction != null) {
             drawRect(fillColor, Offset(inset, inset), Size(innerWidth * fraction, innerHeight))
-            hp.damageTrailFraction?.let { trail ->
-                drawRect(orange, Offset(inset + innerWidth * fraction, inset),
-                    Size(innerWidth * (trail - fraction).coerceAtLeast(0f), innerHeight))
-            }
+        }
+        hp.damageTrailFraction?.let { trail ->
+            val filled = fraction ?: 0f
+            drawRect(orange, Offset(inset + innerWidth * filled, inset),
+                Size(innerWidth * (trail - filled).coerceAtLeast(0f), innerHeight))
         }
         drawRoundRect(
             if (hp.borderPulse) orange else Color.White,

@@ -40,7 +40,7 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
     private data class Hp(val at: Long, val fraction: Float, val articleId: String)
     private data class Charge(val recipient: ActivePokemonSide, val at: Long, val articleId: String?,
         val impactAt: Long? = null, val impactArticleId: String? = null, val returnedAt: Long? = null,
-        val qteAt: Long? = null, val qteArticleId: String? = null)
+        val qteAt: Long? = null, val qteArticleId: String? = null, val promptPixelsUntil: Long? = null)
     private data class Frame(
         val at: Long, var wallTime: Long? = null, var finished: Boolean = false,
         var preserved: Boolean = false, var articleId: String? = null,
@@ -208,9 +208,7 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         if (!accepting) return null
         val phase = charge
         if (phase != null) {
-            val until = minOf(phase.at + MAX_CHARGE_PHASE_NANOS,
-                phase.qteAt?.plus(QTE_WINDOW_NANOS) ?: Long.MAX_VALUE,
-                phase.impactAt?.plus(2 * WINDOW_NANOS) ?: Long.MAX_VALUE)
+            val until = chargeDeadline(phase)
             if (now() in phase.at until until) return TerminalParticleAssignment(phase.recipient, phase.at, until,
                 listOfNotNull(phase.articleId, phase.qteArticleId, phase.impactArticleId).distinct())
         }
@@ -223,6 +221,23 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         } ?: return null
         return TerminalParticleAssignment(window.side, window.from, window.until, window.refs)
     }
+
+    /** Exclude pre-release charge effects, a retired appearance and stale clearance. */
+    @Synchronized internal fun allowsDepartureBurst(window: TerminalParticleAssignment, startedAt: Long,
+        clearedAt: Long): Boolean {
+        if (!accepting || !fresh(clearedAt) || startedAt !in window.phaseAt until clearedAt ||
+            clearedAt >= window.until || startedAt < sessionAt ||
+            startedAt <= (boundaries[window.side] ?: Long.MIN_VALUE)) return false
+        val phase = charge?.takeIf { startedAt < chargeDeadline(it) && clearedAt >= it.at } ?: return true
+        return phase.recipient == window.side && phase.impactAt?.let { startedAt >= it } == true
+    }
+
+    private fun chargeDeadline(phase: Charge): Long = minOf(
+        phase.at + MAX_CHARGE_PHASE_NANOS,
+        phase.promptPixelsUntil ?: Long.MAX_VALUE,
+        phase.qteAt?.plus(QTE_WINDOW_NANOS) ?: Long.MAX_VALUE,
+        phase.impactAt?.plus(2 * WINDOW_NANOS) ?: Long.MAX_VALUE,
+    )
 
     /** A new coordinate space retires all older attention; old frames cannot change it back. */
     @Synchronized internal fun observeDimensions(width: Int, height: Int, sourceAt: Long): Boolean {
@@ -283,22 +298,34 @@ class TerminalVisualCaptureGate(private val now: () -> Long = System::nanoTime) 
         return true
     }
 
+    /** Native prompt pixels arm player-side sampling without publishing shield or attack testimony. */
+    @Synchronized internal fun prepareReceivingPromptVisualHint(at: Long): Boolean =
+        fresh(at) && preparePhase(player, at, null)
+
     private fun retireQte() {
         windows.values.filter { it.trigger == TerminalVisualTrigger.PLAYER_QTE_PROGRESS }.forEach { it.closed = true }
     }
 
-    private fun preparePhase(recipient: ActivePokemonSide, at: Long, articleId: String): Boolean {
-        if (!accepting || now() - at !in 0..MAX_CHARGE_PHASE_NANOS || at < sessionAt ||
-            at <= latestUsedAt || boundaries.values.any { at <= it }) return false
+    private fun preparePhase(recipient: ActivePokemonSide, at: Long, articleId: String?): Boolean {
         val current = charge
+        if (!accepting || now() - at !in 0..MAX_CHARGE_PHASE_NANOS || at < sessionAt ||
+            boundaries.values.any { at <= it }) return false
+        if (recipient == player && articleId != null && current?.promptPixelsUntil != null && current.articleId == null &&
+            now() < chargeDeadline(current) &&
+            at in (current.at - 120_000_000L) until (current.impactAt ?: chargeDeadline(current))) {
+            charge = current.copy(articleId = articleId)
+            return true
+        }
+        if (at <= latestUsedAt) return false
         if (current != null && at <= current.at) return false
-        if (current?.recipient == recipient && at - current.at <= MAX_CHARGE_PHASE_NANOS) {
+        if (current?.recipient == recipient && at <= (current.promptPixelsUntil ?: current.at + MAX_CHARGE_PHASE_NANOS)) {
             if (current.qteAt != null && at <= current.qteAt) return false
             if (current.impactAt != null && at - current.impactAt < WINDOW_NANOS + COOLDOWN_NANOS) return false
             if (current.qteAt == null && current.impactAt == null) return false
         }
         retireQte()
-        charge = Charge(recipient, at, articleId)
+        charge = Charge(recipient, at, articleId,
+            promptPixelsUntil = if (articleId == null) at + ChargedImpactHpWatchPolicy.PREPARATION_WINDOW_NANOS else null)
         return true
     }
 

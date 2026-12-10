@@ -12,6 +12,8 @@ internal fun shouldRefreshCompletedMatchArchive(article: RealityArticle, complet
         // already taken its first archive snapshot. Preserve gaps as well as
         // positive points; none is a faint conclusion.
         is TerminalParticleObservations -> payload.ended || payload.samples.isNotEmpty()
+        is ResultTransitionVisualObserved -> article.sourceId.id == RESULT_TRANSITION_VISUAL_SOURCE &&
+            article.monotonicTimeNanos == payload.fieldReturnAtNanos
         is PlayerBenchHpMeasured, is PlayerPokeBallCountMeasured -> true
         is CropCaptured -> PlayerSwitchBallReservation.isCropSource(article.sourceId.id) &&
             payload.cropProvenance.cropName == com.example.overdex.battle.observation.BattleCropContracts.playerPokeBalls.cropName

@@ -38,7 +38,8 @@ class PersistedOpponentBattleResourceWitness private constructor(
                 match.articles.collect { article ->
                     confirmation.observeLifecycle(article)
                     val captured = article.payload as? CropCaptured ?: return@collect
-                    if (captured.cropProvenance.cropName != cropName) return@collect
+                    if (captured.cropProvenance.cropName != cropName ||
+                        article.sourceId.id == LiveOpponentBallPublication.CROP_SOURCE) return@collect
                     val at = article.monotonicTimeNanos ?: return@collect
                     val bitmap = artifactStore.loadVerifiedPng(captured.artifact, captured.cropProvenance)
                     if (bitmap == null) {
@@ -152,7 +153,7 @@ class PersistedPlayerPokeBallWitness(
                     onRead(at, count != null, confirmed?.observed?.monotonicTimeNanos)
                     if (confirmed == null) return@collect
                     val observed = confirmed.observed
-                    match.custody.submitTestimony(
+                    val receipt = match.custody.submitTestimony(
                         sourceId = sourceId,
                         payload = PlayerPokeBallCountMeasured(confirmed.count),
                         timestamp = observed.perceivedAt,
@@ -160,6 +161,8 @@ class PersistedPlayerPokeBallWitness(
                         evidenceReferences = confirmed.evidence.map { it.id.value },
                         monotonicTimeNanos = observed.monotonicTimeNanos ?: return@collect
                     )
+                    if (match.liveFaintEvidenceEnabled())
+                        match.previewLiveFaintEvidence(match.acceptedLiveEvidenceArticle(receipt))
                 }
             }
         }

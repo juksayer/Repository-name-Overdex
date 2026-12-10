@@ -7,6 +7,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MatchOutcomeCaptureGateTest {
+    @Test fun fieldReturnOpensOnlyABoundedUrgentReadWindow() {
+        var now = 12_000_000_000L
+        val gate = MatchOutcomeCaptureGate { now }
+        gate.observeFieldReturnAfterBlackout(now)
+        assertFalse(gate.isEnabled())
+
+        gate.observeMatchStarted(now)
+        now += 3_000_000_000L
+        val firstLit = now - 80_000_000L
+        gate.observeFieldReturnAfterBlackout(firstLit)
+        assertTrue(gate.isEnabled())
+        assertFalse(gate.isProbeEnabled())
+        now = firstLit + 3_000_000_001L
+        assertFalse(gate.isEnabled())
+        assertTrue(gate.isProbeEnabled())
+
+        gate.observeFieldReturnAfterBlackout(firstLit)
+        assertFalse(gate.isEnabled())
+        gate.observeFieldReturnAfterBlackout(now + 1)
+        assertFalse(gate.isEnabled())
+        gate.observeMatchEnded()
+        gate.observeFieldReturnAfterBlackout(now)
+        assertFalse(gate.isEnabled())
+    }
+
     @Test fun `Rocket summary probe waits for a battle and a gap in ordinary HP`() {
         var now = 100_000_000_000L
         val gate = MatchOutcomeCaptureGate { now }

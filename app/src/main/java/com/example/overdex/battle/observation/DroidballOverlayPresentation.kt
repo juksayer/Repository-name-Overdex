@@ -46,9 +46,14 @@ data class OpponentMovePossibilities(
 )
 
 /** Latest witnessed counts, in source-time order. */
-data class HudOpponentResources(val pokeBalls: Int? = null, val shields: Int? = null)
+data class HudOpponentResources(
+    val pokeBalls: Int? = null,
+    val shields: Int? = null,
+    val pokeBallsSourceAtNanos: Long? = null,
+)
 
 internal data class HudFinishingCredit(val decision: FinishingHitCredited, val showUntilNanos: Long)
+internal data class HudNamedFaint(val side: ActivePokemonSide, val speciesName: String, val shownAtNanos: Long)
 
 data class OverlayMovePossibility(
     val name: String,
@@ -69,6 +74,11 @@ object DroidballOverlayPresentation {
     private val _opponentResources = MutableStateFlow(HudOpponentResources())
     val opponentResources = _opponentResources.asStateFlow()
     private val resourceTimes = mutableMapOf<OpponentBattleResource, Long>()
+    @Volatile private var reportedBallDrawAt: Long? = null
+    private val _namedFaint = MutableStateFlow<HudNamedFaint?>(null)
+    internal val namedFaint = _namedFaint.asStateFlow()
+    private val namedFaintsBySide = mutableMapOf<ActivePokemonSide, Set<String>>()
+    @Volatile private var reportedFaintDrawAt: Long? = null
     private val _opponentEnergyHud = MutableStateFlow(OpponentEnergyHud())
     internal val opponentEnergyHud = _opponentEnergyHud.asStateFlow()
     private var energyForecastMatchId: String? = null
@@ -116,14 +126,45 @@ object DroidballOverlayPresentation {
     }
 
     @Synchronized fun recordOpponentResources(count: OpponentBattleResourceCountMeasured, at: Long) {
-        if (at < (resourceTimes[count.resource] ?: Long.MIN_VALUE)) return
-        resourceTimes[count.resource] = at
+        if (at <= (resourceTimes[count.resource] ?: Long.MIN_VALUE)) return
         val old = _opponentResources.value
+        if (count.resource == OpponentBattleResource.POKE_BALLS &&
+            (count.maximumCount != 3 || count.visibleCount !in 1..(old.pokeBalls ?: 3) || count.visibleCount == old.pokeBalls)) return
+        resourceTimes[count.resource] = at
         _opponentResources.value = when (count.resource) {
-            OpponentBattleResource.POKE_BALLS -> old.copy(pokeBalls = count.visibleCount)
+            OpponentBattleResource.POKE_BALLS -> old.copy(pokeBalls = count.visibleCount, pokeBallsSourceAtNanos = at)
             OpponentBattleResource.SHIELDS -> old.copy(shields = count.visibleCount)
         }
         recordBattleBadgePresent()
+    }
+
+    @Synchronized internal fun recordMatchOpponentResources(
+        matchId: String, count: OpponentBattleResourceCountMeasured, sourceAt: Long,
+    ) {
+        if (energyForecastMatchId == matchId && _mode.value != DroidballOverlayMode.RESULT)
+            recordOpponentResources(count, sourceAt)
+    }
+
+    internal fun noteOpponentBallCountDrawn(state: HudOpponentResources) {
+        val at = state.pokeBallsSourceAtNanos ?: return
+        if (reportedBallDrawAt == at || _opponentResources.value.pokeBallsSourceAtNanos != at) return
+        reportedBallDrawAt = at
+        android.util.Log.i("LIVE_BALL_COUNT", "match=$energyForecastMatchId visible=${state.pokeBalls} sourceAt=$at drawAt=${System.nanoTime()}")
+    }
+
+    @Synchronized internal fun presentMatchFaints(matchId: String, side: ActivePokemonSide, names: Set<String>) {
+        if (energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT) return
+        if (side == ActivePokemonSide.OPPONENT) reconcileOpponentFaints(names)
+        val previous = namedFaintsBySide.put(side, names).orEmpty()
+        if (_namedFaint.value?.let { it.side == side && it.speciesName !in names } == true) _namedFaint.value = null
+        (names - previous).lastOrNull()?.let { _namedFaint.value = HudNamedFaint(side, it, System.nanoTime()) }
+    }
+
+    internal fun noteNamedFaintDrawn(faint: HudNamedFaint) {
+        if (reportedFaintDrawAt == faint.shownAtNanos || _namedFaint.value != faint) return
+        reportedFaintDrawAt = faint.shownAtNanos
+        android.util.Log.i("LIVE_BALL_COUNT", "match=$energyForecastMatchId faintSide=${faint.side} " +
+            "species=${faint.speciesName} hudStateAt=${faint.shownAtNanos} drawAt=${System.nanoTime()}")
     }
     private val _mode = MutableStateFlow(DroidballOverlayMode.PRE_BATTLE)
     val mode = _mode.asStateFlow()
@@ -306,6 +347,10 @@ object DroidballOverlayPresentation {
         lastOpponentHpAt = Long.MIN_VALUE
         _finishingCredit.value = null
         _opponentResources.value = HudOpponentResources()
+        reportedBallDrawAt = null
+        _namedFaint.value = null
+        namedFaintsBySide.clear()
+        reportedFaintDrawAt = null
         resourceTimes.clear()
         _opponentEnergyHud.value = OpponentEnergyHud()
         _battleBadgeSeen.value = false

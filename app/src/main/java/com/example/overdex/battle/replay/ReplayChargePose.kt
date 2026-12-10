@@ -12,6 +12,13 @@ data class ReplayChargePose(
     companion object {
         private const val FOCUS_RAMP_NANOS = 750_000_000.0
         private const val APEX_PROGRESS = .65f
+
+        /** Advance the existing pose through each independently visible boundary. */
+        internal fun reviewedStrikeProgress(cursor: Long, release: Long, departure: Long, contact: Long): Float =
+            if (cursor <= departure) APEX_PROGRESS * ((cursor - release).toDouble() / (departure - release))
+                .coerceIn(0.0, 1.0).toFloat()
+            else APEX_PROGRESS + (1f - APEX_PROGRESS) * ((cursor - departure).toDouble() / (contact - departure))
+                .coerceIn(0.0, 1.0).toFloat()
         /** Framing outlives the projectile, but never constitutes another attack. */
         fun qteFocusAmount(focus: ReplayChargeFocus?, cursorNanos: Long): Float {
             if (focus == null || cursorNanos < focus.startedAtNanos || cursorNanos >= focus.finishByNanos) return 0f

@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -54,6 +55,7 @@ import com.example.overdex.battle.observation.DroidballService
 import com.example.overdex.presentation.DroidballJourney
 import com.example.overdex.presentation.DroidballJourneyPhase
 import com.example.overdex.presentation.rememberDroidballPose
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /** Geometry shared by the floating window and its Compose content. */
@@ -436,6 +438,16 @@ private fun OverlayPanel(
     ) {
         if (isBattleHud) {
             val forecast by DroidballOverlayPresentation.opponentEnergyHud.collectAsState()
+            val opponentResources by DroidballOverlayPresentation.opponentResources.collectAsState()
+            val namedFaint by DroidballOverlayPresentation.namedFaint.collectAsState()
+            var visibleFaint by remember { mutableStateOf(namedFaint) }
+            LaunchedEffect(namedFaint) {
+                visibleFaint = namedFaint?.takeIf { System.nanoTime() - it.shownAtNanos < 5_000_000_000L }
+                visibleFaint?.let {
+                    delay(((it.shownAtNanos + 5_000_000_000L - System.nanoTime()) / 1_000_000L).coerceAtLeast(0L))
+                    visibleFaint = null
+                }
+            }
             val estimate = forecast.active?.takeIf { it.speciesName.equals(opponentMoves?.speciesName, ignoreCase = true) }
             val moveLabels = remember(opponentMoves) {
                 BattleHudMoveLabels.forPool(opponentMoves?.let { pool ->
@@ -458,6 +470,28 @@ private fun OverlayPanel(
                         OpponentSpeciesCell(observed, reported, benchReady, rosterHeight) {
                             if (observed != null && !observed.isFainted)
                                 DroidballOverlayPresentation.toggleTrainerFaintReminder(observed.speciesName)
+                        }
+                    }
+                }
+                if (opponentResources.pokeBalls != null || visibleFaint != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        val faint = visibleFaint
+                        Box(Modifier.weight(1f)) {
+                            if (faint != null) Text("${BattleSpeciesDisplay.name(faint.speciesName)} fainted",
+                                color = Color(0xFF164B46), fontSize = 10.sp, lineHeight = 11.sp,
+                                modifier = Modifier.testTag("battle-hud-named-faint").drawWithContent {
+                                    drawContent()
+                                    DroidballOverlayPresentation.noteNamedFaintDrawn(faint)
+                                })
+                        }
+                        opponentResources.pokeBalls?.let { count ->
+                            Text("$count/3 balls", color = Color(0xFF164B46), fontSize = 10.sp, lineHeight = 11.sp,
+                                modifier = Modifier.testTag("battle-hud-opponent-ball-count")
+                                    .clearAndSetSemantics { contentDescription = "$count opponent Poké Balls shown" }
+                                    .drawWithContent {
+                                        drawContent()
+                                        DroidballOverlayPresentation.noteOpponentBallCountDrawn(opponentResources)
+                                    })
                         }
                     }
                 }

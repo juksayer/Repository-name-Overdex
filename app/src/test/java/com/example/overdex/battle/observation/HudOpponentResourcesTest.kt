@@ -2,11 +2,57 @@ package com.example.overdex.battle.observation
 
 import com.example.overdex.battle.custody.OpponentBattleResource
 import com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured
+import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.forecast.OpponentEnergyHud
 import org.junit.Assert.*
 import org.junit.Test
 
 class HudOpponentResourcesTest {
+    @Test fun `same count fallback does not hide a native drop and zero never renders`() {
+        val hud = DroidballOverlayPresentation
+        hud.reset()
+        try {
+            hud.beginEnergyForecast("current")
+            fun count(value: Int, at: Long, match: String = "current") = hud.recordMatchOpponentResources(
+                match, OpponentBattleResourceCountMeasured(OpponentBattleResource.POKE_BALLS, value, 3), at,
+            )
+            count(3, 10)
+            count(3, 50)
+            count(2, 30)
+            count(1, 70, "previous")
+            count(0, 80)
+            count(3, 100)
+            assertEquals(2, hud.opponentResources.value.pokeBalls)
+            assertEquals(30L, hud.opponentResources.value.pokeBallsSourceAtNanos)
+            assertNull(hud.namedFaint.value)
+        } finally {
+            hud.reset()
+        }
+    }
+
+    @Test fun `named faint has a side and is independently withdrawn without changing count`() {
+        val hud = DroidballOverlayPresentation
+        hud.reset()
+        try {
+            hud.beginEnergyForecast("live")
+            hud.recordMatchOpponentResources("live",
+                OpponentBattleResourceCountMeasured(OpponentBattleResource.POKE_BALLS, 1, 3), 1)
+            hud.presentMatchFaints("old", ActivePokemonSide.OPPONENT, setOf("Tinkaton"))
+            assertNull(hud.namedFaint.value)
+            hud.presentMatchFaints("live", ActivePokemonSide.PLAYER, setOf("Camerupt"))
+            val shown = requireNotNull(hud.namedFaint.value)
+            assertEquals(ActivePokemonSide.PLAYER, shown.side)
+            assertEquals("Camerupt", shown.speciesName)
+            hud.presentMatchFaints("live", ActivePokemonSide.PLAYER, setOf("Camerupt"))
+            assertEquals(shown, hud.namedFaint.value)
+            hud.presentMatchFaints("live", ActivePokemonSide.PLAYER, emptySet())
+            assertNull(hud.namedFaint.value)
+            assertEquals(1, hud.opponentResources.value.pokeBalls)
+        } finally {
+            hud.reset()
+        }
+    }
+
     @Test fun `faints and species changes do not overwrite witnessed counts`() {
         DroidballOverlayPresentation.reset()
         fun balls(n: Int, at: Long) = DroidballOverlayPresentation.recordOpponentResources(

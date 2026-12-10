@@ -27,6 +27,25 @@ class TerminalVisualCaptureGateTest {
         if (!publishFirst) gate.published(side, clock, id)
     }
 
+    @Test fun `early visual prompt arms only neutral receiving particles and keeps the original window`() {
+        val start = clock
+        assertTrue(gate.prepareReceivingPromptVisualHint(start))
+        val original = requireNotNull(gate.particleAssignment())
+        assertEquals(player, original.side)
+        assertEquals(start, original.phaseAt)
+        assertEquals(start + ChargedImpactHpWatchPolicy.PREPARATION_WINDOW_NANOS, original.until)
+        assertTrue(original.evidenceReferences.isEmpty())
+        assertFalse(gate.isCapturing(player))
+        assertFalse(gate.isCapturing(opponent))
+        clock += 5_500_000_000L
+        assertFalse(gate.prepareReceivingPromptVisualHint(clock))
+        assertTrue(gate.prepare(AcceptedChargeCaptureCue(AcceptedChargeCaptureCueKind.ATTACK_INCOMING,
+            "saved-prompt", clock, clock, 0)))
+        assertEquals(original.copy(evidenceReferences = listOf("saved-prompt")), gate.particleAssignment())
+        clock = start + ChargedImpactHpWatchPolicy.PREPARATION_WINDOW_NANOS
+        assertNull(gate.particleAssignment())
+    }
+
     @Test fun `fixed window caps source frames and repeated cues cannot extend it`() {
         val start = clock
         assertTrue(request())

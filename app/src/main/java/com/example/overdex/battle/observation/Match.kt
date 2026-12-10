@@ -112,6 +112,8 @@ class Match(
     internal val hpObservationDiagnostics = HpObservationDiagnostics()
     internal var finalHitRecording: FinalHitRecording? = null
     @Volatile internal var playerSwitchBadgeLookback: PlayerSwitchBadgeLookback? = null
+    @Volatile internal var opponentBallLookback: OpponentBallLookback? = null
+    private var liveOpponentBallPublication: LiveOpponentBallPublication? = null
     @Volatile internal var hpCropLookback: HpCropLookback? = null
     /** Scheduling only: accepted reader text can prepare capture before ledger publication finishes. */
     internal val acceptedChargeCapturePreparation = AcceptedChargeCapturePreparation(matchId)
@@ -190,6 +192,7 @@ class Match(
     }
     internal fun hasRecordedResult(): Boolean = recordedEnd != null
     private val finalizationMutex = Mutex()
+    private val liveFaintPresentationLock = Any()
     private var creditsFinalized = false
 
     // Custody already owns the saved crop. This input is only for OCR scheduling.
@@ -219,6 +222,38 @@ class Match(
     internal val acceptedOutcomeCrops get() = custody.acceptedCrops(BattleCropContracts.matchOutcome.cropName)
         .map { it.asRawArticle(recordedAt = 0L) }
 
+    internal fun enableOpponentBallLookback(region: com.example.overdex.model.AnchorRegion,
+        store: com.example.overdex.battle.artifact.CropArtifactStore) {
+        val publication = LiveOpponentBallPublication(this, store, matchScope)
+        liveOpponentBallPublication = publication
+        opponentBallLookback = OpponentBallLookback(region, publication::offer)
+    }
+
+    internal fun requestOpponentBallCheck(at: Long) {
+        if (recordedEnd == null && battleHasStartedAt(at))
+            opponentBallLookback?.request(observationAttemptStartedAtNanos, at)
+    }
+
+    internal fun previewLiveFaintEvidence(article: RealityArticle) = synchronized(liveFaintPresentationLock) {
+        val at = article.monotonicTimeNanos ?: return@synchronized
+        if (opponentBallLookback == null || recordedEnd != null || at < observationAttemptStartedAtNanos) return@synchronized
+        faintSignals.preview(article)?.let { names ->
+            val side = when (val payload = article.payload) {
+                is ActivePokemonSpeciesWitnessed -> payload.side
+                is com.example.overdex.battle.custody.ActiveHpBarMeasured -> payload.side
+                is com.example.overdex.battle.custody.CompleteHpBarObserved -> payload.side
+                is com.example.overdex.battle.custody.PlayerPokeBallCountMeasured -> ActivePokemonSide.PLAYER
+                else -> ActivePokemonSide.OPPONENT
+            }
+            DroidballOverlayPresentation.presentMatchFaints(matchId, side, names)
+        }
+    }
+
+    internal fun liveFaintEvidenceEnabled(): Boolean = opponentBallLookback != null
+
+    internal fun acceptedLiveEvidenceArticle(receipt: TestimonyRecord): RealityArticle =
+        receipt.asRawArticle(recordedAt = 0L)
+
     private fun TestimonyRecord.asRawArticle(recordedAt: Long): RealityArticle {
         val id = when {
             sourceId.id == BattleWitnessContracts.announcementCropCapture.witnessId ||
@@ -228,6 +263,18 @@ class Match(
             (payload as? CropCaptured)?.cropProvenance?.cropName == BattleCropContracts.matchOutcome.cropName ->
                 recordArticleId?.invoke(sequenceNumber) ?: ArticleId(UUID.nameUUIDFromBytes(
                     "overdex/outcome/$matchId/$sequenceNumber".encodeToByteArray()).toString())
+            sourceId.id == LiveOpponentBallPublication.CROP_SOURCE ->
+                LiveOpponentBallPublication.cropId(matchId, requireNotNull(monotonicTimeNanos))
+            sourceId.id == LiveOpponentBallPublication.COUNT_SOURCE && evidenceReferences.isNotEmpty() ->
+                recordArticleId?.invoke(sequenceNumber) ?: LiveOpponentBallPublication.countId(matchId, evidenceReferences)
+            sourceId.id in setOf("PLAYER_ACTIVE_SPECIES_TEXT_CAPTURE", "OPPONENT_ACTIVE_SPECIES_TEXT_CAPTURE",
+                "PLAYER_SPECIES_OVERLAY_PIPELINE", "OPPONENT_SPECIES_OVERLAY_PIPELINE",
+                "LOCALIZED_CRY_AUDIO_CAPTURE", com.example.overdex.battle.audio.CryDepartureEvidence.SOURCE) ||
+                payload is com.example.overdex.battle.custody.ActiveHpBarMeasured ||
+                payload is com.example.overdex.battle.custody.CompleteHpBarObserved ||
+                payload is com.example.overdex.battle.custody.PlayerPokeBallCountMeasured ->
+                recordArticleId?.invoke(sequenceNumber) ?: ArticleId(UUID.nameUUIDFromBytes(
+                    "overdex/live-evidence/$matchId/$sequenceNumber".encodeToByteArray()).toString())
             else -> recordArticleId?.invoke(sequenceNumber) ?: ArticleId(UUID.randomUUID().toString())
         }
         return RealityArticle(id, timestamp, recordedAt, sourceId, payload, confidence = confidence,
@@ -241,6 +288,7 @@ class Match(
     internal fun speciesCropPublicationTiming(sequence: Long): SpeciesCropPublicationTiming? =
         rawArticlePublication.speciesCropTiming(sequence)
 
+    internal val badgeAlarmJournal = BadgeAlarmJournal()
     internal val articleListenerDiagnostics = processingDiagnostics?.let { ArticleListenerDiagnostics() }
     /** Accepted Timeline articles for downstream recognizers; the Timeline remains authoritative. */
     val articles = articleListenerDiagnostics?.wrap(_articles.asSharedFlow()) ?: _articles.asSharedFlow()
@@ -257,10 +305,14 @@ class Match(
 
     private fun broadcastArticle(article: RealityArticle, alreadyAnnounced: Boolean = false) {
         faintSignals.observe(article)
-        if (article.payload is MatchEnded) faintSignals.takeOpponentHudUpdate()?.let { names ->
-            DroidballOverlayPresentation.reconcileOpponentFaints(names)
-        }
+        if (article.payload is MatchEnded) presentReconciledFaints()
         publishToArticleStreams(article, alreadyAnnounced)
+    }
+
+    private fun presentReconciledFaints() = synchronized(liveFaintPresentationLock) {
+        faintSignals.takeHudUpdates().forEach { (side, names) ->
+            DroidballOverlayPresentation.presentMatchFaints(matchId, side, names)
+        }
     }
 
     internal fun publishToArticleStreams(article: RealityArticle, alreadyAnnounced: Boolean = false) {
@@ -895,12 +947,16 @@ class Match(
                 // A count conclusion may have been made before delayed identities
                 // arrived. Render the current source-evidence resolution, never
                 // accumulate names from potentially superseded faint conclusions.
-                faintSignals.takeOpponentHudUpdate()?.let { names ->
-                    DroidballOverlayPresentation.reconcileOpponentFaints(names)
-                }
+                presentReconciledFaints()
                 processingSpan?.next("hud_resources")
                 (article.payload as? com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured)?.let { measured ->
-                    DroidballOverlayPresentation.recordOpponentResources(measured, article.monotonicTimeNanos ?: 0L)
+                    val at = article.monotonicTimeNanos ?: return@let
+                    if (measured.resource == com.example.overdex.battle.custody.OpponentBattleResource.POKE_BALLS &&
+                        measured.maximumCount == 3) {
+                        opponentBallLookback?.observeBaseline(observationAttemptStartedAtNanos, at, measured.visibleCount)
+                    }
+                    if (opponentBallLookback == null || at >= observationAttemptStartedAtNanos)
+                        DroidballOverlayPresentation.recordMatchOpponentResources(matchId, measured, at)
                 }
                 (article.payload as? PlayerTeamSlotConfigured)
                     ?.takeIf { it.slot == 1 && playerConfigurationScope.isCurrent(article) &&
@@ -1362,6 +1418,7 @@ class Match(
 
     /** Include receipts produced by the bounded saved-audio review in the archive snapshot. */
     suspend fun awaitArchiveEvidencePublished() = finalizationMutex.withLock {
+        liveOpponentBallPublication?.sealAndDrain()
         awaitEvidenceQueueDrained()
         val end = recordedEnd
         val movesDrained = if (end == null || creditsFinalized) false else {
@@ -1414,6 +1471,7 @@ class Match(
      * Releases resources and cancels active subscriptions.
      */
     fun release() {
+        liveOpponentBallPublication?.close()
         announcementInbox.cancel()
         protectedAnnouncementInbox.cancel()
         protectedAnnouncements.clear()

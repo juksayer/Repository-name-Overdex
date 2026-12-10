@@ -10,6 +10,7 @@ internal class ReplayResourceTrack(
     articles: List<ArchivedRealityArticle>,
     private val side: String,
     knockouts: List<ReplayKnockout> = emptyList(),
+    reviewedTerminalCryAt: Long? = null,
 ) {
     // A completed archive can fit a directly resource-backed faint before its
     // replacement. Present that same proven count with the fitted fall, rather
@@ -20,7 +21,7 @@ internal class ReplayResourceTrack(
     // changes the displayed number of conscious Pokémon without adding a measurement.
     private val finalCryAt = knockouts.singleOrNull {
         it.side == side && it.basis == DepartureCryFaint.LAST && it.replacementAtNanos == null
-    }?.let { (it.timing as? ReplayFaintTiming.Cry)?.onset?.atNanos }
+    }?.let { (it.timing as? ReplayFaintTiming.Cry)?.onset?.atNanos } ?: reviewedTerminalCryAt
 
     private val measurements = articles.filter {
         it.payload is ArchivedPlayerPokeBallCountMeasured || it.payload is ArchivedPlayerShieldCountMeasured ||
@@ -34,7 +35,7 @@ internal class ReplayResourceTrack(
             val at = article.monotonicTimeNanos ?: continue
             if (at > cursor) break
             when (val p = article.payload) {
-                is ArchivedPlayerPokeBallCountMeasured -> if (side == "PLAYER" && p.visibleCount in 0..3) {
+                is ArchivedPlayerPokeBallCountMeasured -> if (side == "PLAYER" && p.maximumCount == 3 && p.visibleCount in 1..3) {
                     balls = minOf(balls ?: 3, p.visibleCount)
                 }
                 is ArchivedPlayerShieldCountMeasured -> if (side == "PLAYER" && p.visibleCount in 0..2) {
@@ -42,7 +43,7 @@ internal class ReplayResourceTrack(
                 }
                 is ArchivedOpponentBattleResourceCountMeasured -> if (side == "OPPONENT") {
                     when (p.resource) {
-                        "POKE_BALLS" -> if (p.visibleCount in 0..3) balls = minOf(balls ?: 3, p.visibleCount)
+                        "POKE_BALLS" -> if (p.maximumCount == 3 && p.visibleCount in 1..3) balls = minOf(balls ?: 3, p.visibleCount)
                         "SHIELDS" -> if (p.visibleCount in 0..2) shields = minOf(shields ?: 2, p.visibleCount)
                     }
                 }

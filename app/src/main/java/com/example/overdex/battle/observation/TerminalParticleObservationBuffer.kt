@@ -10,6 +10,7 @@ internal class TerminalParticleObservationBuffer(
     private val resetPixels: () -> Unit,
     private val emit: (TerminalParticleObservations, List<String>, Long, Long) -> Unit,
     private val now: () -> Long = System::nanoTime,
+    private val onSample: (TerminalParticleAssignment, TerminalParticleSample) -> Unit = { _, _ -> },
 ) {
     private var assignment: TerminalParticleAssignment? = null
     private val samples = mutableListOf<TerminalParticleSample>()
@@ -61,12 +62,14 @@ internal class TerminalParticleObservationBuffer(
         // Do not let an old stream replace the current publication watermark.
         if (!oldPublication) lastPublication = publication
         lastAt = at; lastWall = wallTime; total++
-        samples += TerminalParticleSample(at, wallTime, reading?.previousSourceAtNanos, status, width, height,
+        val sample = TerminalParticleSample(at, wallTime, reading?.previousSourceAtNanos, status, width, height,
             bounds?.let { listOf(it.left, it.top, it.right, it.bottom) },
             publication?.streamId, publication?.sequenceNumber, (now() - started).coerceAtLeast(0L),
             reading?.cluster.orEmpty().map { TerminalParticleFeature(it.x, it.y, it.area, it.width, it.height,
                 it.freshFraction, it.haloCoverage, it.haloWeakestQuadrant, it.brightnessFalloff) },
             reading?.flashes.orEmpty(), reading?.appearance, reading?.whiteCore)
+        samples += sample
+        onSample(window, sample)
         if (samples.size >= BATCH_SIZE || at - samples.first().sourceAtNanos >= BATCH_SPAN_NANOS) flush(false)
         return status
     }

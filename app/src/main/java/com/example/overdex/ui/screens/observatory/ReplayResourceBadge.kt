@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,12 +47,7 @@ internal fun ReplayResourceBadge(resources: ReplayTeamResources, side: String, e
                 val remaining = resources.pokeBalls
                 val alive = remaining != null && slot < remaining
                 if (alive) {
-                    drawCircle(Color.White, radius, center)
-                    drawArc(Color(0xFFEF5350), 180f, 180f, true,
-                        topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2))
-                    drawLine(ink, center - Offset(radius, 0f), center + Offset(radius, 0f), 1.5.dp.toPx())
-                    drawCircle(ink, 2.5.dp.toPx(), center)
-                    drawCircle(Color.White, 1.2.dp.toPx(), center)
+                    drawReplayPokeBall(center, radius)
                 } else if (remaining != null) {
                     drawCircle(ink, radius, center)
                     drawLine(unavailable, center - Offset(3.dp.toPx(), 3.dp.toPx()),
@@ -59,7 +55,7 @@ internal fun ReplayResourceBadge(resources: ReplayTeamResources, side: String, e
                     drawLine(unavailable, center + Offset(-3.dp.toPx(), 3.dp.toPx()),
                         center + Offset(3.dp.toPx(), -3.dp.toPx()), 1.dp.toPx())
                 }
-                drawCircle(if (alive) Color.White else unavailable, radius, center, style = Stroke(1.dp.toPx()))
+                if (!alive) drawCircle(unavailable, radius, center, style = Stroke(1.dp.toPx()))
             }
             repeat(2) { slot ->
                 val x = x(79 + slot * 23)
@@ -91,6 +87,17 @@ internal fun ReplayResourceBadge(resources: ReplayTeamResources, side: String, e
             if (!mirrored) ReplayEnergyLabel(energy, side)
         }
     }
+}
+
+internal fun DrawScope.drawReplayPokeBall(center: Offset, radius: Float) {
+    val ink = Color(0xFF17272A)
+    drawCircle(Color.White, radius, center)
+    drawArc(Color(0xFFEF5350), 180f, 180f, true,
+        topLeft = center - Offset(radius, radius), size = Size(radius * 2, radius * 2))
+    drawLine(ink, center - Offset(radius, 0f), center + Offset(radius, 0f), radius * (1.5f / 7f))
+    drawCircle(ink, radius * (2.5f / 7f), center)
+    drawCircle(Color.White, radius * (1.2f / 7f), center)
+    drawCircle(Color.White, radius, center, style = Stroke(radius / 7f))
 }
 
 @Composable

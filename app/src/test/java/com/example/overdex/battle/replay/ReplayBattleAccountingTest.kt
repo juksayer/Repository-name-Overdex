@@ -49,6 +49,15 @@ class ReplayBattleAccountingTest {
         assertEquals(ReplayTeamResources(2, null), track.stateAt(2))
     }
 
+    @Test fun `an invalid native zero does not erase a ball`() {
+        val player = listOf(event("one", ArchivedPlayerPokeBallCountMeasured(1, 3), 1),
+            event("hidden", ArchivedPlayerPokeBallCountMeasured(0, 3), 2))
+        val opponent = listOf(event("one", ArchivedOpponentBattleResourceCountMeasured("POKE_BALLS", 1, 3), 1),
+            event("hidden", ArchivedOpponentBattleResourceCountMeasured("POKE_BALLS", 0, 3), 2))
+        assertEquals(1, ReplayResourceTrack(player, "PLAYER").stateAt(3).pokeBalls)
+        assertEquals(1, ReplayResourceTrack(opponent, "OPPONENT").stateAt(3).pokeBalls)
+    }
+
     @Test fun `energy stays with each combatant through switches and mirrors`() {
         val model = MatchReplayModel(MatchArchive(matchId = "match", articles = listOf(
             timed("p", ArchivedActivePokemonSpeciesWitnessed("PLAYER", "Camerupt", 323), 0.0),

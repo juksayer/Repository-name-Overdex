@@ -59,14 +59,25 @@ internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, proje
     val finalPlayerHandoffReferences = handoff.singleOrNull { it.basis == DepartureCryFaint.LAST }?.evidenceReferences.orEmpty()
     val handoffDepartureAudioIds = handoff.mapTo(hashSetOf()) { it.sourceArticleId }
 
+    private val bursts = ReplayBurstFaint.resolve(records + audioRecords)
+
+    private fun projectedArticleId(loss: TerminalChargedFaintResolution) =
+        "replay-terminal-charge:${loss.side}:${loss.sourceArticleId}:${loss.atNanos}"
+
     val resolutionsByArticleId = (DepartureCryFaint.resolve(records + audioRecords) + TerminalChargedFaintResolver.resolve(records + playerShieldRecords) + handoff +
-        ReplayBurstFaint.resolve(records + audioRecords))
+        bursts.map { it.faint })
         .distinctBy { it.side to TeamLossResolver.speciesKey(it.owner.speciesName) }
         .filterNot { loss -> existing.any { a ->
             (a.payload as? ArchivedActivePokemonFaintedWitnessed)?.let {
                 it.side == loss.side.name && it.speciesName?.let(TeamLossResolver::speciesKey) ==
                     TeamLossResolver.speciesKey(loss.owner.speciesName) } == true
-        } }.map(::includeOriginalFaint).associateBy { "replay-terminal-charge:${it.side}:${it.sourceArticleId}:${it.atNanos}" }
+        } }.map(::includeOriginalFaint).associateBy(::projectedArticleId)
+
+    val visualIntervalsByArticleId = bursts.mapNotNull { burst ->
+        val interval = burst.visualInterval ?: return@mapNotNull null
+        val id = projectedArticleId(burst.faint)
+        if (resolutionsByArticleId[id]?.basis == burst.faint.basis) id to interval else null
+    }.toMap()
 
     val articles = existing + resolutionsByArticleId.mapNotNull { (id, loss) ->
         val original = unique[loss.sourceArticleId] ?: return@mapNotNull null

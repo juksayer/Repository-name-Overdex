@@ -9,12 +9,34 @@ import java.io.File
 
 /** Called by the archive worker, never by the testimony queue or a Witness. */
 internal object MatchProcessingDiagnosticExport {
+    /** Small, match-scoped receipt file even when the optional profiler is off. */
+    @Synchronized fun writeBadgeReceipts(directory: File, match: Match) {
+        val snapshot = match.badgeAlarmJournal.snapshot()
+        if (snapshot.total == 0L) return
+        val json = Json { encodeDefaults = true }
+        val report = buildJsonObject {
+            put("matchId", match.matchId)
+            put("badgeConcierge", json.encodeToJsonElement(snapshot))
+        }
+        directory.mkdirs()
+        val safeName = match.matchId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(100)
+        val temporary = File.createTempFile("badge-", ".tmp", directory)
+        try {
+            temporary.writeText(report.toString())
+            java.nio.file.Files.move(temporary.toPath(), File(directory, "$safeName.json").toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temporary.delete()
+        }
+    }
+
     fun write(directory: File, match: Match) {
         val snapshot = match.processingDiagnostics?.snapshot() ?: return
         val hp = match.realityTimeline.getArticles().lastOrNull { it.payload is HpObservationPipelineMeasured }
         val json = Json { classDiscriminator = "kind" }
         val report = buildJsonObject {
             put("matchId", match.matchId)
+            put("badgeConcierge", json.encodeToJsonElement(match.badgeAlarmJournal.snapshot()))
             match.finishingReviewDiagnostics?.let { diagnostics ->
                 val ids = match.realityTimeline.getArticles().asSequence().filter { it.payload is com.example.overdex.battle.custody.FinishingHitCredited }
                     .map { it.id.value }.toSet()

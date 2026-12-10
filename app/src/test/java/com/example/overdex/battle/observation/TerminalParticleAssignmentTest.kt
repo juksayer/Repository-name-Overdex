@@ -182,4 +182,40 @@ class TerminalParticleAssignmentTest {
         clock += TerminalVisualCaptureGate.WINDOW_NANOS
         assertNull(gate.particleAssignment())
     }
+
+    @Test fun `low living HP can admit a visual count cue without a missing bar or cry`() {
+        for (side in ActivePokemonSide.entries) {
+            clock = start
+            gate.beginSession(start)
+            gate.observe(article(ActiveHpBarMeasured(side, 0, 0, 100, 10, .12f)))
+            val assignment = requireNotNull(gate.particleAssignment())
+            assertEquals(side, assignment.side)
+            val startedAt = start + 200_000_000L
+            clock = start + 800_000_000L
+            val clearedAt = clock
+            assertTrue(gate.allowsDepartureBurst(assignment, startedAt, clearedAt))
+            clock += 100_000_000L
+            gate.observe(article(ActivePokemonSpeciesWitnessed(side, "New", appearanceStartedAtNanos = clock)))
+            assertFalse(gate.allowsDepartureBurst(assignment, startedAt, clearedAt))
+        }
+    }
+
+    @Test fun `charge effects can cue a badge only after release on the receiving side`() {
+        gate.prepare(cue(AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS))
+        val assignment = requireNotNull(gate.particleAssignment())
+        clock = start + second
+        assertFalse(gate.allowsDepartureBurst(assignment, start, clock))
+
+        val releaseAt = clock
+        gate.observe(article(ChargeMoveUsedAnnounced))
+        clock += 700_000_000L
+        val clearedAt = clock
+        assertFalse(gate.allowsDepartureBurst(assignment, releaseAt - 1, clearedAt))
+        assertFalse(gate.allowsDepartureBurst(assignment.copy(side = player), releaseAt, clearedAt))
+        assertTrue(gate.allowsDepartureBurst(assignment, releaseAt, clearedAt))
+        clock += TerminalVisualCaptureGate.MAX_SOURCE_AGE_NANOS + 1
+        assertFalse(gate.allowsDepartureBurst(assignment, releaseAt, clearedAt))
+        gate.endSession()
+        assertFalse(gate.allowsDepartureBurst(assignment, releaseAt, clock))
+    }
 }

@@ -8,7 +8,7 @@ internal class CompleteHpBarTrack {
     data class Change(val sample: CompleteHpBarSample, val status: String, val candidateSince: Long?)
     private data class Track(var sample: CompleteHpBarSample, var at: Long,
         var firstOrange: Long? = null, var orangeCount: Int = 0, var status: String? = null,
-        var liveDamageVisible: Boolean? = null, var unavailableAt: Long? = null)
+        var damageVisible: Boolean? = null, var unavailableAt: Long? = null)
     private val tracks = mutableMapOf<ActivePokemonSide, Track>()
     private val boundaries = mutableMapOf<ActivePokemonSide, Long>()
     private val generations = mutableMapOf<ActivePokemonSide, Long>()
@@ -45,7 +45,10 @@ internal class CompleteHpBarTrack {
         track.firstOrange = null
         track.orangeCount = 0
     }
-    @Synchronized fun accept(side: ActivePokemonSide, sample: CompleteHpBarSample, at: Long, generation: Long): Change? {
+    @Synchronized fun accept(
+        side: ActivePokemonSide, sample: CompleteHpBarSample, at: Long, generation: Long,
+        trackUnresolvedDamage: Boolean = false,
+    ): Change? {
         if (generation != generation(side) || at <= (boundaries[side] ?: Long.MIN_VALUE)) return null
         val old = tracks[side]
         if (old != null && at <= old.at) return null
@@ -78,11 +81,14 @@ internal class CompleteHpBarTrack {
         }
         // Publish the appearance/disappearance of a damage trail even when
         // live fill remains. It is color evidence, not a damage amount or KO.
-        val liveDamageVisible = if (status == "LIVE_COLOR") sample.damageColumns > 0 else null
-        val changed = track.status != status ||
-            (status == "LIVE_COLOR" && track.liveDamageVisible != liveDamageVisible)
+        val damageVisible = when (status) {
+            "LIVE_COLOR" -> sample.damageColumns > 0
+            "UNRESOLVED_COLOR" -> sample.coherentDamage.takeIf { trackUnresolvedDamage }
+            else -> null
+        }
+        val changed = track.status != status || track.damageVisible != damageVisible
         track.sample = sample; track.at = at; track.status = status
-        track.liveDamageVisible = liveDamageVisible
+        track.damageVisible = damageVisible
         return if (changed) Change(sample, status, track.firstOrange) else null
     }
     companion object {

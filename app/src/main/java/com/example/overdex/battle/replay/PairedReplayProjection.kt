@@ -35,7 +35,7 @@ internal class PairedReplayProjection(
                 impact < combatant.identityEstablishedAtNanos) return@mapNotNull null
             // A primary action nearby may be the same attack. Keep its source
             // evidence in the archive and avoid drawing a second projectile.
-            if (scene.fastMoveActions.any { it.side == observation.side &&
+            if ((scene.fastMoveActions + scene.fastMoveArtworkActions).any { it.side == observation.side &&
                     kotlin.math.abs(it.impactAtNanos - impact) <= DUPLICATE_WINDOW }) return@mapNotNull null
             ReplayFastMoveAction(observation.side, null, null, start,
                 ((cursor - start).toFloat() / DURATION).coerceIn(0f, 1f),

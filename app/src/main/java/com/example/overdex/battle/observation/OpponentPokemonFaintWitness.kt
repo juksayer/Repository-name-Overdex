@@ -3,7 +3,14 @@ package com.example.overdex.battle.observation
 import com.example.overdex.battle.inference.DepartureCryFaint
 import com.example.overdex.battle.custody.ActivePokemonFaintedWitnessed
 import com.example.overdex.battle.custody.ActivePokemonSide
+import com.example.overdex.battle.custody.ActiveHpBarMeasured
+import com.example.overdex.battle.custody.ActivePokemonSpeciesWitnessed
 import com.example.overdex.battle.custody.BattleCryCandidatesMeasured
+import com.example.overdex.battle.custody.CompleteHpBarObserved
+import com.example.overdex.battle.custody.OpponentBattleResource
+import com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured
+import com.example.overdex.battle.custody.PlayerPokeBallCountMeasured
+import com.example.overdex.battle.custody.RawTestimony
 import com.example.overdex.battle.custody.SourceId
 import com.example.overdex.battle.inference.TeamLossResolver
 import com.example.overdex.battle.inference.VerifiedHpFaintResolver
@@ -50,24 +57,56 @@ internal class MatchFaintSignals(
 ) {
     private data class Producer(val owner: PokemonFaintWitness, val source: SourceId)
     private val producers = mutableMapOf<ActivePokemonSide, Producer>()
-    private val opponent = TeamFaintTracker(ActivePokemonSide.OPPONENT, opponentHistory)
-    private val trackers = mutableMapOf(ActivePokemonSide.OPPONENT to opponent)
+    private val trackers = mapOf(
+        ActivePokemonSide.OPPONENT to TeamFaintTracker(ActivePokemonSide.OPPONENT, opponentHistory),
+        ActivePokemonSide.PLAYER to TeamFaintTracker(ActivePokemonSide.PLAYER),
+    )
     private val attachedBefore = mutableSetOf<ActivePokemonSide>()
-    private var opponentChanged = false
+    private val presented = mutableMapOf<ActivePokemonSide, Set<String>>()
+    private val changed = mutableSetOf<ActivePokemonSide>()
 
     @Synchronized fun takeOpponentHudUpdate(): Set<String>? {
-        if (!opponentChanged) return null
-        opponentChanged = false
-        return opponent.currentFaintNames()
+        return takeHudUpdate(ActivePokemonSide.OPPONENT)
+    }
+
+    @Synchronized fun takeHudUpdates(): Map<ActivePokemonSide, Set<String>> =
+        changed.toList().mapNotNull { side -> takeHudUpdate(side)?.let { side to it } }.toMap()
+
+    /** An accepted source read can be shown before its artifact/article queues finish. */
+    @Synchronized fun preview(article: RealityArticle): Set<String>? {
+        val side = when (val payload = article.payload) {
+            is ActivePokemonSpeciesWitnessed -> payload.side
+            is ActiveHpBarMeasured -> payload.side
+            is CompleteHpBarObserved -> payload.side
+            is PlayerPokeBallCountMeasured -> ActivePokemonSide.PLAYER
+            is OpponentBattleResourceCountMeasured -> ActivePokemonSide.OPPONENT.takeIf {
+                payload.resource == OpponentBattleResource.POKE_BALLS
+            }
+            else -> null
+        } ?: return null
+        if (!trackers.getValue(side).preview(article)) return null
+        changed += side
+        return takeHudUpdate(side)
+    }
+
+    private fun takeHudUpdate(side: ActivePokemonSide): Set<String>? {
+        if (!changed.remove(side)) return null
+        val names = trackers.getValue(side).currentFaintNames()
+        if (names == presented[side].orEmpty()) return null
+        presented[side] = names
+        return names
     }
 
     @Synchronized fun attach(side: ActivePokemonSide, owner: PokemonFaintWitness, source: SourceId) {
         check(side !in producers) { "A faint witness is already active for ${side.name}" }
         val producer = Producer(owner, source)
-        val tracker = trackers.getOrPut(side) { TeamFaintTracker(side) }
+        val tracker = trackers.getValue(side)
         // Restore all facts first. An old prefix must not announce a faint already
         // contradicted later in the ledger. The tracker retains its budget across reattachment.
-        if (attachedBefore.add(side)) history().forEach(tracker::observe)
+        if (attachedBefore.add(side)) {
+            history().forEach(tracker::observe)
+            changed += side
+        }
         producers[side] = producer
         publish(side, producer, tracker)
     }
@@ -79,12 +118,17 @@ internal class MatchFaintSignals(
     @Synchronized fun observe(article: RealityArticle) {
         for ((side, tracker) in trackers) {
             if (!tracker.observe(article)) continue
-            if (side == ActivePokemonSide.OPPONENT) opponentChanged = true
+            changed += side
             producers[side]?.let { publish(side, it, tracker) }
         }
     }
 
     private fun publish(side: ActivePokemonSide, producer: Producer, tracker: TeamFaintTracker) {
+        for (notice in tracker.takeReservationNotices()) {
+            custody.submitTestimony(SourceId("${side.name}_LIVE_HANDOFF_RESERVATION"),
+                RawTestimony("${notice.status} | ${notice.owner}"), notice.source.perceivedAt, null,
+                notice.evidenceIds, requireNotNull(notice.source.monotonicTimeNanos))
+        }
         for (faint in tracker.decisions()) {
             custody.submitTestimony(producer.source,
                 ActivePokemonFaintedWitnessed(side, faint.speciesName, faint.speciesId, faint.basis),
@@ -109,7 +153,23 @@ internal class TeamFaintTracker(
     private val side: ActivePokemonSide = ActivePokemonSide.OPPONENT,
     private val history: LiveTeamLossHistory = LiveTeamLossHistory(side),
 ) {
-    fun currentFaintNames() = history.currentFaints.map { it.first.speciesName }.toSet()
+    private val reservations = LiveOutgoingFaintReservations(side)
+    fun preview(article: RealityArticle) = reservations.observe(article, inTimeline = false)
+    fun takeReservationNotices() = reservations.takeNotices()
+
+    fun currentFaintNames(): Set<String> {
+        val inferred = reservations.resolutions
+        val shadowedKeys = history.resolutions.flatMap { loss ->
+            loss.resolvedCandidates.filter { candidate -> inferred.any { it.count.id.value == loss.lossId } ||
+                reservations.blocksIncoming(loss.lossId, candidate.speciesName) }
+                .map { TeamLossResolver.speciesKey(it.speciesName) }
+        }.toSet()
+        val independentlyFainted = (history.hpReconciliation.faints.map { it.owner } + history.terminalFaints.map { it.owner })
+            .map { TeamLossResolver.speciesKey(it.speciesName) }.toSet()
+        return (history.currentFaints.map { it.first.speciesName }
+            .filter { TeamLossResolver.speciesKey(it) !in shadowedKeys - independentlyFainted } + inferred.map { it.owner.speciesName }).toSet()
+    }
+
     private val deliveredOwners = mutableMapOf<String, Long>()
     private val countSlots = mutableMapOf<Int, String>()
     private val cries = linkedMapOf<String, RealityArticle>()
@@ -125,14 +185,32 @@ internal class TeamFaintTracker(
         (article.payload as? BattleCryCandidatesMeasured)?.takeIf {
             it.candidates.isNotEmpty() && it.cueKind != "FAST_MOVE_IMPACT"
         }?.let { cries[article.id.value] = article }
-        return history.accept(article)
+        val reserved = reservations.observe(article)
+        return history.accept(article) || reserved
     }
 
     fun decisions(): List<TeamFaintDecision> {
+        val reservedDecisions = reservations.resolutions.mapNotNull { faint ->
+            if (!faint.committed) return@mapNotNull null
+            val key = TeamLossResolver.speciesKey(faint.owner.speciesName)
+            val slot = 2 - faint.afterCount
+            if (slot in countSlots) return@mapNotNull null
+            val at = requireNotNull(faint.count.monotonicTimeNanos)
+            if (key in deliveredOwners) {
+                if (deliveredOwners.getValue(key) <= at) countSlots[slot] = key
+                return@mapNotNull null
+            }
+            if (!reserve(key, at)) return@mapNotNull null
+            countSlots[slot] = key
+            TeamFaintDecision(faint.owner.speciesName, faint.owner.speciesId, faint.evidenceIds, false,
+                "${side.name}_LIVE_HANDOFF_COUNT_CORROBORATED", faint.count)
+        }
         val countDecisions = history.resolutions.flatMap { loss ->
+            if (reservations.resolutions.any { it.count.id.value == loss.lossId }) return@flatMap emptyList()
             val source = history.source(loss.lossId) ?: return@flatMap emptyList()
             val aggregate = loss.beforeCount - loss.afterCount > 1
             loss.resolvedCandidates.mapNotNull { candidate ->
+                if (reservations.blocksIncoming(loss.lossId, candidate.speciesName)) return@mapNotNull null
                 val key = TeamLossResolver.speciesKey(candidate.speciesName)
                 val slots = (3 - loss.beforeCount) until (3 - loss.afterCount)
                 if (slots.any { countSlots[it] == key }) return@mapNotNull null
@@ -168,7 +246,7 @@ internal class TeamFaintTracker(
         }
         val hpDecisions = history.hpReconciliation.faints.mapNotNull { loss ->
             val key = TeamLossResolver.speciesKey(loss.owner.speciesName)
-            if (history.resolutions.any { count -> count.resolvedCandidates.any {
+            if (history.resolutions.any { count -> !reservations.blocksIncoming(count.lossId, loss.owner.speciesName) && count.resolvedCandidates.any {
                     TeamLossResolver.speciesKey(it.speciesName) == key } }) return@mapNotNull null
             val source = history.source(loss.emptyArticleId) ?: return@mapNotNull null
             if (!reserve(key, loss.atNanos)) return@mapNotNull null
@@ -177,7 +255,7 @@ internal class TeamFaintTracker(
         }
         val terminalDecisions = history.terminalFaints.mapNotNull { loss ->
             val key = TeamLossResolver.speciesKey(loss.owner.speciesName)
-            if (history.resolutions.any { count -> count.resolvedCandidates.any {
+            if (history.resolutions.any { count -> !reservations.blocksIncoming(count.lossId, loss.owner.speciesName) && count.resolvedCandidates.any {
                     TeamLossResolver.speciesKey(it.speciesName) == key } } ||
                 history.hpReconciliation.faints.any { TeamLossResolver.speciesKey(it.owner.speciesName) == key }) return@mapNotNull null
             val source = history.source(loss.sourceArticleId) ?: return@mapNotNull null
@@ -189,7 +267,7 @@ internal class TeamFaintTracker(
             TeamFaintDecision(loss.owner.speciesName, loss.owner.speciesId, loss.evidenceReferences, onset, loss.basis,
                 sample?.let { source.copy(perceivedAt = it.wallTimeMillis, monotonicTimeNanos = it.sourceAtNanos) } ?: source)
         }
-        return countDecisions + hpDecisions + terminalDecisions
+        return reservedDecisions + countDecisions + hpDecisions + terminalDecisions
     }
 
     private fun reserve(owner: String, at: Long, lastActiveDeparture: Boolean = false): Boolean {

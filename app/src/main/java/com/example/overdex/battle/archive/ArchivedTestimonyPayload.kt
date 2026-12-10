@@ -1,5 +1,6 @@
 package com.example.overdex.battle.archive
 
+import com.example.overdex.battle.custody.ResultTransitionFadeSample
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -48,6 +49,17 @@ data class ArchivedMatchOutcomeLabelWitnessed(
     val basis: String,
     val ocr: com.example.overdex.model.observation.OcrTextEvidence,
     val supportingFrameCount: Int,
+) : ArchivedTestimonyPayload
+
+@Serializable
+@SerialName("result_transition_visual_observed")
+data class ArchivedResultTransitionVisualObserved(
+    val lastLitAtNanos: Long,
+    val blackoutAtNanos: Long,
+    val lastBlackAtNanos: Long,
+    val fieldReturnAtNanos: Long,
+    val fadeStartNanos: Long? = null,
+    val fadeSamples: List<ResultTransitionFadeSample> = emptyList(),
 ) : ArchivedTestimonyPayload
 
 @Serializable
@@ -369,6 +381,7 @@ data class ArchivedCompleteHpBarObserved(
     val railBrightness: Float, val backgroundBrightness: Float?,
     val backgroundMaskedColumns: Int = 0,
     val unmaskedUncertainColumns: Int? = null,
+    val coherentDamageColor: Boolean? = null,
 ) : ArchivedTestimonyPayload
 
 @Serializable

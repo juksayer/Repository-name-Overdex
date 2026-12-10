@@ -11,4 +11,6 @@ data class CompleteHpBarObserved(
     val railBrightness: Float, val backgroundBrightness: Float?,
     val backgroundMaskedColumns: Int = 0,
     val unmaskedUncertainColumns: Int? = null,
+    /** A continuous orange fill was visible, even if the remaining columns were unreadable. */
+    val coherentDamageColor: Boolean? = null,
 ) : TestimonyPayload

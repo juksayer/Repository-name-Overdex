@@ -14,6 +14,7 @@ import com.example.overdex.battle.custody.VisualCaptureGapObserved
 import com.example.overdex.battle.custody.OutOfBattleMenuWitnessed
 import com.example.overdex.battle.custody.MatchStarted
 import com.example.overdex.battle.custody.MatchEnded
+import com.example.overdex.battle.custody.ResultTransitionVisualObserved
 import com.example.overdex.battle.custody.PlayerPokeBallCountMeasured
 import com.example.overdex.battle.custody.PokemonIdentified
 import com.example.overdex.battle.custody.RawTestimony
@@ -90,6 +91,10 @@ object RealityArticleArchiveMapper {
             }
             is com.example.overdex.battle.custody.MatchOutcomeLabelWitnessed -> ArchivedMatchOutcomeLabelWitnessed(
                 p.result.name, p.rawText, p.basis, p.ocr, p.supportingFrameCount
+            )
+            is ResultTransitionVisualObserved -> ArchivedResultTransitionVisualObserved(
+                p.lastLitAtNanos, p.blackoutAtNanos, p.lastBlackAtNanos, p.fieldReturnAtNanos,
+                p.fadeStartNanos, p.fadeSamples.toList(),
             )
             is MatchRecordStarted -> ArchivedMatchRecordStarted
             is BattleOverlayOpened -> ArchivedBattleOverlayOpened(p.reason.name)
@@ -274,6 +279,7 @@ object RealityArticleArchiveMapper {
                 p.sourceWidth, p.sourceHeight, p.interiorColumns, p.liveColumns, p.damageColumns,
                 p.status, p.candidateStartedAtNanos, p.appearanceStartedAtNanos,
                 p.railBrightness, p.backgroundBrightness, p.backgroundMaskedColumns, p.unmaskedUncertainColumns,
+                p.coherentDamageColor,
             )
             is ActiveHpBarMeasured -> ArchivedActiveHpBarMeasured(
                 side = p.side.name,

@@ -831,6 +831,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         match.playerSwitchBadgeLookback = com.example.overdex.battle.observation.PlayerSwitchBadgeLookback(
             calibration.playerPokeBallsRegion, cropArtifactStore
         )
+        match.enableOpponentBallLookback(calibration.opponentPokeBallsRegion, cropArtifactStore)
         val teamResourceSnapshotGate = TeamResourceSnapshotGate(
             cropNames = teamResourceCrops,
             pokeBallCropNames = setOf(
@@ -1042,6 +1043,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         observationDispatcher.register(DeviceMotionPulseWitness(battleEvidenceLive))
         observationDispatcher.register(inactiveBenchSnapshotGate)
         observationDispatcher.register(matchOutcomeCaptureGate)
+        observationDispatcher.register(com.example.overdex.battle.observation.ResultTransitionVisualWitness(
+            input, phase = { session.phase.value }, onFieldReturn = matchOutcomeCaptureGate::observeFieldReturnAfterBlackout,
+        ))
         // Cache the setting briefly, but notice changes made during a session.
         // Reading PointerLocation pixels is optional; never mistake its ink for
         // a Pokémon type glyph, including at the right-hand end of the strip.
@@ -1249,6 +1253,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                 }
             },
             onPlayerGradeVisualHint = { at -> terminalVisualGate.preparePlayerGradeVisualHint(at) },
+            onReceivingPromptVisualHint = { at -> terminalVisualGate.prepareReceivingPromptVisualHint(at) },
             onCompleteColorCaptured = { payload, at ->
                 chargeTextProtection.observeBar(payload, at)
                 if (com.example.overdex.battle.observation.isCompleteBarAttentionHint(payload)) {
@@ -1278,6 +1283,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         ))
         observationDispatcher.register(com.example.overdex.battle.observation.TerminalParticleWitness(
             input, calibration, terminalVisualGate,
+            onDepartureBurst = teamResourceSnapshotGate::requestDepartureCheck,
         ))
         observationDispatcher.register(activeHpBarWitness)
         observationDispatcher.register(CropCaptureWitness(
@@ -1922,6 +1928,10 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             }
             // Export processing progress independently of archive export success.
             // This archive worker is independent of Match's congested processing queue.
+            if (drainingMatch != null) runCatching {
+                com.example.overdex.battle.observation.MatchProcessingDiagnosticExport.writeBadgeReceipts(
+                    java.io.File(getApplication<Application>().filesDir, "diagnostics/badge_concierge"), drainingMatch)
+            }.onFailure { Log.w("BADGE_CONCIERGE", "Unable to save badge receipts", it) }
             if (drainingMatch?.processingDiagnostics != null) runCatching {
                 com.example.overdex.battle.observation.MatchProcessingDiagnosticExport.write(
                     java.io.File(getApplication<Application>().filesDir, "diagnostics/match_processing"), drainingMatch)

@@ -25,11 +25,25 @@ internal data class PairedReplayEvent(
     val ambiguous: Boolean,
 )
 
+internal data class PairedChargeBanner(
+    val banner: ArchivedRealityArticle,
+    val crop: ArchivedRealityArticle,
+    val release: ArchivedRealityArticle,
+    val species: String,
+    val move: String,
+    val sourceOffsetNanos: Long,
+    val mappedOffsetNanos: Long,
+    val alignmentResidualNanos: Long,
+) {
+    val latestMappedOffsetNanos get() = mappedOffsetNanos + alignmentResidualNanos
+}
+
 internal data class PairedReplayEvidence(
     val secondaryClockOffsetNanos: Long,
     val anchorResidualNanos: Long,
     val events: List<PairedReplayEvent>,
     val alignedIdentities: List<ReplayIdentityObservation> = emptyList(),
+    val peerChargeBanners: List<PairedChargeBanner> = emptyList(),
 )
 
 /**
@@ -141,8 +155,38 @@ internal object PairedReplayEvidenceBuilder {
                 "PAIRED BADGE OR ENTRY", sourceId = row.sourceId, confidence = row.confidence, articleId = row.articleId,
                 evidenceArticleIds = listOf(secondary.matchId, source.articleId, row.articleId).distinct())
         }
-        return PairedReplayEvidence(offset, residual, events.sortedBy { it.observations.minOf { o -> o.offsetNanos } }, identities)
+        return PairedReplayEvidence(offset, residual, events.sortedBy { it.observations.minOf { o -> o.offsetNanos } },
+            identities, peerChargeBanners(secondary, sStart, offset, residual))
     }
+
+    /** A banner with no sided identity article can constrain an already attributed local use. */
+    private fun peerChargeBanners(peer: MatchArchive, start: Long, offset: Long, residual: Long): List<PairedChargeBanner> {
+        val rows = peer.articles.filter { it.matchId == peer.matchId }
+        val byId = rows.groupBy { it.articleId }
+        return rows.mapNotNull { release ->
+            if (release.payload != ArchivedChargeMoveUsedAnnounced ||
+                release.sourceId != "CHARGE_MOVE_USED_ANNOUNCEMENT_WITNESS") return@mapNotNull null
+            val at = release.monotonicTimeNanos?.takeIf { it >= start } ?: return@mapNotNull null
+            val banner = release.evidenceReferences.orEmpty().mapNotNull { byId[it]?.singleOrNull() }
+                .singleOrNull { it.sourceId == "ANNOUNCEMENT_WITNESS" && it.monotonicTimeNanos == at }
+                ?: return@mapNotNull null
+            val text = (banner.payload as? ArchivedRawText)?.value?.trim()?.replace(Regex("\\s+"), " ")
+                ?: return@mapNotNull null
+            val match = COMPLETE_USED_BANNER.matchEntire(text) ?: return@mapNotNull null
+            val crop = banner.evidenceReferences.orEmpty().mapNotNull { byId[it]?.singleOrNull() }.singleOrNull {
+                val captured = it.payload as? ArchivedCropCaptured
+                it.sourceId == "ANNOUNCEMENT_CROP_CAPTURE" && it.monotonicTimeNanos == at &&
+                    captured?.cropName == "AnnouncementCrop" && captured.overlayBounds == null &&
+                    captured.mediaType == "image/png" && captured.byteCount > 0 &&
+                    captured.artifactPath == "artifacts/crops/sha256/${captured.sha256}.png" &&
+                    captured.cropLeft in 0 until captured.cropRight && captured.cropRight <= captured.sourceWidth &&
+                    captured.cropTop in 0 until captured.cropBottom && captured.cropBottom <= captured.sourceHeight
+            } ?: return@mapNotNull null
+            PairedChargeBanner(banner, crop, release, match.groupValues[1], match.groupValues[2], at - start, at - start + offset, residual)
+        }.distinctBy { it.banner.articleId }
+    }
+
+    private val COMPLETE_USED_BANNER = Regex("([^!?.]+?) used ([^!?.]+)!", RegexOption.IGNORE_CASE)
 
     private fun start(archive: MatchArchive): Long = requireNotNull(archive.withWitnessedBattleStart().articles.singleOrNull {
         it.payload is ArchivedMatchStarted && it.monotonicTimeNanos != null

@@ -53,6 +53,7 @@ import com.example.overdex.ui.screens.observatory.formatReplayTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
@@ -62,6 +63,26 @@ import java.util.UUID
 /** Exercises the real LCD viewport and case buttons with an isolated Replay fixture. */
 class ReplayLcdLayoutDeviceTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun reviewedGoReadoutKeepsTheArchiveCursorAndStepLength() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val recording = File(context.cacheDir, "charge-review/pixel.zip")
+        assumeTrue("The calibrated Pixel recording is required", recording.isFile)
+        val archive = recording.inputStream().use {
+            MatchArchivePackageReader.read(it, artifactPolicy = MatchArchivePackageReader.ArtifactPolicy.REFERENCES_ONLY)
+        }.copy(mediaIncluded = false)
+        val start = requireNotNull(archive.articles.single { it.payload is ArchivedMatchStarted }.monotonicTimeNanos)
+        val cursor = start + 42 * SECOND
+        val fixture = mountReplay(360, 1f, archive, initialCursorNanos = cursor, readyTimeoutMillis = 90_000)
+        compose.onNodeWithText("GO+00:42.7 /", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(cursor, fixture.cursor) }
+        pressDirection("Down")
+        compose.onNodeWithText("GO+00:43.7 /", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(cursor + SECOND, fixture.cursor) }
+        pressDirection("Up")
+        compose.onNodeWithText("GO+00:42.7 /", substring = true).assertIsDisplayed()
+        compose.runOnIdle { assertEquals(cursor, fixture.cursor) }
+    }
 
     @Test fun compactPixelLcdAtDefaultFontScale() = verifyMenuLabels(344, 1f)
 

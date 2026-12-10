@@ -17,6 +17,41 @@ class ChargedImpactHpWatchPolicyTest {
         it.seed(player, normal.copy(left = 35, right = 228), base - 500_000_000L)
     }
 
+    @Test fun `positive receiving prompt acquires the hurt player before late native text without renewing`() {
+        val watch = seeded()
+        watch.seed(player, normal.copy(left = 35, right = 228, filledFraction = .185f), base - 400_000_000L)
+        assertTrue(watch.mayProbeReceivingPrompt(672, 1419, base))
+        assertFalse(watch.mayProbeReceivingPrompt(672, 1419, base + 119_000_000L))
+        assertTrue(watch.prepareFromReceivingPromptPixels(base))
+        val captureAt = base + 7_500_000_000L
+        val first = requireNotNull(watch.request(672, 1419, captureAt))
+        assertEquals(player, first.side)
+        assertEquals(emptyList<String>(), first.cueArticleIds)
+        assertFalse(watch.mayProbeReceivingPrompt(672, 1419, captureAt))
+        assertTrue(watch.acceptGeometry(first, center, captureAt))
+        assertEquals(ChargedImpactHpWatchPolicy.PreparationResult.SUPPORTED_EXISTING,
+            watch.prepare(player, base + 5_500_000_000L, "saved-prompt"))
+        assertTrue(watch.current(first))
+        watch.impact(base + 7_600_000_000L, "release")
+        val next = requireNotNull(watch.request(672, 1419, captureAt + 33_000_000L))
+        assertEquals(center, next.anchor)
+        assertEquals(listOf("saved-prompt", "release"), next.cueArticleIds)
+        assertFalse(watch.canCapture(base + 10_600_000_001L))
+    }
+
+    @Test fun `receiving visual attention needs recent low player geometry outside charge camera`() {
+        val watch = seeded()
+        assertFalse(watch.mayProbeReceivingPrompt(672, 1419, base))
+        assertTrue(watch.seed(player, normal.copy(filledFraction = .1f), base - 400_000_000L))
+        assertFalse(watch.mayProbeReceivingPrompt(672, 1419, base))
+        assertTrue(watch.seed(player, normal.copy(left = 35, right = 228, filledFraction = .1f), base - 300_000_000L))
+        assertFalse(watch.mayProbeReceivingPrompt(672, 1419, base + 1_300_000_000L))
+        assertEquals(ChargedImpactHpWatchPolicy.PreparationResult.PREPARED, watch.prepare(opponent, base))
+        assertFalse(watch.mayProbeReceivingPrompt(672, 1419, base + 400_000_000L))
+        watch.appearanceBoundary(player, base + 500_000_000L)
+        assertFalse(watch.prepareFromReceivingPromptPixels(base + 600_000_000L))
+    }
+
     @Test fun `orange geometry keeps tracking without consuming the window or renewing its deadline`() {
         val watch=seeded()
         watch.prepare(opponent,base)

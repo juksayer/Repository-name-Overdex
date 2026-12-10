@@ -34,6 +34,7 @@ internal class ChargedImpactHpWatchPolicy {
         var firstImpactAt: Long? = null,
         var qteCueAt: Long? = null,
         val scanFrom: Long = preparedAt + PREPARATION_DELAY_NANOS,
+        val fromReceivingPromptPixels: Boolean = false,
     )
     private val references = mutableMapOf<ActivePokemonSide, ArrayDeque<Reference>>()
     private val impacts = java.util.TreeMap<Long, String?>()
@@ -47,6 +48,7 @@ internal class ChargedImpactHpWatchPolicy {
     private var latestCueAt = Long.MIN_VALUE
     private var retryablePreparation: Pair<ActivePokemonSide, Long>? = null
     private var lastGradeProbeAt: Long? = null
+    private var lastReceivingPromptProbeAt: Long? = null
     private var latestFrameAt = Long.MIN_VALUE
     private var dimensions: Pair<Int, Int>? = null
 
@@ -76,6 +78,18 @@ internal class ChargedImpactHpWatchPolicy {
 
     /** Get Ready belongs to the player; Attack Incoming belongs to the opponent. */
     @Synchronized fun prepare(recipient: ActivePokemonSide, at: Long, articleId: String? = null): PreparationResult {
+        val current = window
+        if (recipient == ActivePokemonSide.PLAYER && articleId != null &&
+            current?.fromReceivingPromptPixels == true && !current.consumed &&
+            latestFrameAt <= current.until &&
+            at in (current.preparedAt - PROMPT_PROBE_INTERVAL_NANOS)..(current.firstImpactAt ?: current.until) &&
+            at > (boundaries[recipient] ?: Long.MIN_VALUE)) {
+            // A later reader can cite the actual prompt without replacing the
+            // live receiving window or shifting its deadline.
+            if (articleId !in current.cueArticleIds) current.cueArticleIds += articleId
+            latestCueAt = maxOf(latestCueAt, at)
+            return PreparationResult.SUPPORTED_EXISTING
+        }
         if (at < latestCueAt || at == latestCueAt && retryablePreparation != (recipient to at))
             return PreparationResult.DUPLICATE_OR_OLDER
         if (boundaries[recipient]?.let { at <= it } == true) return PreparationResult.APPEARANCE_BOUNDARY
@@ -137,6 +151,38 @@ internal class ChargedImpactHpWatchPolicy {
             gradeReference(at) == null) return false
         lastGradeProbeAt = at
         return true
+    }
+
+    @Synchronized fun mayProbeReceivingPrompt(width: Int, height: Int, at: Long): Boolean {
+        if (dimensions != (width to height) || !eligibleReceivingPrompt(at) ||
+            lastReceivingPromptProbeAt?.let { at - it < PROMPT_PROBE_INTERVAL_NANOS } == true) return false
+        lastReceivingPromptProbeAt = at
+        return true
+    }
+
+    @Synchronized fun prepareFromReceivingPromptPixels(at: Long): Boolean {
+        if (!eligibleReceivingPrompt(at)) return false
+        val player = ActivePokemonSide.PLAYER
+        val reference = receivingPromptReference(at) ?: return false
+        latestCueAt = at
+        retryablePreparation = null
+        window = Window(player, at, at + PREPARATION_WINDOW_NANOS, reference.bar, reference.at, ++token,
+            mutableListOf(), fromReceivingPromptPixels = true)
+        impacts.ceilingEntry(at)?.let { impact(it.key, it.value) }
+        return true
+    }
+
+    private fun eligibleReceivingPrompt(at: Long) = at > latestCueAt &&
+        window?.let { at <= it.until } != true && receivingPromptReference(at) != null
+
+    private fun receivingPromptReference(at: Long): Reference? {
+        val side = ActivePokemonSide.PLAYER
+        val width = dimensions?.first ?: return null
+        val boundary = boundaries[side] ?: Long.MIN_VALUE
+        return references[side]?.lastOrNull { it.at <= at }?.takeIf {
+            at > boundary && it.at > boundary && at - it.at in 0..RECEIVING_REFERENCE_AGE_NANOS &&
+                it.bar.centerX < width * .4f && it.bar.filledFraction in Float.MIN_VALUE..0.25f
+        }
     }
 
     @Synchronized fun prepareFromVisualGrade(at: Long): Boolean {
@@ -283,6 +329,7 @@ internal class ChargedImpactHpWatchPolicy {
         referenceEpochs[side] = snapshotReferenceEpoch(side) + 1L
         references.remove(side)
         if (side == ActivePokemonSide.OPPONENT) lastGradeProbeAt = null
+        if (side == ActivePokemonSide.PLAYER) lastReceivingPromptProbeAt = null
         if (retryablePreparation?.first == side) retryablePreparation = null
         if (window?.side == side) { window = null; token++ }
         resetHubOnReturn += side
@@ -300,6 +347,8 @@ internal class ChargedImpactHpWatchPolicy {
         const val IMPACT_WINDOW_NANOS = 3_000_000_000L
         const val MAX_TRACK_GAP_NANOS = 500_000_000L
         const val ACQUISITION_INTERVAL_NANOS = 100_000_000L
+        private const val PROMPT_PROBE_INTERVAL_NANOS = 120_000_000L
+        private const val RECEIVING_REFERENCE_AGE_NANOS = 1_500_000_000L
     }
 }
 

@@ -61,6 +61,20 @@ class LiveLocalizedCryWitness internal constructor(
         fun availability(value: Boolean, at: Long = System.currentTimeMillis()) {
             if (available.getAndSet(value) != value) match.custody.submitInputAvailability(source, value, at)
         }
+        fun considerDeparture(article: RealityArticle) {
+            val sourceAt = article.monotonicTimeNanos ?: return
+            for (candidate in evidence.observe(article)) {
+                match.custody.submitTestimony(SourceId("REPEAT_CRY_DEPARTURE_WITNESS"),
+                    RepeatCryDepartureCandidateObserved(candidate.speciesId, candidate.side,
+                        candidate.possibleAppearanceIds, candidate.cryOccurrenceIds),
+                    article.perceivedAt - (sourceAt - candidate.atNanos) / 1_000_000,
+                    null, candidate.evidenceReferences, candidate.atNanos)
+                // A mirror can wake both sides. Neither wake assigns a name or result.
+                (candidate.side?.let(::listOf) ?: ActivePokemonSide.entries).forEach {
+                    requestDepartureCheck(it, candidate.atNanos)
+                }
+            }
+        }
         match.custody.submitAvailability(source, true, System.currentTimeMillis())
         match.custody.submitInputAvailability(source, false, System.currentTimeMillis())
         worker.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -74,17 +88,7 @@ class LiveLocalizedCryWitness internal constructor(
                     availability(false, article.perceivedAt)
                 if (!evidence.unavailable && chargeContext.accepts(article))
                     probes.send(ChargeJob(article, participants.species, gate.generation))
-                for (candidate in evidence.observe(article)) {
-                    match.custody.submitTestimony(SourceId("REPEAT_CRY_DEPARTURE_WITNESS"),
-                        RepeatCryDepartureCandidateObserved(candidate.speciesId, candidate.side,
-                            candidate.possibleAppearanceIds, candidate.cryOccurrenceIds),
-                        article.perceivedAt - ((article.monotonicTimeNanos ?: candidate.atNanos) - candidate.atNanos) / 1_000_000,
-                        null, candidate.evidenceReferences, candidate.atNanos)
-                    // An unresolved mirror wakes both independent counters, never an invented side.
-                    (candidate.side?.let(::listOf) ?: ActivePokemonSide.entries).forEach {
-                        requestDepartureCheck(it, candidate.atNanos)
-                    }
-                }
+                considerDeparture(article)
             }
         }
         worker.launch {
@@ -101,9 +105,10 @@ class LiveLocalizedCryWitness internal constructor(
                         val onset = start + fit.offsetNanos
                         if (gate.accepts(onset, onset + fit.durationNanos, epoch) &&
                             claim(epoch, fit.speciesId, onset, fit.durationNanos)) {
-                            match.custody.submitTestimony(source, BattleCryLocalized(fit.speciesId, fit.referenceSha256,
+                            val cry = match.custody.submitTestimony(source, BattleCryLocalized(fit.speciesId, fit.referenceSha256,
                                 fit.correlation, fit.durationNanos, "charge-clip-full-waveform-v1"),
                                 row.perceivedAt + fit.offsetNanos / 1_000_000, null, listOf(row.id.value), onset)
+                            if (match.liveFaintEvidenceEnabled()) considerDeparture(match.acceptedLiveEvidenceArticle(cry))
                         }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled
@@ -155,7 +160,8 @@ class LiveLocalizedCryWitness internal constructor(
                                 window.endWallMillis - window.durationNanos / 1_000_000, null,
                                 gate.triggerIds(), window.startNanos)
                             val submitted = System.nanoTime()
-                            val captured = match.awaitRawArticlePublished(record.sequenceNumber)
+                            val captured = if (match.liveFaintEvidenceEnabled()) match.acceptedLiveEvidenceArticle(record)
+                                else match.awaitRawArticlePublished(record.sequenceNumber)
                             val receipt = System.nanoTime()
                             if (gate.accepts(window.startNanos, window.endNanos, window.generation)) for (fit in fits) {
                                 val onset = window.startNanos + fit.offsetNanos
@@ -164,6 +170,7 @@ class LiveLocalizedCryWitness internal constructor(
                                     fit.referenceSha256, fit.correlation, fit.durationNanos),
                                     window.endWallMillis - (window.endNanos - onset) / 1_000_000, null,
                                     listOf(captured.id.value), onset)
+                                if (match.liveFaintEvidenceEnabled()) considerDeparture(match.acceptedLiveEvidenceArticle(cry))
                                 match.processingDiagnostics?.recordCryPositive(CryPositiveTiming(
                                     speciesId = fit.speciesId, catchUp = catchUp, onsetNanos = onset,
                                     windowEndNanos = window.endNanos, bufferedNanos = window.bufferedAtNanos,

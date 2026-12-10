@@ -3,6 +3,9 @@ package com.example.overdex.battle.replay
 import kotlin.math.PI
 import kotlin.math.sin
 
+/** Source frames bounding a qualified collapse effect for presentation. */
+data class ReplayFaintVisualInterval(val startedAtNanos: Long, val clearedAtNanos: Long, val contraction: Boolean = false)
+
 /** A pose sampled from Match time: pause, reverse scrub and playback speed need no animation state. */
 data class ReplayFaintPose(
     val shakePixels: Float,

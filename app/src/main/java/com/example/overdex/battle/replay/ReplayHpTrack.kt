@@ -362,6 +362,13 @@ internal class ReplayHpTrack(
     fastMoveCycles: List<ReplayFastMoveCycle> = emptyList(),
     private val allowLastSeen: (ArchivedRealityArticle) -> Boolean = { true },
     private val sameAppearance: (Long, Long) -> Boolean = { _, _ -> false },
+    pendingIncomingCycles: List<ReplayFastMoveCycle> = emptyList(),
+    pendingRestorationArticles: List<ArchivedRealityArticle> = articles,
+    sameAttackerAppearance: (Long, Long) -> Boolean = { _, _ -> false },
+    pendingTrailReviews: List<ReplayPendingHpTrailReview> = emptyList(),
+    pendingTrailReviewToSource: (Long) -> Long? = { null },
+    pendingTrailRecipientMatches: (String, Long) -> Boolean = { _, _ -> false },
+    sameBattlefieldAppearances: (Long, Long) -> Boolean = { _, _ -> false },
     uninterrupted: (Long, Long) -> Boolean = { _, _ -> true },
 ) {
     private val hpObservations = articles.filter { (it.payload as? ArchivedActiveHpBarMeasured)?.side == side }
@@ -380,6 +387,7 @@ internal class ReplayHpTrack(
     private data class Sample(
         val at: Long, val fraction: Float, val before: Float? = null, val aligned: Boolean = false,
         val projectedUntil: Long? = null,
+        val settledFraction: Float? = null,
     )
     private data class Damage(val at: Long, val before: Float, val aligned: Boolean)
     // The displayed projectile and its HP feedback use the same landing clock.
@@ -392,7 +400,12 @@ internal class ReplayHpTrack(
     // A centered charge-camera bar can briefly belong to the other Pokémon.
     // Check its ownership against ordinary frames on either side before using
     // a low value for the rest of this appearance.
+    private val cameraOwnershipCorrections = if (side == "OPPONENT") {
+        ReplayCameraHpOwnership.contradictedOpponentReads(articles, evidence, sameBattlefieldAppearances)
+    } else emptyMap()
+    private val cameraReturnTimes = cameraOwnershipCorrections.values.toSet()
     private val contradictedCameraSamples = buildSet {
+        addAll(cameraOwnershipCorrections.keys)
         val ordinary = hpObservations.filter {
             !ChargedImpactHpSource.matches(it.sourceId) && evidence.supportsSurvivalAtCapture(it)
         }.groupBy { it.monotonicTimeNanos!! }.toSortedMap()
@@ -482,6 +495,15 @@ internal class ReplayHpTrack(
         }.minByOrNull { cycle -> cycle.witness.sourceTimesNanos.minOf { kotlin.math.abs(it - at) } }?.impactAtNanos
     }
 
+    private val pendingRestorations = ReplayPendingHpRestoration.resolve(
+        pendingRestorationArticles, side, pendingIncomingCycles, evidence, sameAppearance, sameAttackerAppearance,
+    )
+
+    private val pendingTrails = ReplayPendingHpRestoration.trails(
+        pendingRestorationArticles, side, pendingIncomingCycles, evidence, sameAppearance, pendingTrailReviews,
+        pendingTrailReviewToSource, pendingTrailRecipientMatches,
+    )
+
     private val samples = buildList {
         // Preserve an individually witnessed damage tick. When several supported
         // hits share a single measured loss, show steps through that loss only
@@ -507,7 +529,7 @@ internal class ReplayHpTrack(
             val a = first.payload as ArchivedActiveHpBarMeasured
             val b = last.payload as ArchivedActiveHpBarMeasured
             if (compressed.any { (_, step) -> step.replaceSamples.first <= until && step.replaceSamples.last >= from }) continue
-            if (until - from > MAX_DISTRIBUTION_GAP_NANOS ||
+            if (until in cameraReturnTimes || until - from > MAX_DISTRIBUTION_GAP_NANOS ||
                 !allowLastSeen(first) || !allowLastSeen(last) ||
                 ChargedImpactHpSource.matches(first.sourceId) || ChargedImpactHpSource.matches(last.sourceId) ||
                 !evidence.confirmsLiveHp(first) || !evidence.confirmsLiveHp(last) ||
@@ -545,6 +567,13 @@ internal class ReplayHpTrack(
                 else -> null
             }
             if (fraction != null && fraction.validFraction()) {
+                // This bar became readable again. Its clean outline and co-timed
+                // pair establish the new baseline without another impact animation.
+                if (at in cameraReturnTimes && article.sourceId == "OPPONENT_ACTIVE_HP_BAR_WITNESS" &&
+                    article.payload is ArchivedActiveHpBarMeasured) {
+                    add(Sample(at, fraction, settledFraction = fraction))
+                    return@forEach
+                }
                 val owner = if (article.payload is ArchivedActiveHpBarMeasured && !ChargedImpactHpSource.matches(article.sourceId))
                     measuredIncoming.singleOrNull { cycle ->
                         at < cycle.impactAtNanos && cycle.witness.damageTicks.any { tick ->
@@ -557,11 +586,13 @@ internal class ReplayHpTrack(
                     aligned = impact != null))
             }
         }
+        pendingRestorations.forEach { (at, fraction) -> add(Sample(at, fraction, settledFraction = fraction)) }
     }.groupBy { it.at }.map { (at, samples) ->
         // A draining bar can produce several readings for the same hit. Use the
         // measured final fraction and retain the whole orange damage chunk.
         Sample(at, samples.minOf { it.fraction }, samples.mapNotNull { it.before }.maxOrNull(),
-            samples.any { it.aligned }, samples.mapNotNull { it.projectedUntil }.maxOrNull())
+            samples.any { it.aligned }, samples.mapNotNull { it.projectedUntil }.maxOrNull(),
+            samples.mapNotNull { it.settledFraction }.distinct().singleOrNull())
     }.sortedBy { it.at }
     private val pulses = (articles.mapNotNull { article ->
         if (!evidence.accepts(article)) return@mapNotNull null
@@ -613,6 +644,13 @@ internal class ReplayHpTrack(
                 if (sample.at > cursor) break
                 if (sample.at < appearance.start || (end != null && sample.at >= end)) continue
                 if (matchStart != null && sample.at < matchStart) continue
+                if (sample.settledFraction != null) {
+                    fraction = sample.settledFraction
+                    damage = null
+                    projectedUntil = null
+                    measured = true
+                    continue
+                }
                 // The orange trail starts at the fraction actually displayed,
                 // including the full-health convention before the first hit.
                 val before = fraction.takeIf { measured || sample.aligned } ?: sample.before
@@ -626,7 +664,12 @@ internal class ReplayHpTrack(
                 measured = true
             }
         }
-        val recentDamage = damage?.takeIf { it.at >= current.start && cursor - it.at < DAMAGE_TRAIL_NANOS }
+        val recentDamage = damage?.takeIf {
+            val pending = pendingTrails[it.at]
+            it.at >= current.start &&
+                pending?.contradictedAtNanos?.let { at -> cursor < at } != false &&
+                (cursor - it.at < DAMAGE_TRAIL_NANOS || pending?.let { trail -> cursor <= trail.visibleThroughNanos } == true)
+        }
         val pulse = pulses.lastOrNull { it in maxOf(current.start, matchStart ?: Long.MIN_VALUE)..cursor }
         return ReplayHpState(
             filledFraction = fraction,

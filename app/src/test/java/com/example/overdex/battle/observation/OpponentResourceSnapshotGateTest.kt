@@ -284,6 +284,8 @@ class TeamResourceSnapshotGateTest {
             gate.observe(article(ChargeMoveUsedAnnounced, source * ms))
             assertTrue((crops - opponentShields).none(gate::isEnabled))
             now = namedReceipt * ms + 3 * SECOND
+            assertEquals(now < source * ms + 9 * SECOND, gate.isEnabled(opponentShields))
+            now = maxOf(now, source * ms + 9 * SECOND)
             assertTrue(crops.none(gate::isEnabled))
         }
     }
@@ -603,8 +605,11 @@ class TeamResourceSnapshotGateTest {
             now = receivedAt + 3 * SECOND - 1
             gate.observe(article(AttackIncoming, cueAt))
             assertFalse(gate.isEnabled(opponentShields))
-            assertFalse(gate.isEnabled(playerShields))
-            now++
+            // Preparation that finished before the source-time return window
+            // still owes one shield-only follow-up; a later first read is enough.
+            val returnDue = cueAt + 7 * SECOND
+            assertEquals(lag < 7 * SECOND && now >= returnDue, gate.isEnabled(playerShields))
+            now = cueAt + 16 * SECOND
             assertFalse(gate.isEnabled(playerShields))
             gate.observe(article(AttackIncoming, cueAt))
             assertTrue(crops.none(gate::isEnabled))

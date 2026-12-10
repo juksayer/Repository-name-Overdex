@@ -2,6 +2,7 @@ package com.example.overdex.battle.observation
 
 import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.custody.SourceId
+import com.example.overdex.battle.inference.TerminalCollapseSequences
 import com.example.overdex.battle.timeline.observer.ObservationSource
 import com.example.overdex.battle.timeline.observer.ObserverId
 import com.example.overdex.data.BattleCalibration
@@ -20,6 +21,7 @@ internal class TerminalParticleWitness(
     private val gate: TerminalVisualCaptureGate,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val calibrationProvider: () -> BattleCalibration = { calibration },
+    private val onDepartureBurst: ((ActivePokemonSide, Long) -> Unit)? = null,
 ) : Observer {
     override val observerId = ObserverId("TERMINAL_PARTICLE_WITNESS", ObservationSource.SCREEN_CAPTURE)
     override val name = "Terminal Particle Witness"
@@ -41,9 +43,23 @@ internal class TerminalParticleWitness(
         if (!input.supportsIndependentFrameCollectors) return
         val pixels = TerminalParticleFrameMeasurer()
         appearance = TerminalAppearanceFrameMeasurer()
-        buffer = TerminalParticleObservationBuffer({ pixels.reset(); appearance?.reset() }, { payload, refs, at, wall ->
-            match.custody.submitTestimony(SourceId(observerId.id), payload, wall, null, refs, at)
-        })
+        val departure = onDepartureBurst?.let { TerminalCollapseSequences.OrderedTracker() }
+        buffer = TerminalParticleObservationBuffer(
+            resetPixels = {
+                pixels.reset()
+                appearance?.reset()
+                departure?.interrupt()
+            },
+            emit = { payload, refs, at, wall ->
+                match.custody.submitTestimony(SourceId(observerId.id), payload, wall, null, refs, at)
+            },
+            onSample = { assignment, sample ->
+                val burst = departure?.accept(sample)
+                if (burst != null && gate.allowsDepartureBurst(assignment, burst.startedAt, burst.clearedAt)) {
+                    onDepartureBurst?.invoke(assignment.side, burst.clearedAt)
+                }
+            },
+        )
         scope = CoroutineScope(dispatcher + SupervisorJob()).also { currentScope ->
             currentScope.launch {
                 input.supplyFrames { frame ->

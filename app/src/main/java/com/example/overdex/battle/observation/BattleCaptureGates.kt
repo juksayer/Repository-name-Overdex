@@ -19,12 +19,13 @@ private class BoundedCaptureAssignments(
     private val concierge: TeamBadgeConcierge? = null,
 ) {
     private data class Assignment(val from: Long, val until: Long, val confirmationRequested: Boolean = false,
-                                 val retriedOnBadge: Boolean = false)
+                                 val retriedOnBadge: Boolean = false, val hardDeadline: Long = Long.MAX_VALUE)
     private val pending = mutableMapOf<String, Assignment>()
     private val requestedThrough = mutableMapOf<String, Long>()
     private val measuredThrough = mutableMapOf<String, Long>()
 
-    fun request(crops: Set<String>, at: Long, reason: String = "resource_snapshot") {
+    fun request(crops: Set<String>, at: Long, reason: String = "resource_snapshot",
+                cue: AcceptedChargeCaptureCue? = null) {
         val current = now()
         if (at > current) return
         crops.filter { it in cropNames }.forEach { crop ->
@@ -35,9 +36,20 @@ private class BoundedCaptureAssignments(
             // Keep that source time for ordering, but acquire current pixels for
             // a full window. Earlier queued frames/readings cannot finish it.
             pending[crop] = Assignment(current, current + WINDOW_NANOS)
-            concierge?.open(crop, reason, at, current, current + WINDOW_NANOS)
+            concierge?.open(crop, reason, at, current, current + WINDOW_NANOS, cue)
         }
     }
+    /** A delayed, single shield assignment, separate from an early/pre-impact read. */
+    fun badgeReturn(crop: String, at: Long, due: Long, until: Long, cue: AcceptedChargeCaptureCue?) {
+        val current = now()
+        if (crop !in cropNames || current >= until ||
+            (measuredThrough[crop] ?: Long.MIN_VALUE) >= due ||
+            pending[crop]?.let { it.from >= due && it.until >= until } == true) return
+        requestedThrough[crop] = maxOf(at, requestedThrough[crop] ?: Long.MIN_VALUE)
+        pending[crop] = Assignment(current, until, hardDeadline = until)
+        concierge?.open(crop, "post_impact_badge_return", at, current, until, cue)
+    }
+
     fun enabled(crop: String): Boolean = pending[crop]?.let { now() < it.until } == true
     fun accepts(crop: String, at: Long): Boolean = pending[crop]?.let {
         enabled(crop) && at >= it.from && at < it.until && at <= now()
@@ -58,7 +70,7 @@ private class BoundedCaptureAssignments(
     fun candidate(crop: String, at: Long) {
         val assignment = pending[crop] ?: return
         val current = now()
-        val finalDeadline = assignment.from + 2 * WINDOW_NANOS
+        val finalDeadline = minOf(assignment.hardDeadline, maxOf(assignment.until, assignment.from + 2 * WINDOW_NANOS))
         // A queued frame from an earlier assignment cannot extend this one.
         // Neither repeated candidates nor slow decoding can keep capture alive.
         if (assignment.confirmationRequested || at < assignment.from || at >= assignment.until ||
@@ -87,14 +99,21 @@ class TeamResourceSnapshotGate(
     private var scope: CoroutineScope? = null
     private var detachPreparation: (() -> Unit)? = null
     private var preparationGeneration = 0L
-    private var receiptMatchId: String? = null
+    private var receiptMatch: Match? = null
     internal var alarmReceiptSink: ((BadgeAlarmReceipt) -> Unit)? = null
     private val concierge = TeamBadgeConcierge { receipt ->
         alarmReceiptSink?.invoke(receipt)
-        receiptMatchId?.let { android.util.Log.i("BADGE_CONCIERGE", "match=$it $receipt") }
+        receiptMatch?.let {
+            it.badgeAlarmJournal.record(receipt)
+            android.util.Log.i("BADGE_CONCIERGE", "match=${it.matchId} $receipt")
+        }
     }
     private val assignments = BoundedCaptureAssignments(cropNames, now, concierge)
     private var opponentBallCount: Int? = null
+    private data class ShieldReturn(val cueAt: Long, val due: Long, val until: Long,
+                                    val cue: AcceptedChargeCaptureCue?)
+    private val shieldReturns = mutableMapOf<String, ShieldReturn>()
+    private var lastSidedImpactAt: Long? = null
     private var chargeDefender: Pair<ActivePokemonSide, Long>? = null
     private var lastAdjacentCheckAt: Long? = null
     private var lastImpactAt: Long? = null
@@ -152,14 +171,24 @@ class TeamResourceSnapshotGate(
         unsidedEntry = null
         requestSnapshot(setOf(cropName), entry.at)
     }
+    private fun wakeShieldReturn(crop: String) {
+        val retry = shieldReturns[crop] ?: return
+        if (ended || now() < retry.due) return
+        shieldReturns.remove(crop)
+        // No worker wake or frames outside the fixed source-time interval.
+        assignments.badgeReturn(crop, retry.cueAt, retry.due, retry.until, retry.cue)
+    }
+
     @Synchronized fun isEnabled(cropName: String): Boolean {
         checkPendingPlayerEntry(cropName)
+        wakeShieldReturn(cropName)
         concierge.sweep(cropName, now())
         return !ended && (assignments.enabled(cropName) || tentativePlayerBurst(cropName, now()))
     }
     @Synchronized fun acceptsFrame(cropName: String, at: Long): Boolean {
         checkPendingPlayerEntry(cropName)
         if (ended || at < attemptFrom || at > now()) return false
+        wakeShieldReturn(cropName)
         if (tentativePlayerBurst(cropName, at) && tentativePlayerBurst(cropName, now())) return true
         if (!assignments.accepts(cropName, at)) return false
         // A shield count persists. Once initialized, allow its previous frame to finish
@@ -198,8 +227,10 @@ class TeamResourceSnapshotGate(
     @Synchronized internal fun requestResourceWatch(observedAt: Long = now()) = requestSnapshot(shieldCropNames, observedAt, "charge_impact")
     @Synchronized internal fun requestFaintWatch(observedAt: Long = now()) = requestPokeBallSnapshot(observedAt)
     /** A scheduler hint requests independent counting; it carries no departure or faint testimony. */
-    @Synchronized fun requestDepartureCheck(side: ActivePokemonSide, observedAt: Long) =
+    @Synchronized fun requestDepartureCheck(side: ActivePokemonSide, observedAt: Long) {
+        if (!ended && side == ActivePokemonSide.OPPONENT) receiptMatch?.requestOpponentBallCheck(observedAt)
         requestSnapshot(setOf(ballCrop(side)), observedAt, "departure_check")
+    }
     @Synchronized internal fun measured(cropName: String, observedAt: Long) {
         if (!ended && observedAt >= attemptFrom) assignments.measured(cropName, observedAt)
     }
@@ -266,10 +297,10 @@ class TeamResourceSnapshotGate(
             AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS -> return
         }
         if (cue.recognizedAtNanos < cue.capturedAtNanos || cue.recognizedAtNanos > now()) return
-        observeChargePreparation(defender, cue.capturedAtNanos)
+        observeChargePreparation(defender, cue.capturedAtNanos, cue)
     }
 
-    private fun observeChargePreparation(defender: ActivePokemonSide, at: Long) {
+    private fun observeChargePreparation(defender: ActivePokemonSide, at: Long, cue: AcceptedChargeCaptureCue? = null) {
         if (ended || at < attemptFrom || at > now() ||
             at <= (lastImpactAt ?: Long.MIN_VALUE) ||
             at <= (chargeDefender?.second ?: Long.MIN_VALUE)) return
@@ -277,7 +308,20 @@ class TeamResourceSnapshotGate(
         // the same choice even when their source frames are not identical.
         if (chargeDefender?.let { it.first == defender && at - it.second <= 6_000_000_000L } == true) return
         chargeDefender = defender to at
-        requestSnapshot(setOf(shieldCrop(defender)), at, "charge_preparation")
+        val crop = shieldCrop(defender)
+        assignments.request(setOf(crop), at, "charge_preparation", cue)
+        // The early OCR route can arrive well ahead of the typed charge used.
+        // Arm one fallback for the likely return of the native badge even if
+        // the preparation already confirmed the old (pre-spend) count.
+        if (now() < at + 7 * SECOND)
+            scheduleShieldReturn(crop, at, at + 7 * SECOND, at + 16 * SECOND, cue)
+    }
+
+    private fun scheduleShieldReturn(crop: String, at: Long, due: Long, until: Long,
+                                     cue: AcceptedChargeCaptureCue? = null) {
+        if (crop !in shieldCropNames || now() >= until) return
+        if (shieldReturns[crop]?.let { it.cueAt >= at } == true) return
+        shieldReturns[crop] = ShieldReturn(at, due, until, cue)
     }
 
     private fun observeChargeImpact(at: Long, namedDefender: ActivePokemonSide? = null) {
@@ -285,7 +329,16 @@ class TeamResourceSnapshotGate(
         if (previous != null && (at < previous || (at == previous && namedDefender == null))) return
         val phase = chargeDefender?.takeIf { at - it.second in 0..12_000_000_000L }
         val defender = namedDefender ?: phase?.first
-        if (defender == null) requestResourceWatch(at) else requestSnapshot(setOf(shieldCrop(defender)), at, "charge_impact")
+        if (defender == null) requestResourceWatch(at) else {
+            val crop = shieldCrop(defender)
+            requestSnapshot(setOf(crop), at, "charge_impact")
+            if (chargeDefender?.let { it.second > at } != true &&
+                lastSidedImpactAt?.let { at - it in 0..2 * SECOND } != true) {
+                lastSidedImpactAt = at
+                val prior = shieldReturns[crop]
+                scheduleShieldReturn(crop, at, at + 3 * SECOND, maxOf(at + 9 * SECOND, prior?.until ?: at))
+            }
+        }
         if (phase != null) chargeDefender = null
         // A later generic report for the same pixels cannot restart the shield or adjacent ball check.
         if (previous != at) {
@@ -389,7 +442,7 @@ class TeamResourceSnapshotGate(
     @Synchronized override fun start(match: Match) {
         if (scope != null) return
         reset(Long.MIN_VALUE)
-        receiptMatchId = match.matchId
+        receiptMatch = match
         val generation = ++preparationGeneration
         detachPreparation = match.acceptedChargeCapturePreparation.attach(AcceptedChargeCaptureConsumer.TEAM_RESOURCES) { cue ->
             synchronized(this) {
@@ -439,7 +492,7 @@ class TeamResourceSnapshotGate(
         detachPreparation = null
         scope?.cancel("Resource snapshot gate stopped"); scope = null
         observeMatchEnded()
-        receiptMatchId = null
+        receiptMatch = null
     }
     @Synchronized internal fun observeMatchEnded(at: Long = now()) {
         if (at < attemptFrom || at < lifecycleAt || at > now()) return
@@ -448,6 +501,7 @@ class TeamResourceSnapshotGate(
         unsidedEntry = null
         concierge.close(now(), "match_ended")
         assignments.clear()
+        shieldReturns.clear()
     }
     private fun reset(from: Long) {
         concierge.close(now(), "attempt_reset")
@@ -455,10 +509,14 @@ class TeamResourceSnapshotGate(
         opponentBallCount = null; lastAdjacentCheckAt = null; opponentCountAt = Long.MIN_VALUE; lastEntry = null; unsidedEntry = null
         lastSwitchReservationAt = Long.MIN_VALUE
         tentativePlayerBurstFrom = null; tentativePlayerBurstFrames = 0
-        awaitingRead.clear(); decodedThrough.clear(); impactCheckFrom = null; lastImpactAt = null; chargeDefender = null
+        awaitingRead.clear(); decodedThrough.clear(); impactCheckFrom = null; lastImpactAt = null; lastSidedImpactAt = null; chargeDefender = null
+        shieldReturns.clear()
         speciesBySide.clear(); speciesAtBySide.clear(); hpAtBySide.clear(); emptyHpSides.clear()
     }
-    private companion object { const val ENTRY_SIDE_WAIT_NANOS = 2_000_000_000L }
+    private companion object {
+        const val ENTRY_SIDE_WAIT_NANOS = 2_000_000_000L
+        const val SECOND = 1_000_000_000L
+    }
 }
 
 /**
@@ -597,6 +655,10 @@ class MatchOutcomeCaptureGate(
     @Volatile private var ended = false
     @Volatile private var playerBallCount: Int? = null
     @Volatile private var opponentBallCount: Int? = null
+    private data class ShieldReturn(val cueAt: Long, val due: Long, val until: Long,
+                                    val cue: AcceptedChargeCaptureCue?)
+    private val shieldReturns = mutableMapOf<String, ShieldReturn>()
+    private var lastSidedImpactAt: Long? = null
     private var chargeDefender: Pair<ActivePokemonSide, Long>? = null
     private val finalCriticalHpSides = mutableSetOf<ActivePokemonSide>()
     private var lastChargedMoveAt: Long? = null
@@ -727,6 +789,13 @@ class MatchOutcomeCaptureGate(
         probeUntil = maxOf(probeUntil, at + FINAL_TEAM_PROBE_NANOS)
     }
 
+    /** The caption can flash well after the field returns. Wake the existing urgent crop lane briefly. */
+    @Synchronized internal fun observeFieldReturnAfterBlackout(at: Long) {
+        val start = battleStartedAt ?: return
+        if (ended || at < start || now() - at !in 0L..1_250_000_000L) return
+        probeUntil = maxOf(probeUntil, at + FIELD_RETURN_PROBE_NANOS)
+    }
+
     override fun start(match: Match) {
         if (scope != null) return
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { gateScope ->
@@ -774,6 +843,7 @@ class MatchOutcomeCaptureGate(
         private const val LATE_FINAL_BAR_ABSENCE_NANOS = 60_000_000_000L
         private const val BATTLEFIELD_ABSENCE_NANOS = 250_000_000L
         private const val FAINT_PROBE_NANOS = 8_000_000_000L
+        private const val FIELD_RETURN_PROBE_NANOS = 3_000_000_000L
         private const val FINAL_TEAM_PROBE_NANOS = 10_000_000_000L
         // The final bar can vanish above red, before the last ball dims. This
         // only opens a bounded OCR window; it never declares a winner itself.

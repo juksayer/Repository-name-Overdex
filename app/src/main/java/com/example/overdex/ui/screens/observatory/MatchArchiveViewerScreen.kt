@@ -382,6 +382,7 @@ private fun ArchiveArticleRow(
             is ArchivedTerminalParticleObservations -> "PARTICLE OBSERVATIONS [${p.samples.size} readings${if (p.ended) "; window closed" else ""}]"
             is ArchivedForcedReplacementPromptWitnessed -> "REPLACEMENT PROMPT: ${p.rawText}"
             is ArchivedTerminalVisualSequenceCaptured -> "${p.side} VISUAL SEQUENCE [${p.frameCount} frames]"
+            is com.example.overdex.battle.archive.ArchivedResultTransitionVisualObserved -> "FIELD BLACKOUT AND RETURN"
             is com.example.overdex.battle.archive.ArchivedPlayerActiveIdentityResolved ->
                 "PLAYER IDENTITY: ${p.speciesName} [slot=${p.teamSlot ?: "unresolved"}; ${p.basis}]"
             is com.example.overdex.battle.archive.ArchivedMatchResultMusicMeasured -> "RESULT MUSIC [${p.theme}; similarity=${p.similarity}; runner-up=${p.runnerUpSimilarity}; windows=${p.confirmingWindows}]"
@@ -520,6 +521,11 @@ private fun ArticleDetailsOverlay(
                 is ArchivedTerminalParticleObservations -> "PARTICLE OBSERVATIONS\nRequested territory: ${p.requestedRecipient}\nReadings in this batch: ${p.samples.size}\nTotal readings: ${p.totalSamples}\nWindow closed: ${p.ended}\nPhase source time: ${p.phaseAtNanos}\nSource deadline: ${p.sourceDeadlineNanos}\nStatuses: ${p.samples.groupingBy { it.status }.eachCount()}\nThis observation does not establish a faint."
                 is ArchivedForcedReplacementPromptWitnessed -> "REPLACEMENT PROMPT\nOriginal OCR: ${p.rawText}\nBasis: ${p.basis}"
                 is ArchivedTerminalVisualSequenceCaptured -> "${p.side} VISUAL SEQUENCE\nCaptured frames: ${p.frameCount}\nReason: ${p.trigger}\nFirst source frame: ${p.sourceStartedAtNanos}\nLast source frame: ${p.sourceEndedAtNanos}"
+                is com.example.overdex.battle.archive.ArchivedResultTransitionVisualObserved ->
+                    "FIELD BLACKOUT AND RETURN\n" +
+                        "Fade start frame: ${p.fadeStartNanos ?: "unavailable"}\nFade samples: ${p.fadeSamples.size}\n" +
+                        "Last lit frame before blackout: ${p.lastLitAtNanos}\nFirst black frame: ${p.blackoutAtNanos}\n" +
+                        "Last black frame: ${p.lastBlackAtNanos}\nFirst corroborated return frame: ${p.fieldReturnAtNanos}"
                 is com.example.overdex.battle.archive.ArchivedPlayerActiveIdentityResolved ->
                     "PLAYER IDENTITY: ${p.speciesName}\nObserved label: ${p.observedSpeciesName}\nTeam slot: ${p.teamSlot ?: "unresolved"}\nAppearance: ${p.appearanceStartedAtNanos}\nBasis: ${p.basis}"
                 is com.example.overdex.battle.archive.ArchivedMatchResultMusicMeasured -> "RESULT MUSIC [${p.theme}; similarity=${p.similarity}; runner-up=${p.runnerUpSimilarity}; windows=${p.confirmingWindows}; reference=${p.referenceSha256}; reference offset=${p.referenceOffsetNanos}; duration=${p.durationNanos}]"

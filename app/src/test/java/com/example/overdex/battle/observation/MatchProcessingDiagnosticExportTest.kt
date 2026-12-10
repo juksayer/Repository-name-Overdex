@@ -11,6 +11,40 @@ import org.junit.rules.TemporaryFolder
 class MatchProcessingDiagnosticExportTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    @Test fun `receipts round trip on disk with profiler off and without writing testimony`() {
+        val directory = temporary.newFolder("badge-receipts")
+        val custody = InMemoryTestimonyCustody()
+        val timeline = InMemoryRealityTimeline()
+        val match = Match("badge-export", custody = custody, realityTimeline = timeline,
+            pokemonKnowledge = FakePokemonKnowledge())
+        try {
+            val concierge = TeamBadgeConcierge(match.badgeAlarmJournal::record)
+            repeat(129) { index ->
+                val at = index.toLong() * 10_000_000_000L
+                val cue = AcceptedChargeCaptureCue(AcceptedChargeCaptureCueKind.GET_READY,
+                    "cue-$index", at, at+1, 0L)
+                concierge.open("shield", "post_impact_badge_return", at, at+2, at+20, cue)
+                concierge.capture("shield", at+3)
+                concierge.read("shield", at+4, true, at+3, at+5)
+                concierge.published("shield", at+3, at+6, 456L, 1)
+            }
+            repeat(2) { MatchProcessingDiagnosticExport.writeBadgeReceipts(directory, match) }
+            val root = Json.parseToJsonElement(directory.listFiles()!!.single().readText()).jsonObject
+            assertEquals("badge-export", root.getValue("matchId").jsonPrimitive.content)
+            val report = Json.decodeFromJsonElement<BadgeAlarmJournal.Snapshot>(root.getValue("badgeConcierge"))
+            assertEquals(129L, report.total)
+            assertEquals(128, report.recent.size)
+            val first = report.recent.first()
+            assertEquals("cue-1", first.cueCropArticleId)
+            assertEquals(10_000_000_001L, first.cueRecognizedAtNanos)
+            assertEquals(10_000_000_006L, first.publicationReceivedAtNanos)
+            assertEquals(456L, first.publishedAtMillis)
+            assertEquals(BadgeAlarmOutcome.PUBLISHED, first.outcome)
+            assertTrue(custody.getRecords().isEmpty())
+            assertTrue(timeline.getArticles().isEmpty())
+        } finally { match.release(); DroidballOverlayPresentation.reset() }
+    }
+
     @Test fun `localized cry timings retain original monotonic clocks for the most recent positives`() {
         val directory = temporary.newFolder("cry-profile")
         val diagnostics = MatchProcessingDiagnostics({ 0 }, { 0 })

@@ -21,6 +21,7 @@ internal class ReplayKnockoutTrack(
     terminalLosses: Map<String, com.example.overdex.battle.inference.TerminalChargedFaintResolution> = emptyMap(),
     corroboratingHpLosses: Map<String, List<VerifiedHpFaintResolution>> = emptyMap(),
     private val limits: Map<String, com.example.overdex.battle.inference.TeamFaintLimits> = emptyMap(),
+    terminalVisualIntervals: Map<String, ReplayFaintVisualInterval> = emptyMap(),
 ) {
     // Conflicting duplicate IDs cannot supply a unique custody link.
     private val articlesById = articles.groupBy { it.articleId }.mapValues { (_, copies) -> copies.singleOrNull() }
@@ -76,7 +77,10 @@ internal class ReplayKnockoutTrack(
                         else ReplayFaintTiming.Window(null, bound)
                     },
                 basis = if (hpResolution != null) VerifiedHpFaintResolver.BASIS else
-                    terminalResolution!!.basis)
+                    terminalResolution!!.basis,
+                visualInterval = terminalVisualIntervals[article.articleId]?.takeIf {
+                    it.startedAtNanos >= appearance.atNanos && it.clearedAtNanos == at
+                })
         }
         if (resolution != null) {
             val candidate = resolution.resolved ?: return@mapNotNull null
@@ -226,6 +230,15 @@ internal class ReplayKnockoutTrack(
             (it.replacementAtNanos == null || cursor < it.replacementAtNanos)
     }
 
+    // Supply the interval even before it begins so an earlier acoustic timing
+    // does not render an unrelated default pose for this same appearance.
+    fun visualIntervalAt(side: String, cursor: Long, appearanceAtNanos: Long,
+        available: List<ReplayKnockout>): ReplayFaintVisualInterval? = available.singleOrNull {
+        it.side == side && it.appearanceAtNanos == appearanceAtNanos &&
+            it.visualInterval != null &&
+            (it.replacementAtNanos == null || cursor < it.replacementAtNanos)
+    }?.visualInterval
+
     companion object {
         private const val LATE_FAINT_NANOS = 2_000_000_000L
         const val MIN_VISIBLE_KO_NANOS = 650_000_000L
@@ -249,6 +262,7 @@ internal data class ReplayKnockout(
     val verifiedPokeBallsAtNanos: Long = presentationAtNanos,
     val timing: ReplayFaintTiming = ReplayFaintTiming.Unknown,
     val replacementHpArticleIds: Set<String> = emptySet(),
+    val visualInterval: ReplayFaintVisualInterval? = null,
 ) {
     // Leave a visible beat lying down before the next sprite replaces it.
     val finishByNanos: Long? get() = replacementAtNanos?.let {

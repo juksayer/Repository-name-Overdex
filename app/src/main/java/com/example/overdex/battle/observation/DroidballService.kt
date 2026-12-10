@@ -600,6 +600,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     private fun setupMediaProjection(resultCode: Int, data: Intent) {
         val streamId = visualPublications.startStream()
+        var acquiredFrameSequence = 0L
         visualStreamId = streamId
         firstFrameLogged = false
         publicationAttempts = 0L
@@ -673,6 +674,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 try {
                     val image = reader.acquireLatestImage().also { acquiredImage = it }
                         ?: return@setOnImageAvailableListener
+                    val acquiredSequence = ++acquiredFrameSequence
                     val receivedAtNanos = System.nanoTime()
                     // Do not allocate a full source bitmap while the service is alive
                     // but the session has no observing consumers (for example during
@@ -691,7 +693,11 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         captureSession.battleSurfaceEstablished.value && !captureSession.hasCompletedMatch &&
                             hpMatch.battleHasStartedAt(receivedAtNanos)
                     }
-                    if (!publishFrame && hpLookback == null && switchBadge == null) {
+                    val opponentBalls = hpMatch?.opponentBallLookback?.takeIf {
+                        captureSession.battleSurfaceEstablished.value && !captureSession.hasCompletedMatch &&
+                            hpMatch.battleHasStartedAt(receivedAtNanos)
+                    }
+                    if (!publishFrame && hpLookback == null && switchBadge == null && opponentBalls == null) {
                         return@setOnImageAvailableListener
                     }
                     val planes = image.planes
@@ -704,7 +710,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     // Keep an owned crop of acquired pixels even when the shared feed
                     // intentionally omits this frame. Let admitted frames reach that
                     // feed before doing the optional crop copies.
-                    val hpRows = if (hpLookback != null || switchBadge != null) HpRgbaRows(buffer, rowStride, pixelStride) else null
+                    val hpRows = if (hpLookback != null || switchBadge != null || opponentBalls != null)
+                        HpRgbaRows(buffer, rowStride, pixelStride) else null
                     val hpSource = hpMatch?.let {
                         HpCropLookback.Source(streamId, it.observationAttemptStartedAtNanos, imgWidth, imgHeight)
                     }
@@ -716,11 +723,16 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         if (switchBadge != null && hpMatch.playerSwitchBadgeLookback === switchBadge &&
                             captureSession?.hasCompletedMatch == false)
                             switchBadge.offer(hpSource, receivedAtNanos, wallTime, statusBarBottom, hud, hpRows::copy)
-                        if (hpLookback == null || hpMatch.hpCropLookback !== hpLookback || !hpLookback.enabled()) return
-                        val impact = BattleCropResolver.resolveRect(hpLookback.impactRegion, imgWidth, imgHeight)?.let {
-                            BattleCropBounds(it.left, it.top, it.right, it.bottom)
+                        if (hpLookback != null && hpMatch.hpCropLookback === hpLookback && hpLookback.enabled()) {
+                            val impact = BattleCropResolver.resolveRect(hpLookback.impactRegion, imgWidth, imgHeight)?.let {
+                                BattleCropBounds(it.left, it.top, it.right, it.bottom)
+                            }
+                            hpLookback.offer(hpSource, receivedAtNanos, wallTime, impact, statusBarBottom, hud, null, hpRows::copy)
                         }
-                        hpLookback.offer(hpSource, receivedAtNanos, wallTime, impact, statusBarBottom, hud, null, hpRows::copy)
+                        if (opponentBalls != null && hpMatch.opponentBallLookback === opponentBalls &&
+                            captureSession?.hasCompletedMatch == false)
+                            opponentBalls.offer(hpSource, receivedAtNanos, wallTime, statusBarBottom, hud,
+                                hpRows::copy, acquiredSequence)
                     }
                     if (!publishFrame) {
                         retainOwnedCrops(System.currentTimeMillis(), capturedOverlayRegion,

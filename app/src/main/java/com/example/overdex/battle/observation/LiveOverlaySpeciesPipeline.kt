@@ -25,7 +25,7 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
-/** A durable species crop delivered after its CropCaptured Timeline article exists. */
+/** A durable species crop with its stable Timeline article ID. */
 internal data class PreservedSpeciesCrop(
     val crop: CropCaptured,
     val bitmap: android.graphics.Bitmap,
@@ -35,7 +35,8 @@ internal data class PreservedSpeciesCrop(
     val capturedAtMonotonicTimeNanos: Long,
     val cropWorkerStartedAtNanos: Long,
     val pngPreservedAtNanos: Long,
-    val rawPublicationAcknowledgedAtNanos: Long,
+    val readyForOcrAtNanos: Long,
+    val fromAcceptedCustody: Boolean,
     val custodySubmitStartedAtNanos: Long,
     val custodySubmitReturnedAtNanos: Long,
     val publicationTiming: SpeciesCropPublicationTiming?,
@@ -235,10 +236,12 @@ internal class LiveOverlaySpeciesPipeline(
                             monotonicTimeNanos = sample.capturedAtMonotonicTimeNanos
                         )
                         val custodySubmitReturnedAtNanos = System.nanoTime()
-                        val cropArticle = match.awaitRawArticlePublished(accepted.sequenceNumber)
-                        val rawPublicationAcknowledgedAtNanos = System.nanoTime()
-                        // The immutable raw crop is already on the Timeline.
-                        // OCR does not wait for downstream inference consumers.
+                        // The accepted native name crop already has its immutable ID.
+                        // Its read can protect the handoff while the serial ledger catches up.
+                        val fromAcceptedCustody = sample.nativeBadgePresent == true && match.liveFaintEvidenceEnabled()
+                        val cropArticle = if (fromAcceptedCustody)
+                            match.acceptedLiveEvidenceArticle(accepted) else match.awaitRawArticlePublished(accepted.sequenceNumber)
+                        val readyForOcrAtNanos = System.nanoTime()
                         handedToOcr = crops.trySend(
                             PreservedSpeciesCrop(
                                 crop = crop,
@@ -249,10 +252,11 @@ internal class LiveOverlaySpeciesPipeline(
                                 capturedAtMonotonicTimeNanos = sample.capturedAtMonotonicTimeNanos,
                                 cropWorkerStartedAtNanos = cropWorkerStartedAtNanos,
                                 pngPreservedAtNanos = pngPreservedAtNanos,
-                                rawPublicationAcknowledgedAtNanos = rawPublicationAcknowledgedAtNanos,
+                                readyForOcrAtNanos = readyForOcrAtNanos,
+                                fromAcceptedCustody = fromAcceptedCustody,
                                 custodySubmitStartedAtNanos = custodySubmitStartedAtNanos,
                                 custodySubmitReturnedAtNanos = custodySubmitReturnedAtNanos,
-                                publicationTiming = match.speciesCropPublicationTiming(accepted.sequenceNumber),
+                                publicationTiming = if (fromAcceptedCustody) null else match.speciesCropPublicationTiming(accepted.sequenceNumber),
                             )
                         ).isSuccess
                     } catch (cancelled: CancellationException) {
@@ -341,8 +345,10 @@ internal class LiveOverlaySpeciesPipeline(
                     // Upstream timings follow the selected crop, including after replacement.
                     // queueMs belongs to the OCR request, not necessarily that crop.
                     val publicationFields = sample.publicationTiming?.fields(
-                        sample.custodySubmitReturnedAtNanos, sample.rawPublicationAcknowledgedAtNanos,
-                    ) ?: "speciesCropPublicationTiming=missing"
+                        sample.custodySubmitReturnedAtNanos, sample.readyForOcrAtNanos,
+                    ) ?: if (sample.fromAcceptedCustody) "speciesCropReadyAt=accepted_custody" else "speciesCropPublicationTiming=missing"
+                    val readyMillis = (sample.readyForOcrAtNanos - sample.pngPreservedAtNanos) / 1_000_000
+                    val readyField = if (sample.fromAcceptedCustody) "pngToAcceptedCropMs=$readyMillis" else "pngToRawPublicationAckMs=$readyMillis"
                     match.custody.submitTestimony(
                         sourceId = SourceId("${observerId.id}_LATENCY"),
                         payload = RawTestimony("side=$side queueMs=${(admittedAt - queuedAt) / 1_000_000} " +
@@ -352,7 +358,7 @@ internal class LiveOverlaySpeciesPipeline(
                             "passes=$passes replacedCrops=$replacedCrops " +
                             "captureToCropWorkerMs=${(sample.cropWorkerStartedAtNanos - sample.capturedAtMonotonicTimeNanos) / 1_000_000} " +
                             "pngPreservationMs=${(sample.pngPreservedAtNanos - sample.cropWorkerStartedAtNanos) / 1_000_000} " +
-                            "pngToRawPublicationAckMs=${(sample.rawPublicationAcknowledgedAtNanos - sample.pngPreservedAtNanos) / 1_000_000} " +
+                            "$readyField " +
                             "custodySubmitMs=${(sample.custodySubmitReturnedAtNanos - sample.custodySubmitStartedAtNanos) / 1_000_000} " +
                             publicationFields),
                         timestamp = sample.capturedAtWallTimeMillis,
@@ -428,7 +434,7 @@ internal class LiveOverlaySpeciesPipeline(
                         trustedPlayerName = trustedPlayerName,
                     ) ?: continue
                     lastSubmittedSpecies = species.name
-                    match.custody.submitTestimony(
+                    val speciesReceipt = match.custody.submitTestimony(
                         sourceId = sourceId,
                         payload = ActivePokemonSpeciesWitnessed(side, species.name, species.id,
                             ocrText = reading.text, ocrMatchBasis = resolution.basis),
@@ -437,6 +443,8 @@ internal class LiveOverlaySpeciesPipeline(
                         evidenceReferences = evidenceReferences + listOfNotNull(resolution.configurationArticleId),
                         monotonicTimeNanos = sample.capturedAtMonotonicTimeNanos
                     )
+                    if (sample.crop.nativeTeamBadgePresent == true && match.liveFaintEvidenceEnabled())
+                        match.previewLiveFaintEvidence(match.acceptedLiveEvidenceArticle(speciesReceipt))
                     Log.i(
                         "FAST_OVERLAY_SPECIES",
                         "submitted side=$side species=${species.name} basis=${resolution.basis} " +

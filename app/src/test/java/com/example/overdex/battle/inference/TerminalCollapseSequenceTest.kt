@@ -55,6 +55,25 @@ class TerminalCollapseSequenceTest {
         assertEquals(expected, TerminalCollapseSequences.find(frames.reversed() + frames))
     }
 
+    @Test fun `live ordered readings complete the same recorded collapse without an article id`() {
+        val frames = TerminalSequenceFixtures.frames("211335").filter {
+            it.sample.sourceAtNanos in 180_500_000_000L..182_000_000_000L
+        }
+        val expected = TerminalCollapseSequences.find(frames).single().copy(evidenceReferences = emptyList())
+        val live = TerminalCollapseSequences.OrderedTracker()
+        val received = frames.mapNotNull { live.accept(it.sample) }
+        assertEquals(listOf(expected), received)
+
+        // Missing one of the two readable clearance frames interrupts the live sequence.
+        val interrupted = TerminalCollapseSequences.OrderedTracker()
+        assertTrue(frames.mapNotNull {
+            if (it.sample.sourceAtNanos == expected.clearedAt) {
+                interrupted.interrupt()
+                null
+            } else interrupted.accept(it.sample)
+        }.isEmpty())
+    }
+
     @Test fun `missing obscured conflicting or moved frames cannot provide the two clear observations`() {
         val frames = TerminalSequenceFixtures.frames("211335").filter { it.sample.sourceAtNanos in 180_500_000_000L..181_450_000_000L }
         val clear = TerminalCollapseSequences.find(frames).single().clearedAt
