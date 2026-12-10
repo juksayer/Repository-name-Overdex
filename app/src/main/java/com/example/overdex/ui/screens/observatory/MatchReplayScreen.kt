@@ -668,9 +668,9 @@ private fun ReadyReplayContent(
     val battlefieldReview = remember(replayArchive.matchId) {
         ReplayBattlefieldCatalog.reviewFor(replayArchive.matchId)
     }
-    val battlefieldWitnessed = battlefieldReview != null
-    var battlefieldPreference by remember(replayPreferences, battlefieldKey, battlefieldWitnessed) {
-        mutableStateOf(replayArenaPreference(replayPreferences.getString(battlefieldKey, null), battlefieldWitnessed))
+    val battlefieldArtAvailable = battlefieldReview?.replayArena != null
+    var battlefieldPreference by remember(replayPreferences, battlefieldKey, battlefieldArtAvailable) {
+        mutableStateOf(replayArenaPreference(replayPreferences.getString(battlefieldKey, null), battlefieldArtAvailable))
     }
     var eventBlipsEnabled by remember(replayPreferences) {
         mutableStateOf(replayPreferences.getBoolean("event_blips_enabled", false))
@@ -923,9 +923,9 @@ private fun ReadyReplayContent(
                     replayPreferences.edit().putBoolean("attack_sfx_enabled", attackSfxEnabled).apply()
                 }),
             ReplayLcdAction("battlefield", "Battlefield: ${battlefieldPreference.label}", run = {
-                val next = nextReplayArenaPreference(battlefieldPreference, battlefieldWitnessed)
+                val next = nextReplayArenaPreference(battlefieldPreference, battlefieldArtAvailable)
                 battlefieldPreference = next
-                replayPreferences.edit().putString(battlefieldKey, next.valueForMatch(battlefieldWitnessed)).apply()
+                replayPreferences.edit().putString(battlefieldKey, next.valueForMatch(battlefieldArtAvailable)).apply()
             }),
             ReplayLcdAction("restart", "Restart Replay", run = {
                 cursor = playbackStart
@@ -1201,6 +1201,12 @@ private fun ReadyReplayContent(
                             ReplayLcdSection.Details -> {
                                 ReplayLcdText("Recorded battlefield: " +
                                     (battlefieldReview?.battlefield?.label ?: "Not observed"))
+                                ReplayLcdText("Recorded lighting: " +
+                                    (battlefieldReview?.lighting?.label ?: "Not observed"))
+                                battlefieldReview?.recordingOffsetsMillis?.takeIf { it.isNotEmpty() }?.let { offsets ->
+                                    ReplayLcdText("Source video: " +
+                                        offsets.joinToString(" · ") { formatReplayTime(it * 1_000_000L) })
+                                }
                                 scene.countdownFrame?.let { ReplayLcdText(it.lcdLabel) }
                                 ReplayLcdText("Estimated energy", heading = true)
                                 ReplayLcdText("Player ${energyLedger(scene.playerEnergy)}")

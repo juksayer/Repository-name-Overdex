@@ -2360,3 +2360,58 @@ sampled by the vertical bench witness.
 
 No automatic
 action, damage calculation, or Timeline testimony follows from the hint.
+
+### PvP witness attention and badge freshness (December 9, proposed)
+
+A cue may request closer attention without supplying the measurement it asks
+for. Keep native badge name, ball count and shield count independent, scoped to
+the correct side and source interval. Prefer readable badge frames around
+entry, switch, faint, charge preparation and charge impact over global
+high-rate polling. A later live check may refresh what the HUD shows now;
+it cannot satisfy an earlier source-time Replay check. Record separate cue,
+capture and publication times, and report which step was delayed or absent.
+A previously confirmed zero shields can remain a trusted earlier reading;
+it is not a fresh read at the result and does not itself justify more OCR.
+Replay must finish any required retained-evidence search; do not invent a count
+if the badge was obscured or evidence was unavailable.
+
+Live optimization proposal: after identifying a fast move for a continuous
+appearance, reduce redundant identity sampling, not independent hit, HP,
+switch, or faint coverage. Use cheap evidence to reopen the heavier checks
+on an appearance change, disagreement, unresolved recipient, or phase
+transition. Only reduce a witness's work once before/after review shows the
+same counts and observed attack timing. Use damage ticks, HP color/border
+change, vertical motion, matched attack audio, effectiveness, and independently
+measured energy for their respective constraints; do not count an energy
+estimate derived from the candidate move as independent proof of that move.
+Use cries to establish or challenge actor/lifecycle context, not to name
+a move. Motion and color alone are not damage or a faint.
+
+For charge review, keep the move name, landing, shield spend and faint as
+separate conclusions. Announcements can name the move; effectiveness and
+HP changes constrain impact. A shield/count change, cry, or departure burst
+can corroborate the relevant outcome without naming the move. An opponent
+trainer's arm extension is a scheduling candidate until independently
+validated; it is not proof of a charge or a KO.
+
+Recorded baseline: the Dec. 7 18:46 Moondrop WIN (ad0fe685) had an opponent
+shield read of zero 63.822 seconds before the visible result, player shields
+18.767 seconds before, and both latest ball reads 13.587 seconds before.
+The save recorded Get Ready 9.309 seconds before the result and retained
+no shield crop after that cue. This does not show whether a readable badge
+was visible. These are source-clock ages, not decoder runtimes or proof the
+values were wrong. Keep existing badge wake paths and use the recording to
+verify where a timely readable crop exists, whether it was decoded and when
+it published.
+
+**Concierge, first implementation (December 9).** The existing team-resource
+gate retains its timing, confirmation rules and ownership. It emits one
+`BADGE_CONCIERGE` diagnostic receipt per checked Poké Ball or shield
+assignment, separating cue time, wake time, first retained crop, first usable
+read, decoder confirmation and native count publication. Publication carries
+the Timeline wall clock and a separate monotonic receipt clock. Preparation
+and impact remain separate; an older count cannot complete a newer window.
+Distinguish no crop, not decoded, unreadable, no confirmation and confirmed
+without publication. A receipt is a live diagnostic, not Timeline testimony
+or a Replay readiness rule. Existing matches will not gain receipts
+retroactively; name and attack-reader scheduling are outside this first pass.
