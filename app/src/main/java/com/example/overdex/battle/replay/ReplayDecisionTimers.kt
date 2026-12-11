@@ -96,9 +96,12 @@ internal class ReplayDecisionTimers(articles: List<ArchivedRealityArticle>, knoc
         val elapsed = reading?.let { cursor - it.monotonicTimeNanos!! } ?: 0L
         return ReplayDecisionTimerState(seconds?.minus((elapsed / SECOND).toInt())?.coerceAtLeast(0),
             period.reason, elapsed >= SECOND, (period.readings.map { it.articleId } + period.sources).distinct(),
-            basis = if (period.readings.isEmpty()) "RECONSTRUCTED_REPLACEMENT_PAUSE" else "WITNESSED_TIMER",
+            basis = if (period.readings.isEmpty()) REPLACEMENT_PAUSE_BASIS else "WITNESSED_TIMER",
             remainingFraction = ((period.end - cursor).toDouble() / (period.end - period.start)).toFloat().coerceIn(0f, 1f))
     }
 
-    companion object { private const val SECOND = 1_000_000_000L }
+    companion object {
+        const val REPLACEMENT_PAUSE_BASIS = "RECONSTRUCTED_REPLACEMENT_PAUSE"
+        private const val SECOND = 1_000_000_000L
+    }
 }

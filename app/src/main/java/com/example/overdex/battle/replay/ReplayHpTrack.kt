@@ -80,8 +80,10 @@ internal fun incomingChargeCameraHpIds(rows: List<ArchivedRealityArticle>, playe
 internal class ReplayHpEvidence(
     articles: List<ArchivedRealityArticle>,
     private val contradictedEmptyIds: Set<String> = emptySet(),
+    private val priorAppearanceIds: Set<String> = emptySet(),
 ) {
     private val completeFrames = articles.mapNotNull { a ->
+        if (a.articleId in priorAppearanceIds) return@mapNotNull null
         val p = a.payload as? ArchivedCompleteHpBarObserved ?: return@mapNotNull null
         a.monotonicTimeNanos?.let { (p.side to it) to p }
     }.groupBy({ it.first }, { it.second })
@@ -287,6 +289,7 @@ internal class ReplayHpEvidence(
     fun accepts(article: ArchivedRealityArticle): Boolean = accepts(article, requireMatchAnchor = true)
 
     private fun accepts(article: ArchivedRealityArticle, requireMatchAnchor: Boolean): Boolean {
+        if (article.articleId in priorAppearanceIds) return false
         if (article.payload is ArchivedActiveHpBarMeasured) {
             // Legacy missing confidence can retain historical display data, but cannot
             // pass confirmsLiveHp. Explicitly weak/invalid values cannot create damage.
@@ -674,6 +677,7 @@ internal class ReplayHpTrack(
         return ReplayHpState(
             filledFraction = fraction,
             damageTrailFraction = recentDamage?.before?.takeIf { it > fraction },
+            lastDamageSourceAtNanos = damage?.takeUnless { it.aligned }?.at,
             borderPulse = pulse != null && cursor - pulse < BORDER_PULSE_NANOS,
             assumedInitialFull = !measured && hpObservations.none {
                 it.monotonicTimeNanos?.let { time -> time in maxOf(current.start, matchStart ?: current.start)..cursor } == true
@@ -702,7 +706,7 @@ internal class ReplayHpTrack(
     companion object {
         private const val MAX_DISTRIBUTION_GAP_NANOS = 6_000_000_000L
         // Presentation durations only.
-        private const val DAMAGE_TRAIL_NANOS = 350_000_000L
+        internal const val DAMAGE_TRAIL_NANOS = 350_000_000L
         private const val BORDER_PULSE_NANOS = 180_000_000L
         private const val MIN_VISIBLE_DAMAGE = 0.006f
     }
@@ -722,6 +726,10 @@ data class ReplayHpState(
     /** Historical display only; never evidence of survival at the replay cursor. */
     val lastSeenFraction: Float? = null,
     val estimatedBetweenMeasurements: Boolean = false,
+    /** Independently visible fill color in a source-reviewed presentation. */
+    val reviewedFillColor: String? = null,
+    /** Unshifted damage sample time, retained after the ordinary trail expires. */
+    val lastDamageSourceAtNanos: Long? = null,
 )
 
 internal data class ReplayHpAppearance(val speciesKey: String, val start: Long, val reconfirmed: Boolean = false)

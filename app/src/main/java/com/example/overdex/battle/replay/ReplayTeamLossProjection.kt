@@ -14,7 +14,7 @@ import com.example.overdex.battle.inference.qualifiedHandoffBar
 import com.example.overdex.battle.inference.qualifiedHandoffCry
 
 /** Reconcile old count-derived conclusions without changing a single archived Article. */
-internal class ReplayTeamLossProjection(archive: MatchArchive) {
+internal class ReplayTeamLossProjection(archive: MatchArchive, reviewedHandoffs: List<ReplayReviewedCountHandoff> = emptyList()) {
     private val sourceArticles = archive.articles.filter { it.matchId == archive.matchId }
     private val uniqueSources = sourceArticles.groupBy { it.articleId }
         .mapNotNull { (id, copies) -> copies.distinct().singleOrNull()?.let { id to it } }.toMap()
@@ -99,10 +99,30 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
     private val reconciledSides = observationsBySide.filterValues { observations ->
         observations.filterIsInstance<TeamLossObservation.Count>().map { it.articleId }.distinct().size >= 2
     }.keys
-    private val originalResolutions = observationsBySide.mapValues { (side, observations) ->
+    private val baselineResolutions = observationsBySide.mapValues { (side, observations) ->
         val opening = if (side == "PLAYER") confirmedOpeningLead(observations) else null
         TeamLossResolver.resolve(observations, opening)
     }
+    // Test the recording's earlier count against the ordinary owner resolver.
+    // The actual count Article and its later native capture stay intact.
+    private val reviewedResolutions = reviewedHandoffs.mapNotNull { handoff ->
+        val visual = handoff.visual
+        val baseline = baselineResolutions.getValue("OPPONENT").singleOrNull { it.lossId == handoff.afterCountArticleId }
+            ?: return@mapNotNull null
+        if (baseline.beforeCount != visual.ballCountBefore || baseline.afterCount != visual.ballCountAfter ||
+            baseline.resolved?.speciesId?.let { it != visual.outgoing.speciesId } == true) return@mapNotNull null
+        val observations = observationsBySide.getValue("OPPONENT").map { observation ->
+            if (observation is TeamLossObservation.Count && observation.articleId == handoff.afterCountArticleId)
+                observation.copy(atNanos = visual.ballCountDropAtNanos) else observation
+        }
+        val projected = TeamLossResolver.resolve(observations).singleOrNull { it.lossId == handoff.afterCountArticleId }
+            ?.takeIf { it.resolved?.speciesId == visual.outgoing.speciesId } ?: return@mapNotNull null
+        handoff to projected.copy(evidenceReferences = (projected.evidenceReferences + handoff.sourceArticleIds).distinct())
+    }
+    val acceptedHandoffs = reviewedResolutions.map { it.first }
+    private val originalResolutions = baselineResolutions + ("OPPONENT" to baselineResolutions.getValue("OPPONENT").map { resolution ->
+        reviewedResolutions.singleOrNull { (_, projected) -> projected.lossId == resolution.lossId }?.second ?: resolution
+    })
     private val recoveredReturn = ReplayLastBallReturn.recover(archive, originalResolutions.getValue("OPPONENT"))
     val recoveredOpponentIdentity get() = recoveredReturn?.identity
     val resolutionsByArticleId: Map<String, TeamLossResolution> = buildMap {
@@ -238,7 +258,8 @@ internal class ReplayTeamLossProjection(archive: MatchArchive) {
             payload = ArchivedActivePokemonFaintedWitnessed(side, candidate.speciesName, candidate.speciesId, BASIS),
             predecessorIds = emptyList(),
             evidenceReferences = resolution.evidenceReferences,
-            monotonicTimeNanos = resolution.sourceAtNanos,
+            monotonicTimeNanos = acceptedHandoffs.singleOrNull { it.visual.faintArticleId == id }?.visual?.faintSourceAtNanos
+                ?: resolution.sourceAtNanos,
         )
     }
 

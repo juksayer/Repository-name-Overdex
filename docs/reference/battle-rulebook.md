@@ -725,6 +725,8 @@ frame, an exact intermediate damage trace, or an unobserved Fast Move.
 | HP-08 | A live faint was inferred from verified HP, or a later count corroborates that same actor's KO. | Keep the HP inference revisable; reconcile presentation by actor and source time. Keep independent audio available, and require separate support for roster-slot retirement or assigning an unsided entry. Corroboration must not pause a replacement or count a second KO. | A faint inference is not an independent Poké Ball measurement, permanent roster disqualification, entry-side proof, or permission to stop listening after tallying five inference events. |
 | HP-09 | During a source-timed, recipient-owned charged-impact window, the recipient’s ordinary HP region touches or overlaps the charged-impact region. | Read their combined territory from the same captured frame and measure one complete outline and interior; retain the recipient, phase cues and source time. | An empty portion is not zero HP. Do not add crop percentages, stitch different capture times, include the other side’s territory, bridge disjoint boxes, extend the watch, or infer a faint from missing/clipped pixels. |
 | HP-10 — completed Replay | Independent verified red-to-empty proof and a later resolved count loss identify the same side, species and appearance. | Present one fall at the earlier verified HP time with both evidence chains. Keep the count's existing presentation time separate. | Another visit by the same species, ambiguous proof, or another actor/side cannot backdate the fall. Earlier HP proof creates neither an extra count decrease nor a finishing move. Covered by original Sealeo and controlled ownership/resource tests. |
+| HP-19 · source-reviewed nonlethal Fast Move | A qualified sided Fast Move receipt has a corresponding archived whole bar and a calibrated sequence of complete source outlines from the preceding living fill through the first cleared damage trail. The same active pair, later archived loss and source-visible surviving fill agree. | Draw the living fill, narrowing orange trail, and observed outline at their own source times. The later archive reading does not start the same trail or inferred border pulse again. Preserve the original HP receipt and move clocks. | Fire, lingering effectiveness text, an opposite-side border pulse, or a partial bar cannot supply the recipient's HP animation. A switch, conflicting hit or faint closes the candidate. This display supplies no extra move, damage evidence, or KO credit. |
+| HP-20 · previous appearance's HP recheck in Replay | A check cites a single whole-bar profile stamped to the previous Pokémon, and a sided exact native send-in independently identifies a different current appearance before the profile's capture. | Keep the newer Pokémon on screen. Exclude the outdated profile and any unclassified same-frame fraction from that same outline when projecting HP and deciding whether identity needs to be checked again. | Keep the original profile and recheck in the archive. A missing stamp, competing identity, current-appearance reading, or independently qualified reading still uses the usual rules. |
 
 **HP-18 — corroborated Replay sprite through a visual recheck.** If a bounded
 HP or departure recheck closes on the same unambiguous living appearance
@@ -1409,18 +1411,30 @@ cover delayed and in-flight delivery. See [verification and acceptance limits](.
 | CHARGE-05 | A charge completion was delivered before its earlier compatible incoming/Get Ready cue. | Keep the completed interval's witnessed closing time and tail when its beginning is resolved. Retire preceding incoming-prompt visibility at completion by source time, while preserving late historical cues and duplicate suppression. | Late delivery cannot reopen a full-length pause or hide supported post-charge Fast Moves. Do not match across an appearance boundary, conflicting/intervening phase, restart, Match end or the existing phase bound. A later new warning must remain eligible. |
 | CHARGE-06 | A native announcement clearly names the independently known attacker followed by `used` and a partially readable move label; its typed Used cue has the same capture time, and the latest trusted incoming/Get Ready phase within 20 seconds agrees on direction. | Use this as attributed charged-use evidence in VIS-08 even when the exact move remains unknown. Cite the raw announcement, Used cue and phase with their original clocks; retain all the terminal sequence, last-survivor, identity, result and contradiction guards. | The correlated text and Used cue are not two independent attacks. A partial label does not identify a move, debit energy, supply measured damage, or by itself prove a KO. Missing/stale/wrong-direction phase, a conflicting performer, player intent or result alone is insufficient. |
 | CHARGE-06a · completed Replay | Two announcement reads at different capture times in one charged exchange repeat the same player announcement. Its move text has at least seven normalized characters and lacks only the last letter of a single legal move equipped by the named player Pokémon. | Replay can name the existing charge at the first read and carry that name to a separately supported finishing hit. Retain both reads. | A repeated banner represents one use. A lone clipped read, an ambiguous owner or a result alone cannot establish this repair. |
+| CHARGE-06b · equipped buttons in completed Replay | Two distinct native crops establish one physical button label on the same uniquely identified player appearance as a crop-backed, exact announcement of a different equipped move. The accepted energy spend cites that announcement, and the saved loadout already fills both slots. | Show the announced move in the other slot using the recorded energy cost when available. Keep the same controls on rewind and cite both label readings and the named use. | A single or reused image, a conflicting label or third move, ambiguous ownership, or readings across appearances cannot replace a saved slot. Correcting its label adds no tap, charge, damage, energy spend, or KO. |
 | QTE-01 | The dedicated accepted QTE stream reads NICE, GREAT or EXCELLENT. | Replay may show that observed grade at its source time within the relevant QTE. | Do not invent unobserved grades, physical vibration, a named charged move or its finish. A lingering grade after completion must not reopen the QTE. |
 | QTE-02 | The dedicated accepted QTE grade stream reads a complete NICE, GREAT or EXCELLENT, and normal opponent HP geometry was measured within five seconds before that image. | Prepare a bounded opponent charge-camera HP watch if Get Ready has not done so. Later grades support the existing phase without replacing its anchor/token or extending its deadline; an older delayed Get Ready cannot reset it. | The grade does not establish QTE onset, move name, impact, damage or faint. Stale/missing geometry or appearance, stop and resize boundaries cannot establish ownership. |
 | QTE-03 | The player’s source-timed Get Ready opens a ten-second glyph window. If it was missed, a fresh whole-line NICE or GREAT from the player grade crop can open a three-second window measured from capture. Repeated grades cannot extend that charge. A grade captured within three seconds after a known close cannot reopen it. Two distinct frames in that window show the same complete, unobscured type glyph on a supported bubble. | Record one observed **type** with the original glyph crop and capture times. The four calibrated regions restrict the search. Close on charge completion, incoming attack, stop, or expiry. | Region, fill color, an estimated count or grade alone cannot establish type. The reading does not name a move or establish that it completed, spent energy, landed, damaged, or fainted a Pokémon. Overlapping Fire and Poison bubbles need not be individually countable. |
 | QTE-04 · recorded observation and proposed counter | Within one player QTE, captured pop audio shows distinct attacks progressing through the same calibrated five-step pitch cycle. | Count separately supported attacks. Treat a confirmed wrap as supporting a run even if only a few video frames show it. When the cycle and both attacks are independently established, equal-pitch endpoints can bound at least one cycle. | One compound sound can have repeated peaks. Same pitch or greater loudness alone cannot supply another pop or a full cycle. Simultaneous identical notes, missing audio and competing sounds may leave the exact count unknown. The offline waveform counter subtracts a fitted attack before checking for another. It supports 22 ordered attacks in both copies of the Excellent Grass QTE, with four wraps. The trainer inventory suggests 23, leaving one unaccounted for by the audio. Uncollected Normal and Grass yield zero candidates. Exact live counts and collected Normal remain unverified. |
 | QTE-05 · recorded hypothesis | During a player bubble sequence, well-separated battlefield landmarks enlarge together relative to the same charge’s pre-grade view. | A step in scale is a candidate for an inferred grade. One collected Gallade Leaf Blade clip stepped up at Nice, Great and Excellent. An uncollected Leaf Blade control stayed near its starting scale. | A held-out test hid the lettering and distinguished all three grades on Dragon Pulse, but measured Great on one visibly Excellent Brutal Swing frame and abstained on the sampled Excellent Poison Fang frames. Four uncollected sequences produced zero false grades across 161 scored frames. Treat zoom as corroboration. Zoom alone currently supplies no recorded grade or damage. |
+| QTE-06 · source-reviewed bubble motion | A calibrated recording of an independently established player charge shows type glyphs at bounded screen positions before the release. | Draw the observed discs in screen space. Interpolate short movement only when neighboring samples show the same disc. Use the source’s first visible and first clear frames for entry and exit. | A missing sample may leave a gap. The review creates no move, grade, tap, pop count, damage, or archived witness. Geometry or type that contradicts the charge is excluded from the decoration. |
 | SHIELD-01 | A valid side-specific shield baseline exists and a later source-ordered count decreases. | Record the expenditure; a 2-to-0 gap represents two usages with unknown individual instants. | An initial count of 1 does not timestamp a use. Repeated counts or a noisy increase followed by the old value do not spend again. |
-| SHIELD-02 · retained Replay visual | A bounded, verified source crop shows the native centered Protect Shield facet directly before one attributable incoming charge, with the same active appearances and a prior positive native shield count. | Animate one player shield for that exchange. Cap the carried-forward Replay count below the prior count and cite both the crop and incoming move; a later count confirming the same spend is not a second spend. | Pink pixels, a shield-choice prompt, expected lethal damage or an unchanged HP bar alone do not prove a shield. Keep native counts and timestamps immutable. This is a Replay-only path. |
+| SHIELD-02 · retained Replay visual | A verified source crop within five seconds of one attributable incoming charge shows the native centered Protect Shield facet, with the same appearances and no intervening release or observation boundary. | Draw the player shield from the first readable retained panel, even before an attack effect can animate. Preserve dense near-release strips and bounded earlier samples already captured by the announcement reader. Cite the panel and move; the independently measured count keeps its own clock. | Pink pixels, a shield-choice prompt, expected lethal damage or an unchanged HP bar alone do not prove a shield. Keep native counts and timestamps immutable. This is a Replay-only path. |
 | SHIELD-03 · sided Replay text | An exact `BLOCKED!` reading from a dedicated HP-text witness follows one named completed opposing charge within 4.5 seconds. The active pair remains the same, and there is no intervening charge, phase start, or connection/reset boundary. | Animate protection at the existing Replay impact of that charge. Keep the later text as cited evidence and withhold KO credit from that charge. | An unsided word still uses the original tighter association. Lingering text is not the impact clock, does not decrement shields again, and does not by itself prove the timing of any other shield. |
 | SHIELD-04 · batch attribution in Replay | A stable sided 2-to-0 count brackets exactly two uniquely owned completed opposing charges. Each has a different exact native “Blocked!” read before competing action or appearance change, and neither recipient's block can be explained by Disguise. | Associate one spend with each exchange and cite both count Articles and its separate block reading. Animate protection without changing the recorded count or using the late text as its landing clock. | The count alone, one repeated text frame, an ambiguous additional charge, an interruption, or a Disguise block cannot establish both spends. |
 | SHIELD-05 · retained result-probe image in completed Replay | An exact native `BLOCKED!` reading cites its own source-timed result-probe crop. The crop contains the Protect Shield's perforated panel, and one already-resolved named charge with a retained same-frame announcement explains it with both appearances held through impact. | Show the receiving side's shield in the same charged exchange. Cite the probe, block reading, announcement, and completed charge. This works for older saves that recorded a completed charge without an energy-spend observation. | A bare block word, an unrelated pink effect, a conflicting charge or a change of active pair cannot identify this shield. The first retained panel frame can follow the first visible shield. It does not supply another resource spend, damage tick, or faint. |
 | SHIELD-06 · source-reviewed receiving shot | A calibrated original recording brackets the visible shield selection, named release, receiving shot and ordinary-control return. The retained incoming prompt and SHIELD-05 evidence link the review to one uninterrupted exchange between the same appearances. | Use the reviewed frame times for the shield entering and leaving view, the projectile contacting the shield, the later block caption, the camera return and the return of controls. Treat both views of the panel as one defense. | Visual cues leave the original charge and block clocks, damage, resource counts and KO decisions with their own evidence. A change of appearance, competing charge, interruption or missing original panel leaves Replay on its ordinary evidence path. |
+| SHIELD-07 · earlier named panel in completed Replay | A verified earlier image shows a native Protect Shield and its overlapping banner glyphs agree with a later exact named release, with stable attacker and recipient appearances in the same charge. | Treat the two saved frames as one shielded attack with their separate capture times, including when the move is catalogued or has an independently accepted same-banner energy spend. Seek to the earliest frame proving the name and panel. Where reviewed original video brackets the choice, release, block, icon loss, splash and control return, render each on its own clock. Use the observed panel bounds and hide an opponent rail only inside its reviewed absence. | A shield-only image, name-only image or conflicting charge cannot join the two. A separate later faint of the attacker can follow the shielded hit. The panel supplies no damage tick, second shield spend, or credit for killing the defender. |
 | CHARGE-08 · source-reviewed final reception | A calibrated original recording shows the incoming no-shields prompt, a named release, a complete orange HP segment, and the final departure. The retained prompt, banner and aftermath refer to the same attack and appearances, and the saved evidence independently awards that named attack the KO. | Time the projectile, orange trail, body contraction and departure effect separately. Preserve the measured width of the orange segment and close the ordinary controls through the final exchange. | Frame review cannot award the KO, manufacture a shield or measured HP tick, create another projectile at the later cry, or move the saved evidence clocks. Missing attribution, a competing charge, a changed appearance, a concession or an interruption leaves ordinary Replay evidence in charge. |
+| CHARGE-09 · source-reviewed living reception | A calibrated recording, a crop-backed named player charge, and complete measurements on either side of a retained impact crop establish one hit against the same living recipient. | Time the brief return of ordinary controls, preparation caption, captured grade, camera, damage trail, strike and recovery separately. The visible live portion stays on screen while the trail fades. The later archive reading of the same final HP does not replay the damage. | A conflicting shield, faint, interruption, competing charge or changed appearance rejects the review. A reviewed grade supplies presentation timing. It does not create a grade observation, affect energy or KO credit, or change archive timestamps. |
+| CHARGE-09a · source-reviewed HP visibility | The original recording shows either whole HP bar separately from its Pokémon during the reviewed player charge. | Use each bar’s own visibility windows. A bar can clear during the minigame or return ahead of its Pokémon. | Visibility is presentation evidence. Showing or hiding the bar creates no HP reading and cannot prove a hit, shield or faint. Missing visibility data keeps the ordinary display. |
+| CHARGE-09b · source-reviewed HP path | The original recording supplies complete bar bounds at source times for the same side of an established charge. | Move that side’s bar in the viewport at the recorded center and size, separately from sprite zoom and camera motion. Interpolate between nearby complete samples inside the same visibility window. | Geometry supplies no HP value or outcome. Hidden intervals and long gaps suspend placement, and the ordinary position remains available when the bar is visible. |
+| CHARGE-09c · archived block and HP placement | An exact native `BLOCKED!` word lies directly above a co-timed complete outline and compatible numeric HP reading. One named charge explains the crop, and both appearances remain established. | Place the recipient’s bar at the saved outline. Two independently confirmed shield images bracketing an earlier compatible outline may extend that placement through a short stationary span. Show its corroborated living fill as an estimated display value within that span. | A centered outline alone carries no side. Hold the recorded HP, damage and knockout clocks separately. Conflicting geometry, ownership, damage or another phase blocks the extended span. |
+| CHARGE-09d · local block callout | The retained word above the recipient’s HP bar has its own source time. A second original crop can independently corroborate the same glyphs. A calibrated video review can establish the first readable and first clear frames. | Draw `BLOCKED!` above the recipient’s bar. Preserve its measured lifetime across shield clearance, camera reset or the next preparation when the recipient is still the same appearance. The attacker’s sprite and HP rail each use their own reviewed out-of-frame period. | A shield-only crop supplies no word, and a bar without text supplies no clearance. With sparse archived positives, show only the supported span and a brief readable-frame hold. These visuals supply no second attack, shield, damage or knockout. |
+| CHARGE-09e · source-reviewed opposing living hit | A source-aligned recording shows an incoming charge, a shield choice that closes without a block, a named release, and a living impact. The archive independently supplies the named move, both established appearances, and complete compatible HP evidence on either side. | Time the incoming message, choice, release, camera, projectile, impact and control return separately. Display the supported HP change at the native impact until the original measurement takes over. | A shield choice supplies no shield expenditure. A confirmed defense, faint, competing charge, interruption or changed appearance rejects the living-hit review. Preserve both the original move and HP clocks. |
+| CHARGE-09f · source-reviewed opposing hit with a replacement | A named opposing release and an independently resolved player count faint are joined by a recipient-specific charge phase. The same complete bar changes from living to orange-only to empty, with consistent shield evidence. | Show the supported hit and faint as one exchange. A calibrated recording can time the shield choice, attack, HP rail, loss of the team ball, contraction, departure and replacement picker independently. | A living remainder, shielded hit, competing attack or changed appearance withholds credit. Preserve the archived release and faint clocks. An empty outline after impact supplies no exact first damage time. |
+| CHARGE-10 · shortened Replay flight | A completed generic charged animation would end before the next supported Fast Move can begin. Both appearances remain stable and the charge has no source-timed contact, shield or finishing association. | Leave up to 120 ms at the visible endpoint before the existing cutoff. The following Fast Move starts on its own schedule. | The endpoint is presentation timing. It supplies no measured reception, HP loss, energy or finishing credit. Preserve separately established contact and the existing appearance-change cutoff. |
+| CHARGE-11 · source-reviewed shielded release and handoff | An exact completed player charge, its independently accepted block, stable appearances, and the next accepted opposing charge agree with a calibrated original recording. | Use the recorded opening, targets, grade, visible projectile and panel intervals, and incoming cue. Hold ordinary controls through a direct handoff. When the recorded block text stays above the returning recipient bar, follow that bar and use the text’s own clear frame, including when the next shield prompt is visible. | The bar and label supply presentation geometry and timing. Resource counts, measured HP, attack evidence, and finishing decisions keep their existing sources. Missing ownership or conflicting defense leaves ordinary Replay available. |
 | STAT-01 | An accepted stat-change sound has exactly one compatible, attributed named charge in the six-second source-time window. | Attribute the observed change and target side with both sources. Retract that side/name assignment if later evidence introduces another compatible move. | A move's possible or guaranteed reference effect alone is not an observed change. Timing proximity must not choose between competing candidates. Preserve the original cue and any revision. |
 
 These implemented paths are scoped separately: CHARGE-01/QTE-01 describe Replay
@@ -1856,6 +1870,10 @@ When a known opponent switches out, its estimated energy stops accumulating. Its
 
 When a later sided announcement or badge confirms a different opponent, a matching entrance cry close to the start of the gap can establish that appearance from the first measured cry fragment. Require a distinct preceding cry from the outgoing opponent and exclude species shared with the player. Two distinct matching Fast Move sounds can name the incoming opponent's independently supported uses when that move is exclusive to its side. Overlapping recordings of one sound count once. The handoff alone assigns neither a faint nor a damage tick. The November 22 Pixel Gallade → Jumpluff exchange is the recorded regression.
 
+**REPLACEMENT-VIS-01 · source-reviewed faint and send-in.** If an independent archived faint and one-ball decrease identify the outgoing opponent, the incoming appearance is confirmed, and a calibrated recording brackets the exchange, render the count change, departure, complete old HP outline, empty field, Poké Ball flight, and arrival at their visible source times. Keep the new HP bar and send-in light on separate clocks. Orange damage color before the first verified empty outline supplies no zero-HP reading. Keep both original appearances, the resolved faint, and attack credit on their existing Timeline clocks. A living switch, conflicting identities or counts, or an unverified recording cannot use this presentation rule.
+
+**REPLACEMENT-VIS-02 · return to ordinary framing.** If consecutive source images establish that the incoming body is fully grown while still centered, render growth and the subsequent camera pullback on separate clocks. Follow complete HP outlines and independently located foreground edges as the camera moves. The player can be out of shot while its HP and a supported attack are visible. Suppress a reconstructed opponent-selection dial for the matched replacement only where the recording shows its absence. Preserve witnessed timers and the underlying replacement pause for scheduling. Return to the chosen arena's ordinary slots without extending the pause or shortening an attack. Treat camera and bar placement as visual estimates wherever effects obscure the outlines.
+
 If the selected player's card has a confirmed nickname, an exact reading of that nickname in the proper party slot or native player badge identifies the card's species. Compare nicknames with whitespace and case ignored, retaining symbols. A complete charge announcement naming that nickname and one of its equipped moves can identify the player as its owner. Cite the selected card and announcement at capture time. A card supplies identity and moveset only. A faint and finishing credit still require their own evidence. Before GO, a trainer may confirm a new nickname from a party-slot crop and bind it to a specific owned card.
 
 ### Completed Replay · shared Fast Move at a handoff
@@ -1926,6 +1944,58 @@ does not identify a faint. With this evidence, the final entrant is alive and
 the outgoing member is the one the count lost. Preserve the original HP
 testimony and cite the supporting sources. This does not declare an exact
 impact, grant finishing-move credit, or change HP sampling or display globally.
+
+### Source-reviewed opponent handoff with a delayed count
+
+**LOSS-HANDOFF-03 — completed Replay, Dec. 5 Moondrop archive `e38f4bb1`.**
+If the native recording shows a one-ball loss and separate matching cry,
+departure and replacement, use the observed count time to resolve its owner
+against the earlier exact outgoing badge, the archived count bracket and the
+new entry and native badge. Preserve the original later count Article. Use
+the reviewed cry for the faint marker and keep the count, visible orange
+drain, empty field, incoming badge, banner, ball, HP rail and sprite on their
+own clocks. The new badge may precede the new body. The preceding incoming
+charge may still be correctly shielded, including when its attacker then
+faints at the camera return. If the opposite appearance is identified and
+the actual hit remains unresolved, show owner-only credit. A competing
+identity, count, interruption, or living return leaves the ordinary evidence
+path in control. This review supplies no extra attack or measured damage.
+
+**MOVE-REVIEW-02 — completed Replay, Dec. 5 Jumpluff entry.** If separate
+fragments of the equipped move's waveform agree in the original recording
+and retained audio, and independently reviewed whole rails show one
+surviving recipient's loss, consider the missing performance before placing
+the playback rhythm. Require stable appearances, a continuous ordinary
+exchange, and no competing supported attack on that side. Use the reviewed
+fire, sound, first clear loss, and trail clearance on their own clocks.
+Orange detached from the live fill and continuing past the outline can be
+fire behind the bar. The verified loss starts when live pixels disappear
+and contiguous orange takes their place. An opposite-side border pulse
+stays with its own direction. This review provides no energy or faint
+credit and creates no new archive Article.
+
+**ENTRY-LIGHT-02 — completed Replay.** A source frame can first show an
+already-bright upper flare. A lower bloom can start after the ball clears
+and before the new body can be identified. Use the measured light centers
+and phase bounds separately from the ball landing and sprite visibility.
+When the recording obscures the body, a measured light diameter and partial
+foreground crop can still be shown. Begin the independent body and camera
+placement track at the first readable body frame rather than stretching the
+earlier obscured frames into a made-up growth curve.
+
+**MOVE-REVIEW-03 — completed Replay, second Dec. 5 Incinerate.** A separately
+named upcoming charge can leave an already-landed Fast Move's orange strip
+stationary on the whole living bar through the incoming warning, shield choice,
+and release. If the original recording verifies a repeated Fast Move's own
+waveform, complete before-and-after rails, and the distinct incoming phase,
+keep its observed receipt and the supported strip on separate clocks. A later
+still-orange archive reading corroborates the hold. It supplies no clearance
+time. Hide the rail at its separately witnessed concealment in the reviewed
+phase. An HP recheck can be crossed only for the exact corroborated baseline
+and native same-appearance badge, with an unchanged team count. Keep the
+original recheck and archive samples. Visible shield selection supplies
+artwork for the observed interval. Shield expenditure and finishing credit
+still require their own evidence.
 
 ### Charged finishing credit without a zero-HP sample
 
@@ -2221,6 +2291,31 @@ in ordinary play when they show the earlier living HP on the same appearance.
 Keep the pending trail, hit, faint, and ball-count records at their source
 times. A zero-ball read cannot support this check.
 
+**Two named releases across a connection wait in Replay.** Use independently
+retained announcements for each release. When the original recording shows a
+shield choice and one confirmed spend with surviving HP, display one shield
+use. Keep the camera and ordinary controls in the same phase until the
+recorded view changes. A lingering shield outline can still be drawn through
+the second release. Its appearance supplies no second spend or block. Use a
+complete recipient bar to place the visible damage and an independently
+credited faint to place the departure. Keep the release, capture, cry, and
+credit clocks in the archive. The December 5 Camerupt and Jumpluff review
+requires the matching original recording and both archived move occurrences.
+
+Keep the near body, shield and HP rail in separate viewport tracks during the
+reviewed camera pan. A missing locator sample leaves rail visibility open.
+When the native frames show both caps and a continuous orange interior, keep
+that terminal rail through the last readable frame, including during camera
+motion. Use visible body bounds for framing and the first clear frame for
+departure. These placements supply presentation timing and no new HP or KO
+decision.
+
+When that same recorded ending continues through a fade, blackout and result
+field, the saved outcome must independently identify the result. A matched
+outcome crop can check the existing video clock near the end. Use the measured
+result phases on that clock and retain the accepted result timestamp and the
+full recorded tail separately.
+
 **Reviewed Replay GO clock.** Two retained, independently timed crops that
 match native frames on either side of visible GO may calibrate its display
 clock when a constant offset fits both samples and their uncertainties. Use
@@ -2230,6 +2325,15 @@ back to the visible-GO conversion for older reviews without a checked clock.
 Archive elapsed times, paired offsets, and clip ranges retain their original
 coordinates. The November 22 Pixel review puts its first visible GO frame
 about 0.76 seconds before the saved Match Start.
+
+When a source-aligned opening shows `3`, `2`, `1`, and `GO`, use the
+reviewed visibility, fade and blank intervals for their display. Require a
+retained countdown-glyph crop matched to that attempt and continuous source
+footage. The two earlier glyphs may use the same translation for a bounded
+opening before the first clock anchor. Seek, restart and the displayed clock
+use first visible GO. The original start remains the time for the observation,
+paired alignment and correction offsets. Unreviewed countdowns keep their
+existing reconstruction.
 
 When a matched crop covers the arrival but misses the lower sprite, it can
 corroborate the arrival's frame time. The earlier full video frames document
@@ -2243,6 +2347,24 @@ late count-based faint reading when the same reading already resolves to a
 faint and replacement before the move. Require continuous attacker and
 recipient appearances. Keep the recorded faint, receipt, and ordinary
 attack-scheduling boundary at their original times.
+
+In paired Replay, an aligned, side-reversed Fast Move with a linked recipient
+damage tick and stable appearances reserves its place before Replay adds rhythm
+predictions. An equivalent local HP transition on the same side takes that
+place once. Separate receipts on opposite sides can overlap. A calibrated local
+recording with a retained whole-bar frame can time visible fire, damage and the
+orange trail independently of the peer's later recognition. Orange from the
+settled hit can remain visible into the next charge until the last whole bar.
+Keep both archive clocks and the source references. The reviewed visuals supply
+no extra attack, energy, faint or KO credit.
+
+If the source video shows the same recipient's last pre-hit HP and first
+clearly reduced HP on either side of a supported Fast Move reception, Replay
+may land that use at the first clear frame and keep the preceding frame as
+the other bound. A distinct outline flash can precede or overlap that loss.
+Use measured whole-bar appearance for the HP and trail where available. Leave
+unclear launch timing estimated. A charge, switch or loss of observed
+continuity prevents the review from matching the wrong exchange.
 
 **Replay block attribution and Protect Shield accounting.** A supported
 block, a witnessed Protect Shield graphic, and a confirmed shield spend

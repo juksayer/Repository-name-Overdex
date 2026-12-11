@@ -7,7 +7,7 @@ import java.util.Locale
 data class HudMoveAppearance(
     val textColor: Int = -1,
     val shadowColor: Int = 0xFF000000.toInt(),
-    val fontSp: Int = 7,
+    val fontSp: Int = 8,
     val bloomPercent: Int = 100,
     val rowPaddingDp: Int = 0,
 ) {
@@ -64,8 +64,8 @@ class ODXFiAppearancePreferences internal constructor(private val preferences: S
         hud = HudMoveAppearance().let { defaults ->
             HudMoveAppearance(
                 readColor("hud_text", defaults.textColor), readColor("hud_shadow", defaults.shadowColor),
-                // Read the legacy size one point smaller until the trainer saves a new size.
-                readInt(HUD_FONT_SP, readInt("hud_font", defaults.fontSp + 1).coerceIn(6, 16) - 1),
+                // Keep the trainer’s chosen size, including layouts saved under the legacy key.
+                readInt(HUD_FONT_SP, readInt("hud_font", defaults.fontSp)),
                 readInt("hud_bloom", defaults.bloomPercent),
                 readInt("hud_padding", defaults.rowPaddingDp),
             ).bounded()

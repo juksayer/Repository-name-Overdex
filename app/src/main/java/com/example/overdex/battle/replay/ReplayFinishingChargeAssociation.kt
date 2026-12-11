@@ -37,6 +37,7 @@ internal data class ReplayFinishingChargeCandidate(
     val completed: Boolean,
     val uniquelyOwned: Boolean = true,
     val confirmedBlocked: Boolean = false,
+    val phaseLinkedDamageRequired: Boolean = false,
 )
 
 /** Deliberately scoped to one resolved team loss followed by a known replacement.

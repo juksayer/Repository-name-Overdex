@@ -22,6 +22,7 @@ internal class ReplayKnockoutTrack(
     corroboratingHpLosses: Map<String, List<VerifiedHpFaintResolution>> = emptyMap(),
     private val limits: Map<String, com.example.overdex.battle.inference.TeamFaintLimits> = emptyMap(),
     terminalVisualIntervals: Map<String, ReplayFaintVisualInterval> = emptyMap(),
+    reviewedCountHandoffs: Map<String, ReplayReviewedCountHandoff> = emptyMap(),
 ) {
     // Conflicting duplicate IDs cannot supply a unique custody link.
     private val articlesById = articles.groupBy { it.articleId }.mapValues { (_, copies) -> copies.singleOrNull() }
@@ -91,6 +92,10 @@ internal class ReplayKnockoutTrack(
             val appearance = appearances.getOrNull(index) ?: return@mapNotNull null
             if (key(appearance.speciesName) != key(candidate.speciesName)) return@mapNotNull null
             val replacement = appearances.getOrNull(index + 1)
+            val reviewed = reviewedCountHandoffs[article.articleId]?.visual
+            if (reviewed != null && (appearance.speciesId != reviewed.outgoing.speciesId ||
+                    replacement == null || replacement.speciesId != reviewed.incoming.speciesId || replacement.atNanos != reviewed.badgeAtNanos))
+                return@mapNotNull null
             val start = if (replacement == null || at < replacement.atNanos) at else
                 maxOf(appearance.atNanos, replacement.atNanos - MIN_VISIBLE_KO_NANOS)
             val earlierHp = corroboratingHpLosses[faint.side].orEmpty().singleOrNull { hp ->
@@ -107,7 +112,8 @@ internal class ReplayKnockoutTrack(
             val after = countBefore?.let { ReplayTimeBound(it.at, it.articleId) }
             return@mapNotNull ReplayKnockout(
                 side = faint.side, speciesName = appearance.speciesName, appearanceAtNanos = appearance.atNanos,
-                recordedAtNanos = earlierHp?.atNanos ?: at, presentationAtNanos = earlierHp?.atNanos ?: start,
+                recordedAtNanos = reviewed?.faintSourceAtNanos ?: earlierHp?.atNanos ?: at,
+                presentationAtNanos = reviewed?.faintSourceAtNanos ?: earlierHp?.atNanos ?: start,
                 replacementAtNanos = replacement?.atNanos,
                 sourceArticleIds = (resolution.evidenceReferences + listOfNotNull(replacement?.articleId) +
                     replacement?.evidenceArticleIds.orEmpty() + earlierHp?.evidenceReferences.orEmpty()).distinct(),
@@ -118,9 +124,10 @@ internal class ReplayKnockoutTrack(
                     resolution.beforeCount - resolution.afterCount == 1
                 },
                 basis = if (earlierHp != null) "VERIFIED_HP_WITH_COUNT_CORROBORATION" else ReplayTeamLossProjection.BASIS,
-                verifiedPokeBallsAtNanos = start,
+                verifiedPokeBallsAtNanos = reviewed?.ballCountDropAtNanos ?: start,
                 replacementHpArticleIds = resolution.replacementHpArticleIds,
-                timing = earlierHp?.let { ReplayFaintTiming.ZeroHp(ReplayTimeBound(it.atNanos, it.emptyArticleId)) }
+                timing = reviewed?.let { ReplayFaintTiming.Cry(ReplayTimeBound(it.faintSourceAtNanos, article.articleId)) }
+                    ?: earlierHp?.let { ReplayFaintTiming.ZeroHp(ReplayTimeBound(it.atNanos, it.emptyArticleId)) }
                     ?: ReplayFaintTiming.window(after, by),
             )
         }

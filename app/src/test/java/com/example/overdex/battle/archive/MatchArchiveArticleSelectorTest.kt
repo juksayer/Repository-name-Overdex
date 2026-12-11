@@ -7,6 +7,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MatchArchiveArticleSelectorTest {
+    @Test fun `compact samples the early and late incoming shield windows with no text citation`() {
+        val hash = "a".repeat(64)
+        val payload = ArchivedCropCaptured("artifacts/crops/sha256/${hash}.png", hash,
+            100, "image/png", "AnnouncementCrop", 672, 1493, 50, 318, 622, 375)
+        fun strip(id: String, at: Long) = timed(id, payload, at).copy(sourceId = "ANNOUNCEMENT_CROP_CAPTURE")
+        val early = strip("early", 5_600)
+        val sameBucket = strip("same-bucket", 5_650)
+        val late = strip("late", 9_000)
+        val release = timed("release", ArchivedChargedMoveEnergySpent("OPPONENT", "Greninja", "Night Slash", 35, "test"), 10_000)
+            .copy(sourceId = "CHARGED_MOVE_ANNOUNCEMENT_INTERPRETER")
+        val rows = listOf(late, release, early, sameBucket, strip("old", 4_900), strip("release-frame", 10_000),
+            strip("foreign", 6_000).copy(matchId = "foreign"),
+            strip("wrong-purpose", 8_000).copy(payload = payload.copy(cropName = "PlayerHpEvidenceCrop")))
+        assertEquals(listOf(late, release, early), select(rows))
+    }
+
     @Test fun `compact keeps charged impact samples even when the bar is obscured or ownership is unresolved`() {
         val payload = ArchivedCropCaptured("artifacts/crops/sha256/${"a".repeat(64)}.png", "a".repeat(64),
             1, "image/png", "ChargedImpactHpCrop", 672, 1493, 168, 358, 504, 926)

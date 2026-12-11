@@ -1,5 +1,6 @@
 package com.example.overdex.battle.archive
 
+import com.example.overdex.battle.replay.ReplayShieldPanel
 import com.example.overdex.battle.observation.BattleCalibrationPreviewSelection
 import com.example.overdex.battle.observation.FINAL_HIT_CROP_SOURCE
 import com.example.overdex.battle.audio.FINAL_EXCHANGE_AUDIO_SOURCE
@@ -21,6 +22,10 @@ object MatchArchiveArticleSelector {
         val endingAnnouncementIds = articles.groupBy { it.matchId }.entries.flatMap { (matchId, rows) ->
             ReplayEndingAnnouncementCrops.select(rows) + MatchEndConcession.candidateCrops(MatchArchive(matchId = matchId, articles = rows))
         }.mapTo(hashSetOf()) { it.articleId }
+        // Preserve raw windup candidates from the existing collector, even
+        // when nothing in the strip is readable text. No new live reader.
+        val shieldPanelCropIds = articles.groupBy { it.matchId }.values.flatMap(ReplayShieldPanel::candidates)
+            .mapTo(hashSetOf()) { it.articleId }
         val endingHpFrameIds = articles.groupBy { it.matchId }.values.flatMap {
             ReplayEndingHpFrames.select(it)
         }.mapTo(hashSetOf()) { it.frame.articleId }
@@ -43,7 +48,8 @@ object MatchArchiveArticleSelector {
         articles.filter {
             !isRawArtifact(it) || isCalibrationSample(it) ||
                 it.articleId in previewIds || it.articleId in endingAnnouncementIds || it.articleId in endingHpFrameIds ||
-                it.articleId in exchangeAudioIds || it.articleId in switchBallCropIds
+                it.articleId in exchangeAudioIds || it.articleId in switchBallCropIds ||
+                it.articleId in shieldPanelCropIds
         }.forEach { article ->
             retainedIds += article.articleId
             article.referencedArticleIds().forEach(pendingIds::addLast)

@@ -1,5 +1,6 @@
 package com.example.overdex.ui
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.PixelFormat
 import android.os.Build
@@ -17,8 +18,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.lifecycle.setViewTreeLifecycleOwner
 import androidx.lifecycle.setViewTreeViewModelStoreOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.test.platform.app.InstrumentationRegistry
 import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.custody.FastMoveIdentified
+import com.example.overdex.battle.custody.OpponentBattleResource
+import com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured
 import com.example.overdex.battle.forecast.OpponentEnergyHud
 import com.example.overdex.battle.observation.DroidballOverlayPresentation
 import com.example.overdex.battle.observation.droidballOverlayWindowFlags
@@ -27,8 +31,10 @@ import com.example.overdex.model.PokemonType
 import com.example.overdex.ui.components.BattleOverlay
 import com.example.overdex.ui.components.BattleHudOverlayGeometry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.File
 
 class HudChargeTextProtectionDeviceTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -56,9 +62,15 @@ class HudChargeTextProtectionDeviceTest {
             p.setOpponentEnergyHud("docked-test", OpponentEnergyHud(readyBench = setOf("SEALEO")))
             manager = activity.getSystemService(WindowManager::class.java)
             val bounds = manager.maximumWindowMetrics.bounds
-            val box = BattleHudOverlayGeometry.defaultPanelBox(bounds.width(), bounds.height(), bounds.height(),
-                BattleCalibration(announcementRegion = com.example.overdex.model.AnchorRegion(.0744f, .2134f, .8512f, .0375f)),
-                activity.resources.displayMetrics.density)
+            val box = BattleHudOverlayGeometry.savedFullListBox(
+                bounds.width(), bounds.height(), (bounds.width() * .598f).toInt(), (bounds.height() * .066f).toInt(),
+                BattleHudOverlayGeometry.panelWidthPx(bounds.width()), (bounds.height() * .18f).toInt(),
+                BattleCalibration(
+                    opponentTeamInfoRegion = com.example.overdex.model.AnchorRegion(.59722f, .05917f, .38426f, .05125f),
+                    announcementRegion = com.example.overdex.model.AnchorRegion(.0744f, .2134f, .8512f, .0375f),
+                ), activity.resources.displayMetrics.density,
+            )
+            p.recordOpponentResources(OpponentBattleResourceCountMeasured(OpponentBattleResource.POKE_BALLS, 2, 3), 1_000_000_000L)
             window = FrameLayout(activity).apply {
                 setViewTreeLifecycleOwner(activity)
                 setViewTreeViewModelStoreOwner(activity)
@@ -77,6 +89,20 @@ class HudChargeTextProtectionDeviceTest {
                 compose.onNodeWithTag("move-text:$name", useUnmergedTree = true).assertIsDisplayed()
             }
             assertAllMovesVisible(moves)
+            compose.onNodeWithContentDescription("2 opponent Poké Balls shown", useUnmergedTree = true).assertIsDisplayed()
+            val glyphRow = compose.onNodeWithTag("move-text:Snarl", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            val scaledDensity = compose.activity.resources.displayMetrics.scaledDensity
+            assertTrue("Move text row was compressed: ${glyphRow.height}px", glyphRow.height >= 8f * scaledDensity)
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.waitForIdleSync()
+            val rendered = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            try {
+                File(instrumentation.targetContext.cacheDir, "hud-readable-moves.png").outputStream().use {
+                    assertTrue(rendered.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            } finally {
+                rendered.recycle()
+            }
             val switch = compose.onNodeWithText("Top · Safer switch: Turtonator", useUnmergedTree = true)
             val nameOnly = compose.onNodeWithTag("safer-switch-name", useUnmergedTree = true)
             val recommendedCard = compose.onNodeWithTag("recommended-player-bench", useUnmergedTree = true)

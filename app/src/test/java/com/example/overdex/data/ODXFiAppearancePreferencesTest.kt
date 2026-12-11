@@ -94,16 +94,16 @@ class ODXFiAppearancePreferencesTest {
         assertEquals(custom, ODXFiAppearancePreferences(store.preferences).read())
         store.values["hud_font_sp"] = "invalid"
         store.values["hud_padding"] = 99
-        assertEquals(custom.hud.copy(fontSp = 7, rowPaddingDp = 8), ODXFiAppearancePreferences(store.preferences).read().hud)
+        assertEquals(custom.hud.copy(fontSp = 8, rowPaddingDp = 8), ODXFiAppearancePreferences(store.preferences).read().hud)
     }
 
-    @Test fun `legacy HUD font shrinks once and the next saved size reads back as entered`() {
-        val store = FakePreferences(mapOf("hud_font" to 11))
+    @Test fun `legacy HUD size is restored and an explicitly saved size takes precedence`() {
+        val store = FakePreferences(mapOf("hud_font" to 7))
         val preferences = ODXFiAppearancePreferences(store.preferences)
         val migrated = preferences.read()
-        assertEquals(10, migrated.hud.fontSp)
-        assertTrue(preferences.write(migrated))
-        assertEquals(10, preferences.read().hud.fontSp)
+        assertEquals(7, migrated.hud.fontSp)
+        assertTrue(preferences.write(migrated.copy(hud = migrated.hud.copy(fontSp = 11))))
+        assertEquals(11, preferences.read().hud.fontSp)
     }
 
     private class FakePreferences(initialValues: Map<String, Any> = emptyMap(), private val commitSucceeds: Boolean = true) {

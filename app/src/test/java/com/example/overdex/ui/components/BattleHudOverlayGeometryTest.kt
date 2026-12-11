@@ -45,6 +45,29 @@ class BattleHudOverlayGeometryTest {
         }
     }
 
+    @Test fun `saved cramped Moondrop dock gets a full height list without covering protected text`() {
+        val calibration = BattleCalibration(
+            playerTeamInfoRegion = AnchorRegion(.017857144f, .05760215f, .38934523f, .055234425f),
+            opponentTeamInfoRegion = AnchorRegion(.59375f, .05760215f, .38339287f, .055234425f),
+            opponentShieldsRegion = AnchorRegion(.6979167f, .08573342f, .08928572f, .02f),
+            opponentPokeBallsRegion = AnchorRegion(.8125f, .08573342f, .15625f, .021433357f),
+            announcementRegion = AnchorRegion(.07440476f, .21841592f, .85119045f, .032508373f),
+            qteProgressTextRegion = AnchorRegion(.12f, .285f, .76f, .055f),
+        )
+        val geometry = BattleHudOverlayGeometry
+        val savedTop = geometry.windowTopForSavedSeam(259, 1080)
+        val dock = geometry.panelBox(1080, 2400, 643, savedTop, 415, 432, calibration, 3f)
+        val readable = geometry.savedFullListBox(1080, 2400, 643, savedTop, 415, 432, calibration, 3f)
+        assertTrue("fixture did not use the tight dock: $dock", dock.height < 336)
+        assertEquals(643, readable.left)
+        assertEquals(415, readable.width)
+        assertEquals(432, readable.height)
+        val actual = geometry.fieldWindowBox(readable, 0)
+        assertTrue(actual.top >= kotlin.math.ceil((.285f + .055f) * 2400).toInt())
+        assertEquals(readable, geometry.savedFullListBox(1080, 2400, readable.left, readable.top,
+            415, 432, calibration, 3f))
+    }
+
     @Test
     fun `badge seam is a default anchor rather than the editor ceiling`() {
         assertEquals(0, BattleHudOverlayGeometry.minimumEditableWindowTopPx(100))

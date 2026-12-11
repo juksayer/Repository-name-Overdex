@@ -38,6 +38,11 @@ data class ReplayChargePose(
         fun at(action: ReplayChargedMoveAction, player: Boolean): ReplayChargePose {
             val amplitude = if (player) 48f else 24f
             val progress = action.progress.coerceIn(0f, 1f)
+            action.reviewedReceivingRise?.let { rise ->
+                val flight = if (action.phase == ReplayChargePhase.CHARGING) 0f
+                    else ((progress - APEX_PROGRESS) / (1f - APEX_PROGRESS)).coerceIn(0f, 1f)
+                return ReplayChargePose(-amplitude * smooth(rise), 1.3f, flight, if (flight > 0f) 1f else 0f, -amplitude)
+            }
             val gradeProgress = action.qteLevelProgress.coerceIn(0f, 1f)
             val gradeGrowth = if (action.qteLevel > 0) action.qteLevel.coerceAtMost(3) - 1f +
                 gradeProgress * gradeProgress * (3f - 2f * gradeProgress) else 0f

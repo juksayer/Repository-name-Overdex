@@ -11,6 +11,7 @@ internal class PairedReplayProjection(
     private val extra = paired.events.filter { !it.ambiguous && it.observations.size == 1 }
             .map { it.observations.single() }.filter { it.archiveId != primaryMatchId }
             .filterNot { model?.alreadyPresentsPairedCharge(it, matchStartNanos + it.offsetNanos) == true }
+            .filterNot { model != null && it.fastMove != null }
 
     fun apply(scene: ReplayScene, cursor: Long): ReplayScene {
         fun actor(side: String) = if (side == "PLAYER") scene.player else scene.opponent

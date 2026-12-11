@@ -1,6 +1,7 @@
 package com.example.overdex.battle.replay
 
 import com.example.overdex.battle.archive.*
+import com.example.overdex.model.PokemonType
 import kotlin.math.abs
 
 /** An explicitly reviewed correspondence, not an assumed shared device clock. */
@@ -15,6 +16,7 @@ internal data class PairedReplayObservation(
     val species: String?,
     val kind: Kind,
     val moveName: String? = null,
+    val fastMove: PairedFastMoveSupport? = null,
 ) {
     enum class Kind { FAST_MOVE, CHARGED_MOVE, FAINT }
 }
@@ -90,7 +92,13 @@ internal object PairedReplayEvidenceBuilder {
         return proposed.filter { abs(offsets.getValue(it) - center) <= MAX_ANCHOR_RESIDUAL }
     }
 
-    fun build(primary: MatchArchive, secondary: MatchArchive, anchors: List<PairedReplayAnchor>): PairedReplayEvidence {
+    @JvmOverloads
+    fun build(
+        primary: MatchArchive,
+        secondary: MatchArchive,
+        anchors: List<PairedReplayAnchor>,
+        fastMoveTypesByName: Map<String, PokemonType> = emptyMap(),
+    ): PairedReplayEvidence {
         require(primary.matchId != secondary.matchId)
         require(anchors.size >= 2 && anchors.map { it.primaryArticleId }.distinct().size == anchors.size &&
             anchors.map { it.secondaryArticleId }.distinct().size == anchors.size)
@@ -107,8 +115,16 @@ internal object PairedReplayEvidenceBuilder {
         val offset = offsets[offsets.size / 2]
         val residual = offsets.maxOf { abs(it - offset) }
         require(residual <= MAX_ANCHOR_RESIDUAL) { "Anchor alignment is inconsistent" }
-        val left = observations(primary, pStart, 0, false)
-        val right = observations(secondary, sStart, offset, true)
+        val primaryRows = primary.withQualifiedBattleIdentities().articles
+        val secondaryRows = secondary.withQualifiedBattleIdentities().articles
+        val primaryFastMoves = PairedFastMoveSources(primary, primaryRows, pStart, fastMoveTypesByName)
+        val secondaryFastMoves = PairedFastMoveSources(secondary, secondaryRows, sStart, fastMoveTypesByName)
+        val left = observations(primary, primaryRows, pStart, 0, false) { row ->
+            primaryFastMoves.support(row, secondaryFastMoves, -offset, residual)
+        }
+        val right = observations(secondary, secondaryRows, sStart, offset, true) { row ->
+            secondaryFastMoves.support(row, primaryFastMoves, offset, residual)
+        }
         val pCandidates = left.associateWith { p -> right.filter { compatible(p, it, residual) } }
         val sCandidates = right.associateWith { s -> left.filter { compatible(it, s, residual) } }
         val consumed = mutableSetOf<PairedReplayObservation>()
@@ -126,7 +142,6 @@ internal object PairedReplayEvidenceBuilder {
         right.filterNot { it in consumed }.forEach { s ->
             events += PairedReplayEvent(listOf(s), sCandidates.getValue(s).isNotEmpty())
         }
-        val secondaryRows = secondary.withQualifiedBattleIdentities().articles
         val identities = secondaryRows.mapNotNull { row ->
             val identity = row.payload as? ArchivedActivePokemonSpeciesWitnessed ?: return@mapNotNull null
             val side = when (identity.side) {
@@ -192,9 +207,16 @@ internal object PairedReplayEvidenceBuilder {
         it.payload is ArchivedMatchStarted && it.monotonicTimeNanos != null
     }?.monotonicTimeNanos) { "Exactly one timed Match Start is required" }
 
-    private fun observations(archive: MatchArchive, start: Long, shift: Long, reverse: Boolean): List<PairedReplayObservation> {
+    private fun observations(
+        archive: MatchArchive,
+        qualifiedRows: List<ArchivedRealityArticle>,
+        start: Long,
+        shift: Long,
+        reverse: Boolean,
+        fastMoveSupport: (ArchivedRealityArticle) -> PairedFastMoveSupport?,
+    ): List<PairedReplayObservation> {
         val originals = archive.articles.associateBy { it.articleId }
-        return archive.withQualifiedBattleIdentities().articles.mapNotNull { a ->
+        return qualifiedRows.mapNotNull { a ->
             val at = a.monotonicTimeNanos ?: return@mapNotNull null
             val (side, species, kind, moveName) = when (val p = a.payload) {
                 is ArchivedFastMoveUseObserved -> listOf(p.attackingSide, p.attackerSpeciesName, PairedReplayObservation.Kind.FAST_MOVE, null)
@@ -212,7 +234,10 @@ internal object PairedReplayEvidenceBuilder {
             val rawSide = side as? String ?: return@mapNotNull null
             if (rawSide !in setOf("PLAYER", "OPPONENT")) return@mapNotNull null
             val mapped = if (!reverse) rawSide else if (rawSide == "PLAYER") "OPPONENT" else "PLAYER"
-            PairedReplayObservation(archive.matchId, originals.getValue(a.articleId), at - start + shift, mapped, species as String?, kind as PairedReplayObservation.Kind, moveName as String?)
+            val original = originals.getValue(a.articleId)
+            val fastMove = if (kind == PairedReplayObservation.Kind.FAST_MOVE) fastMoveSupport(original) else null
+            PairedReplayObservation(archive.matchId, original, at - start + shift, mapped, species as String?,
+                kind as PairedReplayObservation.Kind, fastMove?.moveName ?: moveName as String?, fastMove)
         }
     }
 

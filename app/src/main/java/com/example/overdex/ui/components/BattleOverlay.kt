@@ -118,14 +118,30 @@ internal object BattleHudOverlayGeometry {
         return panelBox(displayWidth, displayHeight, left, top, right - left, height, calibration, density)
     }
 
-    /** Use an equally wide clear band if the stock seam is too short to read a list. */
+    /** Use an equally wide clear band if the current dock would shrink the move list. */
     fun defaultFullListBox(displayWidth: Int, displayHeight: Int, height: Int,
                            calibration: BattleCalibration, density: Float): PanelBox {
         val dock = defaultPanelBox(displayWidth, displayHeight, height, calibration, density)
-        val readableHeight = (78 * density).roundToInt().coerceAtMost(height)
+        return clearBandForFullList(displayWidth, displayHeight, height, calibration, density,
+            dock, dock.left, dock.top, dock.width)
+    }
+
+    fun savedFullListBox(displayWidth: Int, displayHeight: Int, left: Int, top: Int, width: Int, height: Int,
+                         calibration: BattleCalibration, density: Float): PanelBox {
+        val dock = panelBox(displayWidth, displayHeight, left, top, width, height, calibration, density)
+        return clearBandForFullList(displayWidth, displayHeight, height, calibration, density, dock, left, top, width)
+    }
+
+    private fun clearBandForFullList(displayWidth: Int, displayHeight: Int, height: Int,
+                                     calibration: BattleCalibration, density: Float, dock: PanelBox,
+                                     left: Int, top: Int, width: Int): PanelBox {
+        // Budget for the roster, resource row, and four to five two-column move rows.
+        // Do this at window placement, not when observations arrive: capture exclusions
+        // must stay fixed through charge phases and count updates.
+        val readableHeight = (112 * density).roundToInt().coerceAtMost(height)
         if (dock.height - dock.badgeJointPx >= readableHeight) return dock
-        val clear = panelBox(displayWidth, displayHeight, dock.left, dock.top, dock.width,
-            height, calibration, density, preferFullHeight = true)
+        val clear = panelBox(displayWidth, displayHeight, left, top, width, height,
+            calibration, density, preferFullHeight = true)
         return if (clear.height >= readableHeight && clear.height > dock.height) clear else dock
     }
 

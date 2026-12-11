@@ -24,8 +24,12 @@ class RecordedFastMoveChargeHandoffTest {
         val flightAt = CHARGE_RELEASE + ((FAST_START - CHARGE_RELEASE) * .9).toLong()
         val flight = model.sceneAt(flightAt).chargedMoveActions.single { it.side == "PLAYER" }
         assertTrue("The existing throw retains a visible flight before handoff",
-            ReplayChargePose.at(flight, player = true).projectileProgress > .4f)
-        assertTrue(model.sceneAt(FAST_START - 1).chargedMoveActions.any { it.side == "PLAYER" })
+            ReplayChargePose.at(flight, player = true).projectileProgress in .4f..0.99f)
+        val landingAt = FAST_START - 60_000_000L
+        val landed = model.sceneAt(landingAt).chargedMoveActions.single { it.side == "PLAYER" }
+        assertEquals(1f, ReplayChargePose.at(landed, player = true).projectileProgress, 0f)
+        assertNull(landed.finishingAssociation)
+        assertFalse(landed.hitsProtectShield)
 
         for (elapsed in listOf(0L, 150_000_000L, 270_000_000L)) {
             val scene = model.sceneAt(FAST_START + elapsed)
@@ -43,6 +47,7 @@ class RecordedFastMoveChargeHandoffTest {
         val impact = model.sceneAt(FAST_IMPACT + 20_000_000L)
         assertEquals(.14814815f, impact.opponentHp!!.filledFraction!!, .0001f)
         assertTrue(impact.fastMoveActions.any { FAST_USE_ID in it.sourceArticleIds })
+        assertEquals(landed, model.sceneAt(landingAt).chargedMoveActions.single { it.side == "PLAYER" })
         assertEquals(release, model.sceneAt(CHARGE_RELEASE).chargedMoveActions.single { it.side == "PLAYER" })
         assertEquals(original, MatchArchiveSerializer.serialize(archive))
     }
@@ -55,10 +60,23 @@ class RecordedFastMoveChargeHandoffTest {
         assertEquals(1f, held.sceneAt(11_800_000_000L).chargedMoveActions.single().progress, 0f)
     }
 
+    @Test fun `a recipient replacement keeps the existing projectile cutoff without adding a hold`() {
+        val replacementAt = 11_000_000_000L
+        val model = synthetic(fastStart = 11_200_000_000L, replacementAt = replacementAt)
+        val beforeSwitch = model.sceneAt(replacementAt - 60_000_000L)
+        val flight = beforeSwitch.chargedMoveActions.single()
+        assertEquals("Greninja", beforeSwitch.opponent?.speciesName)
+        assertTrue("PRESENTATION_FIT_BEFORE_SPECIES_CHANGE" in flight.evidenceKinds)
+        assertTrue(ReplayChargePose.at(flight, player = true).projectileProgress in .01f..0.99f)
+        val afterSwitch = model.sceneAt(replacementAt)
+        assertEquals("Sealeo", afterSwitch.opponent?.speciesName)
+        assertTrue(afterSwitch.chargedMoveActions.isEmpty())
+    }
+
     private fun recorded() = MatchArchiveSerializer.deserialize(File(
         "src/androidTest/assets/replay/final-dragon-pulse-20261111.json").readText())
 
-    private fun synthetic(fastStart: Long): MatchReplayModel {
+    private fun synthetic(fastStart: Long, replacementAt: Long? = null): MatchReplayModel {
         fun at(id: String, payload: ArchivedTestimonyPayload, time: Long) = ArchivedRealityArticle(
             id, "handoff", 0, 0, "TEST", payload, emptyList(), null, null, emptyList(), time)
         val archive = MatchArchive(matchId = "handoff", articles = listOf(
@@ -69,7 +87,9 @@ class RecordedFastMoveChargeHandoffTest {
                 "Turtonator", listOf("HP_BORDER_PULSE"), "TEST"), fastStart + 2_500_000_000L),
             at("identified", ArchivedFastMoveIdentified("PLAYER", "Turtonator", "Incinerate",
                 2_500_000_000L, cadenceSampleCount = 3, basis = "TEST"), 0),
-        ))
+        ) + listOfNotNull(replacementAt?.let {
+            at("replacement", ArchivedActivePokemonSpeciesWitnessed("OPPONENT", "Sealeo", 364), it)
+        }))
         return MatchReplayModel(archive, fastMovesBySpeciesName = moves)
     }
 

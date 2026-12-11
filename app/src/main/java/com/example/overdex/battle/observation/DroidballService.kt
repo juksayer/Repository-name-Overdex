@@ -1566,9 +1566,20 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val top = if (useWindowAnchor) layout.windowY?.let {
             BattleHudOverlayGeometry.windowTopForSavedSeam(it, width) + screenOffsetY
         } else null
-        return BattleHudOverlayGeometry.panelBox(width, height, left ?: (region.x * width).roundToInt(),
-            top ?: (region.y * height).roundToInt(), (region.width * width).roundToInt(),
-            (region.height * height).roundToInt(), badgeCalibration, resources.displayMetrics.density)
+        val anchorX = left ?: (region.x * width).roundToInt()
+        val anchorY = top ?: (region.y * height).roundToInt()
+        val panelWidth = (region.width * width).roundToInt()
+        val panelHeight = (region.height * height).roundToInt()
+        val density = resources.displayMetrics.density
+        // During an explicit drag, let the trainer place the dock. When restoring
+        // the saved live layout, use a clear full-size band if that dock is cramped.
+        return if (layout === draggedBattleHudLayout) {
+            BattleHudOverlayGeometry.panelBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
+                badgeCalibration, density)
+        } else {
+            BattleHudOverlayGeometry.savedFullListBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
+                badgeCalibration, density)
+        }
     }
 
     /**

@@ -84,6 +84,43 @@ class ReplayLcdLayoutDeviceTest {
         compose.runOnIdle { assertEquals(cursor, fixture.cursor) }
     }
 
+    @Test fun reviewedOpeningStartsAtVisibleGoAndSeeksAcrossTheRecordedGap() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val recording = File(context.cacheDir, "charge-review/pixel.zip")
+        assumeTrue("The original Pixel recording archive is required", recording.isFile)
+        val archive = recording.inputStream().use {
+            MatchArchivePackageReader.read(it, artifactPolicy = MatchArchivePackageReader.ArtifactPolicy.REFERENCES_ONLY)
+        }.copy(mediaIncluded = false)
+        val fixture = mountReplay(360, 1f, archive, readyTimeoutMillis = 90_000)
+        val nativeGo = 935_186_524_125L
+        fun assertGo() {
+            compose.onNodeWithText("GO", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithText("GO+00:00.0 /", substring = true).assertIsDisplayed()
+            compose.runOnIdle { assertEquals(nativeGo, fixture.cursor) }
+        }
+        assertGo()
+        pressDirection("Up")
+        compose.runOnIdle { assertEquals(nativeGo - SECOND, fixture.cursor) }
+        compose.onNodeWithText("1", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("2", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText("GO", useUnmergedTree = true).assertDoesNotExist()
+        pressDirection("Up")
+        compose.onNodeWithText("3", useUnmergedTree = true).assertIsDisplayed()
+        pressDirection("Down")
+        pressDirection("Down")
+        assertGo()
+
+        compose.mainClock.autoAdvance = false
+        try {
+            lcdText("Play").performClick()
+            compose.mainClock.advanceTimeBy(850)
+            compose.onNodeWithText("GO", useUnmergedTree = true).assertDoesNotExist()
+            compose.runOnIdle { assertTrue(fixture.cursor > 935_950_146_347L) }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun compactPixelLcdAtDefaultFontScale() = verifyMenuLabels(344, 1f)
 
     @Test fun compactPixelLcdAt130Percent() = verifyMenuLabels(344, 1.3f)

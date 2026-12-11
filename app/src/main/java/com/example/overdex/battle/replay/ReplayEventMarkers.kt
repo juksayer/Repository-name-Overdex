@@ -165,12 +165,22 @@ internal object ReplayEventMarkers {
             label = "Fast move · ${use.moveName ?: "name unknown"}" +
                 when {
                     "REPLAY_CONFIRMED_FAINT_AUDIO_MOTION" in use.evidenceKinds -> " · landing estimated from cry"
+                    REVIEWED_SOURCE_FAST_MOVE in use.evidenceKinds -> " · video reviewed"
                     cycle.timingAdjusted -> " · timing estimated"
                     else -> ""
                 },
             sourceAtNanos = use.observedAtNanos,
             sourceArticleIds = use.articleIds.sorted(),
             supportingArticleIds = cycle.cadenceSourceArticleIds.sorted(),
+            inferenceExplanation = when {
+                REVIEWED_SOURCE_FAST_MOVE in use.evidenceKinds ->
+                    "The move sound and the recording support this hit. Playback lands it on the first clear HP change."
+                REVIEWED_FAST_MOVE_RECEPTION in use.evidenceKinds ->
+                    "Playback lands the hit on the first clear HP change in the recording. The animation start is estimated."
+                PAIRED_DAMAGE_RECEIPT !in use.evidenceKinds -> null
+                cycle.timingAdjusted -> "The paired match recorded the hit. Playback uses the local recording to time the landing."
+                else -> "The paired match recorded the hit. Playback uses the aligned time from that recording."
+            },
         )
     }
 
