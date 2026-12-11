@@ -2124,6 +2124,13 @@ the interval. A charge, interruption, or
 faint of either active appearance invalidates that fit. Keep the archived
 observations and the scheduled landing, HP, energy, and credit clocks.
 
+**Reviewed Incinerate fire.** When the recording shows the flame leave,
+cover the recipient and clear at distinct times, use those times for the
+fire around a uniquely supported use. A verified living send-in can
+establish the visible recipient before its badge reaches the Ledger. The
+fire can overlap the entrance light. Use one visual effect for the attack
+and keep the later HP receipt and the original attacker and recipient evidence.
+
 **Reviewed opponent switch.** Original footage can place the departing sprite,
 incoming ball, and living replacement before the archived name read. Require
 native badges with distinct identities, an unchanged surviving ball count,
@@ -2216,10 +2223,26 @@ times. A zero-ball read cannot support this check.
 
 **Reviewed Replay GO clock.** Two retained, independently timed crops that
 match native frames on either side of visible GO may calibrate its display
-clock when a constant offset fits both samples and their uncertainties. Keep
-archive elapsed times, seek targets, paired alignment, and clip ranges on
-their original clocks. The November 22 Pixel example places visible GO about
-0.77 seconds before the saved Match Start.
+clock when a constant offset fits both samples and their uncertainties. Use
+that same native-to-archive conversion for reviewed send-in, Fast Move,
+charged-move, HP-trail, and faint visuals within the corroborated span. Fall
+back to the visible-GO conversion for older reviews without a checked clock.
+Archive elapsed times, paired offsets, and clip ranges retain their original
+coordinates. The November 22 Pixel review puts its first visible GO frame
+about 0.76 seconds before the saved Match Start.
+
+When a matched crop covers the arrival but misses the lower sprite, it can
+corroborate the arrival's frame time. The earlier full video frames document
+the vacant field. If independent appearance evidence confirms the incoming
+Pokémon shortly afterward, Replay may place its sprite at the first reviewed
+frame. A brief visual lead over that confirmation carries no HP, energy, or
+move credit for the incoming Pokémon.
+
+A calibrated Fast Move animation with a cited damage receipt may span a
+late count-based faint reading when the same reading already resolves to a
+faint and replacement before the move. Require continuous attacker and
+recipient appearances. Keep the recorded faint, receipt, and ordinary
+attack-scheduling boundary at their original times.
 
 **Replay block attribution and Protect Shield accounting.** A supported
 block, a witnessed Protect Shield graphic, and a confirmed shield spend

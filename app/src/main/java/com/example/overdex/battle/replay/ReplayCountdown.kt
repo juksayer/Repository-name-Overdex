@@ -151,7 +151,7 @@ data class ReplayCountdown(
 }
 
 enum class ReplayCountdownTiming {
-    RECORDED_MATCH_START, OBSERVED_GO, ESTIMATED_FROM_NUMERAL, ESTIMATED_FROM_TIMER, PRESENTATION_ONLY
+    RECORDED_MATCH_START, OBSERVED_GO, ESTIMATED_FROM_NUMERAL, ESTIMATED_FROM_TIMER, PRESENTATION_ONLY, REVIEWED_VIDEO
 }
 
 data class ReplayCountdownObservation(val glyph: String, val atNanos: Long, val articleId: String)
@@ -162,9 +162,12 @@ data class ReplayCountdownFrame(
     val timingBasis: ReplayCountdownTiming,
     val observedArticleIds: List<String>,
     val evidenceArticleIds: List<String>,
+    val opacity: Float = 1f,
+    val scale: Float = 1f,
 ) {
     val lcdLabel: String get() = when (timingBasis) {
         ReplayCountdownTiming.PRESENTATION_ONLY -> "COUNTDOWN RECREATED · START TIME UNKNOWN"
+        ReplayCountdownTiming.REVIEWED_VIDEO -> "COUNTDOWN · REVIEWED VIDEO"
         ReplayCountdownTiming.ESTIMATED_FROM_NUMERAL,
         ReplayCountdownTiming.ESTIMATED_FROM_TIMER -> "COUNTDOWN RECREATED · START ESTIMATED"
         else -> "COUNTDOWN RECREATED · EVEN CADENCE"
