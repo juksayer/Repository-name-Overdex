@@ -378,6 +378,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private var activeHudRegion = com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION
     private val battleHudBox = androidx.compose.runtime.mutableStateOf(BattleHudOverlayGeometry.PanelBox(0, 0, 1, 1))
     private var draggedBattleHudLayout: BattleHudLayout? = null
+    private var draggedBattleHudOffsetY: Int? = null
     private var overlayAnchoredToBattleHud = false
     private var overlayPanelVisible = false
     private var overlayJourneyTravel = false
@@ -387,7 +388,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private lateinit var battleHudLayoutStore: BattleHudLayoutStore
     
     private var mediaProjection: MediaProjection? = null
-    private var imageReader: ImageReader? = null
+    @Volatile private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var captureThread: HandlerThread? = null
     private var captureHandler: Handler? = null
@@ -403,6 +404,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private var runningAudioFormat: Pair<Pcm16CaptureFormat, String>? = null
     private var firstFrameLogged = false
     private var lastPublishedFrameNanos: Long? = null
+    @Volatile private var lastNativeAcquisitionNanos: Long? = null
+    private val visualHealth = MutableStateFlow(DroidballVisualHealth.INACTIVE)
+    private var frameHealthJob: kotlinx.coroutines.Job? = null
     @Volatile private var visualStreamId: Long? = null
 
     private var publicationAttempts = 0L
@@ -667,23 +671,24 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             captureThread = thread
             Handler(thread.looper).also { captureHandler = it }
         }
-        imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2).apply {
-            setOnImageAvailableListener({ reader ->
-                if (!frameCaptureLifetime.tryBeginFrame()) return@setOnImageAvailableListener
+        val frameListener = ImageReader.OnImageAvailableListener capture@{ reader ->
+                if (reader !== imageReader || !frameCaptureLifetime.tryBeginFrame()) return@capture
                 var acquiredImage: Image? = null
                 try {
+                    if (reader !== imageReader) return@capture
                     val image = reader.acquireLatestImage().also { acquiredImage = it }
-                        ?: return@setOnImageAvailableListener
+                        ?: return@capture
                     val acquiredSequence = ++acquiredFrameSequence
                     val receivedAtNanos = System.nanoTime()
+                    lastNativeAcquisitionNanos = receivedAtNanos
                     // Do not allocate a full source bitmap while the service is alive
                     // but the session has no observing consumers (for example during
                     // an Android activity recreation).
-                    if (_frames.subscriptionCount.value == 0) return@setOnImageAvailableListener
-                    if (!captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) return@setOnImageAvailableListener
-                    if (registrationMode && !registrationController.wantsFrames) return@setOnImageAvailableListener
+                    if (_frames.subscriptionCount.value == 0) return@capture
+                    if (!captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) return@capture
+                    if (registrationMode && !registrationController.wantsFrames) return@capture
                     if (registrationMode && lastPublishedFrameNanos?.let { receivedAtNanos - it < 500_000_000L } == true) {
-                        return@setOnImageAvailableListener
+                        return@capture
                     }
                     val publishFrame = LiveCaptureSamplingPolicy.shouldPublish(lastPublishedFrameNanos, receivedAtNanos)
                     val captureSession = if (registrationMode) null else fieldViewModel.droidballSession.value
@@ -698,7 +703,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             hpMatch.battleHasStartedAt(receivedAtNanos)
                     }
                     if (!publishFrame && hpLookback == null && switchBadge == null && opponentBalls == null) {
-                        return@setOnImageAvailableListener
+                        return@capture
                     }
                     val planes = image.planes
                     val buffer = planes[0].buffer
@@ -737,7 +742,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     if (!publishFrame) {
                         retainOwnedCrops(System.currentTimeMillis(), capturedOverlayRegion,
                             capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight))
-                        return@setOnImageAvailableListener
+                        return@capture
                     }
                     
                     if (!firstFrameLogged) {
@@ -766,7 +771,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     if (visualStreamId != streamId || !captureVisibility.permits(receivedAtNanos) ||
                         fieldEditorBlocksCapture(receivedAtNanos)) {
                         bitmap.recycle()
-                        return@setOnImageAvailableListener
+                        return@capture
                     }
                     if (!firstFrameLogged) {
                         Log.d("ODX_CAPTURE_GEOMETRY", "└── Final Published Bitmap: ${bitmap.width}x${bitmap.height}")
@@ -812,7 +817,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         TeamBadgeCropLocator.nativeBadgePresent(nativeFrame, opponentBadgeRegion)
                     if (visualStreamId != streamId) {
                         bitmap.recycle()
-                        return@setOnImageAvailableListener
+                        return@capture
                     }
                     if (!registrationMode && playerBadgePresent && opponentBadgePresent) {
                         // Returning through Recents has no explicit GO launch.
@@ -885,7 +890,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         frameCaptureLifetime.endFrame()
                     }
                 }
-            }, frameHandler)
+        }
+        imageReader = ImageReader.newInstance(captureWidth, captureHeight, PixelFormat.RGBA_8888, 2).apply {
+            setOnImageAvailableListener(frameListener, frameHandler)
         }
 
         virtualDisplay = mediaProjection?.createVirtualDisplay(
@@ -895,6 +902,62 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             imageReader?.surface,
             null, null
         )
+        watchVisualProgress(streamId, frameListener, captureWidth, captureHeight)
+    }
+
+    private fun watchVisualProgress(streamId: Long, listener: ImageReader.OnImageAvailableListener,
+        width: Int, height: Int) {
+        val watchdog = DroidballVisualWatchdog()
+        val initialMatchId = fieldViewModel.activeMatch.value?.matchId
+        frameHealthJob?.cancel()
+        frameHealthJob = serviceScope.launch {
+            while (visualStreamId == streamId) {
+                kotlinx.coroutines.delay(500L)
+                val now = System.nanoTime()
+                val session = fieldViewModel.droidballSession.value
+                val expected = !registrationMode && isRunning() && !instrumentVisible.value &&
+                    powerManager.isInteractive && !keyguardManager.isKeyguardLocked &&
+                    session != null && captureVisibility.permits(now) &&
+                    !fieldEditorBlocksCapture(now) && _frames.subscriptionCount.value > 0
+                val published = visualPublications.latest()?.takeIf { it.streamId == streamId }?.publishedAtMonotonicTimeNanos
+                val health = watchdog.health(now, expected, lastNativeAcquisitionNanos, published)
+                if (visualHealth.value != health) {
+                    visualHealth.value = health
+                    Log.i("DROIDBALL_VISUAL_HEALTH",
+                        "stream=$streamId state=$health match=${session?.match?.matchId} acquiredAt=$lastNativeAcquisitionNanos publishedAt=$published")
+                }
+                // Recover only across a completed result or a later attempt, never
+                // restart a healthy display or reuse the projection consent token.
+                val handoff = session != null && (session.awaitingNextMatch ||
+                    initialMatchId != null && session.match.matchId != initialMatchId)
+                if (handoff && health == DroidballVisualHealth.STALLED_SOURCE && watchdog.mayRebind(published)) {
+                    frameCaptureLifetime.tryRunWhileIdle {
+                        // The callback could have delivered a frame after the watchdog's snapshot.
+                        val lastAcquired = lastNativeAcquisitionNanos
+                        if (visualStreamId == streamId && visualPublications.latest()?.publishedAtMonotonicTimeNanos == published &&
+                            (lastAcquired == null || now - lastAcquired >= DroidballVisualWatchdog.GRACE_NANOS)) {
+                            watchdog.attemptedRebind(published)
+                            rebindCaptureSurface(listener, width, height)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Main-thread only, with the capture lifetime fenced by the caller. */
+    private fun rebindCaptureSurface(listener: ImageReader.OnImageAvailableListener, width: Int, height: Int) {
+        val display = virtualDisplay ?: return
+        val previous = imageReader ?: return
+        val handler = captureHandler ?: return
+        try {
+            replaceDroidballCaptureSurface(display, previous, listener, handler, width, height) {
+                imageReader = it
+            }
+            Log.i("DROIDBALL_VISUAL_HEALTH", "Rebound capture surface; waiting for a newly published frame")
+        } catch (error: Exception) {
+            Log.w("DROIDBALL_VISUAL_HEALTH", "Capture surface could not be reattached", error)
+        }
     }
 
     private fun requestCueCenteredAudio(cue: AudioCaptureCue) {
@@ -1488,6 +1551,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             ?: (untrimmed.top - windowScreenOffsetY)
         val minY = BattleHudOverlayGeometry.minimumEditableWindowTopPx(windowScreenOffsetY)
         val y = (top + deltaY.toInt()).coerceIn(minY, (bounds.height() - view.height).coerceAtLeast(minY))
+        draggedBattleHudOffsetY = windowScreenOffsetY
         draggedBattleHudLayout = BattleHudLayout(windowX = x,
             windowY = BattleHudOverlayGeometry.savedSeamForWindowTop(y, bounds.width()))
         applyBattleHudWindowPosition(view, params, bounds)
@@ -1499,9 +1563,16 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val layout = draggedBattleHudLayout ?: return
         val bounds = displayBounds()
         battleHudLayoutStore.saveWindow(bounds.width(), bounds.height(), requireNotNull(layout.windowX), requireNotNull(layout.windowY))
-        val box = battleHudBox.value
-        saveHudRegion(activeHudRegion.copy(x = box.left.toFloat() / bounds.width(), y = box.top.toFloat() / bounds.height()))
+        val requestedY = BattleHudOverlayGeometry.windowTopForSavedSeam(requireNotNull(layout.windowY), bounds.width()) +
+            (draggedBattleHudOffsetY ?: 0)
+        saveHudRegion(activeHudRegion.copy(x = requireNotNull(layout.windowX).toFloat() / bounds.width(),
+            y = requestedY.toFloat() / bounds.height()))
         draggedBattleHudLayout = null
+        draggedBattleHudOffsetY = null
+        val view = overlayView ?: return
+        val params = overlayParams ?: return
+        applyBattleHudWindowPosition(view, params, bounds)
+        if (view.isAttachedToWindow) windowManager.updateViewLayout(view, params)
     }
 
     private fun saveHudRegion(region: com.example.overdex.model.AnchorRegion) {
@@ -1531,6 +1602,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val params = overlayParams ?: return
         val bounds = displayBounds()
         draggedBattleHudLayout = null
+        draggedBattleHudOffsetY = null
         battleHudLayoutStore.reset(bounds.width(), bounds.height())
         saveHudRegion(com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION)
         applyBattleHudWindowPosition(view, params, bounds, BattleHudLayout())
@@ -1574,8 +1646,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         // During an explicit drag, let the trainer place the dock. When restoring
         // the saved live layout, use a clear full-size band if that dock is cramped.
         return if (layout === draggedBattleHudLayout) {
-            BattleHudOverlayGeometry.panelBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
+            BattleHudOverlayGeometry.explicitHudBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
                 badgeCalibration, density)
+                ?: BattleHudOverlayGeometry.panelBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
+                    badgeCalibration, density)
         } else {
             BattleHudOverlayGeometry.savedFullListBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
                 badgeCalibration, density)
@@ -1639,6 +1713,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
         overlayAnchoredToBattleHud = false
         draggedBattleHudLayout = null
+        draggedBattleHudOffsetY = null
         if (wasAnchored) {
             params.x = freeOverlayX ?: params.x
             params.y = freeOverlayY ?: params.y
@@ -1763,8 +1838,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         notificationStateJob?.cancel()
         notificationStateJob = serviceScope.launch {
             combine(runtimeState, instrumentVisible, DroidballOverlayPresentation.mode,
-                fieldViewModel.activeMatch) { runtime, visible, mode, match ->
-                droidballNotificationState(runtime, visible, mode, registrationMode) to match?.matchId
+                fieldViewModel.activeMatch, visualHealth) { runtime, visible, mode, match, health ->
+                droidballNotificationState(runtime, visible, mode, registrationMode, health) to match?.matchId
             }.distinctUntilChanged().collect { (state, _) ->
                 // Never recreate a foreground notification after capture has stopped.
                 if (_runtimeState.value != DroidballRuntimeState.STOPPED) {
@@ -1816,6 +1891,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             screenStateReceiverRegistered = false
         }
         notificationStateJob?.cancel()
+        frameHealthJob?.cancel()
         qteTypeIconSampling.value?.stop()
         qteTypeIconSampling.value = null
         opponentHandSampling.value?.stop()

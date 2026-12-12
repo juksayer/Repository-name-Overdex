@@ -8,6 +8,60 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HudOpponentResourcesTest {
+    @Test fun `confirmed single drops surface without a name and duplicate deliveries do not reannounce`() {
+        val hud = DroidballOverlayPresentation
+        hud.reset()
+        try {
+            hud.beginEnergyForecast("live")
+            for (side in ActivePokemonSide.entries) {
+                hud.beginEnergyForecast(side.name)
+                hud.showCountFaint(side.name, side, 3, 10, false)
+                assertNull(hud.namedFaint.value)
+                hud.showCountFaint(side.name, side, 2, 20, false)
+                val first = requireNotNull(hud.namedFaint.value)
+                assertEquals(side, first.side)
+                assertNull(first.speciesName)
+                hud.showCountFaint(side.name, side, 2, 22, false)
+                hud.showCountFaint(side.name, side, 3, 25, false)
+                hud.showCountFaint("live", side, 1, 30, false)
+                assertSame(first, hud.namedFaint.value)
+                hud.showCountFaint(side.name, side, 1, 40, false)
+                assertNotSame(first, hud.namedFaint.value)
+            }
+        } finally {
+            hud.reset()
+        }
+    }
+
+    @Test fun `new match has no old opponent and rejects late previous match reads`() {
+        val hud = DroidballOverlayPresentation
+        hud.reset()
+        try {
+            fun species(match: String, name: String, at: Long) =
+                hud.recordOpponentSpecies(name, null, emptyList(), emptyList(), observedAtNanos = at, matchId = match)
+            hud.beginEnergyForecast("old")
+            species("old", "Magikarp", 80)
+            assertEquals("Magikarp", hud.opponentSpecies.value.single().speciesName)
+            hud.showSessionPhase(DroidballSessionPhase.RESULT)
+            assertTrue(hud.opponentSpecies.value.isEmpty())
+            species("old", "Blastoise", 400)
+            assertTrue(hud.opponentSpecies.value.isEmpty())
+            hud.showSessionPhase(DroidballSessionPhase.NAVIGATION_IDLE)
+            species("old", "Blastoise", 450)
+            assertTrue(hud.opponentSpecies.value.isEmpty())
+            hud.beginEnergyForecast("new")
+            hud.showSessionPhase(DroidballSessionPhase.COUNTDOWN)
+            assertTrue(hud.opponentSpecies.value.isEmpty())
+            assertNull(hud.activeOpponentMovePossibilities.value)
+            species("old", "Blastoise", 500)
+            assertTrue(hud.opponentSpecies.value.isEmpty())
+            species("new", "Kyogre", 90)
+            assertEquals("Kyogre", hud.opponentSpecies.value.single().speciesName)
+        } finally {
+            hud.reset()
+        }
+    }
+
     @Test fun `same count fallback does not hide a native drop and zero never renders`() {
         val hud = DroidballOverlayPresentation
         hud.reset()

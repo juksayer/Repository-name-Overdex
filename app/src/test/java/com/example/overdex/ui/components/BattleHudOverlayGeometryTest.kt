@@ -45,7 +45,7 @@ class BattleHudOverlayGeometryTest {
         }
     }
 
-    @Test fun `saved cramped Moondrop dock gets a full height list without covering protected text`() {
+    @Test fun `saved Moondrop dock keeps badge joint and clears protected text`() {
         val calibration = BattleCalibration(
             playerTeamInfoRegion = AnchorRegion(.017857144f, .05760215f, .38934523f, .055234425f),
             opponentTeamInfoRegion = AnchorRegion(.59375f, .05760215f, .38339287f, .055234425f),
@@ -59,13 +59,14 @@ class BattleHudOverlayGeometryTest {
         val dock = geometry.panelBox(1080, 2400, 643, savedTop, 415, 432, calibration, 3f)
         val readable = geometry.savedFullListBox(1080, 2400, 643, savedTop, 415, 432, calibration, 3f)
         assertTrue("fixture did not use the tight dock: $dock", dock.height < 336)
-        assertEquals(643, readable.left)
-        assertEquals(415, readable.width)
-        assertEquals(432, readable.height)
+        assertEquals(641, readable.left)
+        assertEquals(414, readable.width)
+        assertTrue(readable.badgeJointPx > 0)
+        assertTrue(readable.height - readable.badgeJointPx >= 78 * 3)
         val actual = geometry.fieldWindowBox(readable, 0)
-        assertTrue(actual.top >= kotlin.math.ceil((.285f + .055f) * 2400).toInt())
+        assertTrue(actual.top + actual.height < calibration.announcementRegion.y * 2400)
         assertEquals(readable, geometry.savedFullListBox(1080, 2400, readable.left, readable.top,
-            415, 432, calibration, 3f))
+            readable.width, 432, calibration, 3f))
     }
 
     @Test
@@ -128,6 +129,21 @@ class BattleHudOverlayGeometryTest {
         assertEquals(415, box.width)
         assertEquals(265, box.top + box.badgeJointPx)
         assertEquals(511, box.top + box.height)
+    }
+
+    @Test fun `explicit Moondrop y 350 stays put after saving and still clears both text crops`() {
+        val calibration = BattleCalibration(
+            opponentTeamInfoRegion = AnchorRegion(645f / 1080, 142f / 2400, 415f / 1080, 123f / 2400),
+            announcementRegion = AnchorRegion(.07440476f, .21341592f, .85119045f, .037508372f),
+            qteProgressTextRegion = AnchorRegion(.12f, .285f, .76f, .055f),
+        )
+        val geometry = BattleHudOverlayGeometry
+        val restored = geometry.savedFullListBox(1080, 2400, 645, 350, 415, 432, calibration, 3f)
+        assertEquals(BattleHudOverlayGeometry.PanelBox(645, 350, 415, 161), restored)
+        assertEquals(restored, geometry.explicitHudBox(1080, 2400, 645, 350, 415, 432, calibration, 3f))
+        assertEquals(349, geometry.fieldWindowBox(restored, 84).top)
+        assertTrue(restored.top + restored.height < calibration.announcementRegion.y * 2400)
+        assertEquals(null, geometry.explicitHudBox(1080, 2400, 645, 540, 415, 432, calibration, 3f))
     }
 
     @Test fun `Moondrop roster and move labels lift inside the badge-safe window`() {

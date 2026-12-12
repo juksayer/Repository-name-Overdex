@@ -126,9 +126,49 @@ internal object BattleHudOverlayGeometry {
             dock, dock.left, dock.top, dock.width)
     }
 
+    /**
+     * An explicitly placed HUD may be shorter, but restoring it should not move it
+     * to a distant band just to preserve the requested height. Leave at least a
+     * roster-sized panel, and retain the clearance for the final one-pixel trim.
+     */
+    internal fun explicitHudBox(displayWidth: Int, displayHeight: Int, left: Int, top: Int, width: Int, height: Int,
+                                calibration: BattleCalibration, density: Float): PanelBox? {
+        val w = width.coerceIn(1, displayWidth)
+        val x = left.coerceIn(0, displayWidth - w)
+        if (top !in 0 until displayHeight) return null
+        var bottom = displayHeight
+        for (region in protectedRegions(calibration)) {
+            if (x + w <= kotlin.math.floor(region.x * displayWidth) ||
+                (x - 1).coerceAtLeast(0) >= kotlin.math.ceil((region.x + region.width) * displayWidth)) continue
+            val first = kotlin.math.floor(region.y * displayHeight).toInt()
+            val end = kotlin.math.ceil((region.y + region.height) * displayHeight).toInt()
+            if (top >= end + 1) continue
+            if (top >= first) return null
+            bottom = minOf(bottom, first - 1)
+        }
+        val visibleHeight = minOf(height, bottom - top)
+        return if (visibleHeight >= minOf(height, (45 * density).roundToInt()))
+            PanelBox(x, top, w, visibleHeight) else null
+    }
+
     fun savedFullListBox(displayWidth: Int, displayHeight: Int, left: Int, top: Int, width: Int, height: Int,
                          calibration: BattleCalibration, density: Float): PanelBox {
-        val dock = panelBox(displayWidth, displayHeight, left, top, width, height, calibration, density)
+        val preferred = panelBox(displayWidth, displayHeight, left, top, width, height, calibration, density)
+        val badge = calibration.opponentTeamInfoRegion
+        val badgeLeft = (badge.x * displayWidth).roundToInt()
+        val badgeWidth = ((badge.x + badge.width) * displayWidth).roundToInt() - badgeLeft
+        val badgeBottom = ((badge.y + badge.height) * displayHeight).roundToInt()
+        val jointReach = BattleHudBadgeStyle.cornerPx(badgeWidth.toFloat()).roundToInt()
+        // A saved position only becomes a dock when it already matches the badge.
+        // Intentional custom placements elsewhere keep their own coordinates.
+        val dock = if (badgeWidth > 0 && kotlin.math.abs(left - badgeLeft) <= jointReach &&
+            kotlin.math.abs(left + width - badgeLeft - badgeWidth) <= jointReach &&
+            top in (badge.y * displayHeight).roundToInt()..badgeBottom + 2) {
+            defaultPanelBox(displayWidth, displayHeight, height, calibration, density)
+                .takeIf { it.badgeJointPx > 0 } ?: preferred
+        } else return explicitHudBox(displayWidth, displayHeight, left, top, width, height,
+            calibration, density) ?: clearBandForFullList(displayWidth, displayHeight, height, calibration,
+            density, preferred, left, top, width)
         return clearBandForFullList(displayWidth, displayHeight, height, calibration, density, dock, left, top, width)
     }
 
@@ -138,7 +178,7 @@ internal object BattleHudOverlayGeometry {
         // Budget for the roster, resource row, and four to five two-column move rows.
         // Do this at window placement, not when observations arrive: capture exclusions
         // must stay fixed through charge phases and count updates.
-        val readableHeight = (112 * density).roundToInt().coerceAtMost(height)
+        val readableHeight = (78 * density).roundToInt().coerceAtMost(height)
         if (dock.height - dock.badgeJointPx >= readableHeight) return dock
         val clear = panelBox(displayWidth, displayHeight, left, top, width, height,
             calibration, density, preferFullHeight = true)
@@ -310,7 +350,7 @@ fun BattleOverlay(
     val overlayView = LocalView.current
     val bodyCanvasSize = with(LocalDensity.current) { bodyCanvasWidthPx.toDp() }
     val travelPaddingSize = with(LocalDensity.current) { DroidballFieldGeometry.travelPaddingPx(bodyCanvasWidthPx).toDp() }
-    LaunchedEffect(anchoredToBattleHud, panelIsVisible, mode == DroidballOverlayMode.TEAM_SELECT) {
+    LaunchedEffect(anchoredToBattleHud, panelIsVisible, mode) {
         onLayoutStateChanged(anchoredToBattleHud, panelIsVisible)
     }
     val interactionModifier = if (anchoredToBattleHud && badgeSeen) {
@@ -442,9 +482,11 @@ private fun OverlayPanel(
     val topPadding = if (attachedBelowBadge) badgeJointPx.toFloat() else naturalTop
     val moveCount = (opponentMoves?.fastMoves?.size ?: 0) + (opponentMoves?.chargedMoves?.size ?: 0)
     val roomyMoveBudget = (if (moveCount > 4) 56 else 49).dp
-    val compact = available != null && available < with(density) { topPadding.toDp() } + roomyMoveBudget
+    val dockBody = available?.minus(with(density) { topPadding.toDp() })
+    val tightDock = badgeJointPx > 0 && dockBody != null && dockBody < 110.dp
+    val compact = tightDock || available != null && available < with(density) { topPadding.toDp() } + roomyMoveBudget
     val rosterTop = if (compact && !attachedBelowBadge) 0f else topPadding
-    val rosterHeight = if (compact) (requireNotNull(available) - with(density) { rosterTop.toDp() } - (if (moveCount > 4) 39 else 27).dp)
+    val rosterHeight = if (tightDock) 16.dp else if (compact) (requireNotNull(available) - with(density) { rosterTop.toDp() } - (if (moveCount > 4) 39 else 27).dp)
         .coerceIn(14.dp, 30.dp) else 36.dp
     Column(
         modifier = Modifier.width(teamInfoWidth).then(
@@ -493,7 +535,9 @@ private fun OverlayPanel(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         val faint = visibleFaint
                         Box(Modifier.weight(1f)) {
-                            if (faint != null) Text("${BattleSpeciesDisplay.name(faint.speciesName)} fainted",
+                            if (faint != null) Text(faint.speciesName?.let { "${BattleSpeciesDisplay.name(it)} fainted" }
+                                ?: if (faint.side == com.example.overdex.battle.custody.ActivePokemonSide.OPPONENT)
+                                    "Opponent Pokémon fainted" else "Your Pokémon fainted",
                                 color = Color(0xFF164B46), fontSize = 10.sp, lineHeight = 11.sp,
                                 modifier = Modifier.testTag("battle-hud-named-faint").drawWithContent {
                                     drawContent()
@@ -536,7 +580,7 @@ private fun OverlayPanel(
                             MovePossibilityLine(listOf(move), moveLabels, appearance,
                                 assumedMove = estimate?.takeUnless { !isFast || it.moveIdentified }?.assumedMoveName,
                                 energy = estimate?.energy?.takeUnless { isFast },
-                                fastGain = fastGain.takeUnless { isFast })
+                                fastGain = fastGain.takeUnless { isFast }, compactIcons = tightDock)
                         }
                     }
                 }
@@ -549,7 +593,7 @@ private fun OverlayPanel(
                         Box(Modifier.padding(end = 2.dp)) { OpponentHudStatus(estimate) }
                     }
                 } else {
-                    FitBattleHudMoves(moveModifier, moves, appearance, moveColumn) { OpponentHudStatus(estimate) }
+                    FitBattleHudMoves(moveModifier, moves, appearance, moveColumn, tightDock) { OpponentHudStatus(estimate) }
                 }
             }
             // Once explicitly selected, keep the experiment reachable after
@@ -574,12 +618,13 @@ private fun FitBattleHudMoves(
     rows: List<HudMoveRow>,
     appearance: HudMoveAppearance,
     moves: @Composable (List<HudMoveRow>) -> Unit,
+    tightDock: Boolean,
     status: @Composable () -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val rowHeight = maxOf(13.dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
+        val rowHeight = maxOf((if (tightDock) 11 else 13).dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
             appearance.rowPaddingDp.dp.roundToPx()
         val moveCount = rows.size
         val twoColumns = width >= 100.dp.roundToPx() && moveCount > 2 &&
@@ -670,7 +715,8 @@ private fun RowScope.OpponentSpeciesCell(
                 "×",
                 color = Color(0xFFD32F2F),
                 fontSize = 28.sp,
-                fontWeight = FontWeight.Black
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.offset(y = if (height <= 20.dp) (-2).dp else (-3).dp),
             )
         }
     }
@@ -691,7 +737,7 @@ internal enum class HudHazardTier(val spoken: String) {
 @Composable
 internal fun MovePossibilityLine(
     moves: List<OverlayMovePossibility>, labels: Map<String, String>, appearance: HudMoveAppearance, assumedMove: String? = null,
-    energy: Int? = null, fastGain: Int? = null,
+    energy: Int? = null, fastGain: Int? = null, compactIcons: Boolean = false,
 ) {
     moves.forEach { move ->
         val readiness = com.example.overdex.battle.observation.hudChargeReadiness(move.energy, energy, fastGain)
@@ -723,16 +769,16 @@ internal fun MovePossibilityLine(
                 },
                 fontWeight = if (move.hazardous || move.isConfirmed || energy != null && readiness != com.example.overdex.battle.observation.HudChargeReadiness.BUILDING) FontWeight.Bold else FontWeight.Normal,
             )
-            Box(Modifier.width(15.dp).testTag("move-type:${move.name}"), contentAlignment = Alignment.TopCenter) {
-                PokemonTypeIcon(move.type, Modifier.size(13.dp).clearAndSetSemantics {}, TypeIconStyle.OVERDEX)
+            Box(Modifier.width((if (compactIcons) 12 else 15).dp).testTag("move-type:${move.name}"), contentAlignment = Alignment.TopCenter) {
+                PokemonTypeIcon(move.type, Modifier.size((if (compactIcons) 10 else 13).dp).clearAndSetSemantics {}, TypeIconStyle.OVERDEX)
             }
             if (tier != HudHazardTier.NONE) {
                 Text(
                     "!",
                     modifier = Modifier.testTag("move-hazard:${move.name}").clearAndSetSemantics {},
                     color = Color(0xFFFF1744),
-                    fontSize = 12.sp,
-                    lineHeight = 13.sp,
+                    fontSize = if (compactIcons) 10.sp else 12.sp,
+                    lineHeight = if (compactIcons) 11.sp else 13.sp,
                     fontWeight = FontWeight.Black,
                 )
             }

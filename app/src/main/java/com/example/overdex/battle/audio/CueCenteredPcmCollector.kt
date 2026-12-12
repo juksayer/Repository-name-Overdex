@@ -33,6 +33,8 @@ enum class BattleCryCueKind {
     /** A countdown-shaped visual was present, before OCR identified its glyph. */
     COUNTDOWN_VISUAL_PRESENCE,
     POKEMON_FAINTED,
+    /** A changed previously established active appearance, not the opening lead. */
+    ACTIVE_APPEARANCE_SWITCH,
     OPPONENT_DEPARTED_NON_FAINT,
     CHARGE_MOVE_QTE_ENTERED,
     CHARGE_MOVE_QTE_COMPLETED,

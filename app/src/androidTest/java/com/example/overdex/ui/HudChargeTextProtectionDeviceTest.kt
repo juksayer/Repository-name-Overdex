@@ -67,9 +67,16 @@ class HudChargeTextProtectionDeviceTest {
                 BattleHudOverlayGeometry.panelWidthPx(bounds.width()), (bounds.height() * .18f).toInt(),
                 BattleCalibration(
                     opponentTeamInfoRegion = com.example.overdex.model.AnchorRegion(.59722f, .05917f, .38426f, .05125f),
+                    playerTeamInfoRegion = com.example.overdex.model.AnchorRegion(.01786f, .0576f, .38935f, .05523f),
+                    playerPokeBallsRegion = com.example.overdex.model.AnchorRegion(.03f, .085f, .15f, .02f),
+                    playerShieldsRegion = com.example.overdex.model.AnchorRegion(.19f, .085f, .09f, .02f),
+                    opponentPokeBallsRegion = com.example.overdex.model.AnchorRegion(.80f, .0807f, .17f, .0295f),
+                    opponentShieldsRegion = com.example.overdex.model.AnchorRegion(.69f, .0807f, .10f, .03f),
                     announcementRegion = com.example.overdex.model.AnchorRegion(.0744f, .2134f, .8512f, .0375f),
                 ), activity.resources.displayMetrics.density,
             )
+            assertTrue("HUD moved off the badge: $box", box.badgeJointPx > 0)
+            assertTrue("HUD crossed announcement crop: $box", box.top + box.height < .2134f * bounds.height())
             p.recordOpponentResources(OpponentBattleResourceCountMeasured(OpponentBattleResource.POKE_BALLS, 2, 3), 1_000_000_000L)
             window = FrameLayout(activity).apply {
                 setViewTreeLifecycleOwner(activity)

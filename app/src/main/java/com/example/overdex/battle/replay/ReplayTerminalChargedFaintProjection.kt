@@ -7,7 +7,10 @@ import com.example.overdex.model.BattleResult
 
 /** Runs the live decision over original source evidence. Original archive entries are immutable. */
 internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, projected: List<ArchivedRealityArticle>,
-    recoveredCries: List<ReplayRecoveredCry> = emptyList()) {
+    recoveredCries: List<ReplayRecoveredCry> = emptyList(),
+    allowSettledEmpty: Boolean = true,
+    shieldPanels: List<ReplayShieldPanelReading> = emptyList(),
+    shieldImpacts: List<ReplayShieldImpactReading> = emptyList()) {
     private val source = archive.articles.filter { it.matchId == archive.matchId }
     private val unique = source.groupBy { it.articleId }.mapNotNull { (id, copies) ->
         copies.distinct().singleOrNull()?.let { id to it }
@@ -65,7 +68,7 @@ internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, proje
         "replay-terminal-charge:${loss.side}:${loss.sourceArticleId}:${loss.atNanos}"
 
     val resolutionsByArticleId = (DepartureCryFaint.resolve(records + audioRecords) + TerminalChargedFaintResolver.resolve(records + playerShieldRecords) + handoff +
-        bursts.map { it.faint })
+        bursts.map { it.faint } + listOfNotNull(if (allowSettledEmpty) ReplayTerminalEmptyCharge.find(archive, shieldPanels, shieldImpacts) else null))
         .distinctBy { it.side to TeamLossResolver.speciesKey(it.owner.speciesName) }
         .filterNot { loss -> existing.any { a ->
             (a.payload as? ArchivedActivePokemonFaintedWitnessed)?.let {
@@ -85,7 +88,9 @@ internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, proje
             ?.singleOrNull { it.sourceAtNanos == loss.atNanos }
         if (sample == null && original.payload !is ArchivedBattleCryLocalized &&
             audioRecords.none { it.id == original.articleId } &&
-            original.articleId !in handoffDepartureAudioIds) return@mapNotNull null
+            original.articleId !in handoffDepartureAudioIds &&
+            !(loss.basis == ReplayTerminalEmptyCharge.BASIS && original.payload is ArchivedCompleteHpBarObserved))
+            return@mapNotNull null
         original.copy(articleId = id, sourceId = "REPLAY_TERMINAL_CHARGED_FAINT_PROJECTION",
             perceivedAt = sample?.wallTimeMillis ?: (original.perceivedAt + (loss.atNanos - original.monotonicTimeNanos!!) / 1_000_000L), monotonicTimeNanos = loss.atNanos,
             payload = ArchivedActivePokemonFaintedWitnessed(loss.side.name, loss.owner.speciesName,

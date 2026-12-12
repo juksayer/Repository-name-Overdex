@@ -53,7 +53,7 @@ data class HudOpponentResources(
 )
 
 internal data class HudFinishingCredit(val decision: FinishingHitCredited, val showUntilNanos: Long)
-internal data class HudNamedFaint(val side: ActivePokemonSide, val speciesName: String, val shownAtNanos: Long)
+internal data class HudNamedFaint(val side: ActivePokemonSide, val speciesName: String?, val shownAtNanos: Long)
 
 data class OverlayMovePossibility(
     val name: String,
@@ -78,6 +78,7 @@ object DroidballOverlayPresentation {
     private val _namedFaint = MutableStateFlow<HudNamedFaint?>(null)
     internal val namedFaint = _namedFaint.asStateFlow()
     private val namedFaintsBySide = mutableMapOf<ActivePokemonSide, Set<String>>()
+    private val faintBadgeBySide = mutableMapOf<ActivePokemonSide, Pair<Long, Int>>()
     @Volatile private var reportedFaintDrawAt: Long? = null
     private val _opponentEnergyHud = MutableStateFlow(OpponentEnergyHud())
     internal val opponentEnergyHud = _opponentEnergyHud.asStateFlow()
@@ -105,6 +106,7 @@ object DroidballOverlayPresentation {
     val battleBadgeSeen = _battleBadgeSeen.asStateFlow()
 
     @Synchronized fun beginEnergyForecast(matchId: String) {
+        if (energyForecastMatchId != matchId) clearOpponentSpecies()
         energyForecastMatchId = matchId
         _saferSwitchHint.value = null
         _finishingCredit.value = null
@@ -152,12 +154,26 @@ object DroidballOverlayPresentation {
         android.util.Log.i("LIVE_BALL_COUNT", "match=$energyForecastMatchId visible=${state.pokeBalls} sourceAt=$at drawAt=${System.nanoTime()}")
     }
 
-    @Synchronized internal fun presentMatchFaints(matchId: String, side: ActivePokemonSide, names: Set<String>) {
-        if (energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT) return
+    /** Counts own the occurrence. An unresolved identity cannot hide the loss. */
+    @Synchronized internal fun showCountFaint(matchId: String, side: ActivePokemonSide, count: Int,
+        at: Long, namedInThisUpdate: Boolean) {
+        if (count !in 1..3 || energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT) return
+        val previous = faintBadgeBySide[side]
+        if (previous != null && (at <= previous.first || count > previous.second)) return
+        faintBadgeBySide[side] = at to count
+        if (previous != null && previous.second - count == 1 && !namedInThisUpdate)
+            _namedFaint.value = HudNamedFaint(side, null, System.nanoTime())
+    }
+
+    @Synchronized internal fun presentMatchFaints(matchId: String, side: ActivePokemonSide, names: Set<String>): Boolean {
+        if (energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT) return false
         if (side == ActivePokemonSide.OPPONENT) reconcileOpponentFaints(names)
         val previous = namedFaintsBySide.put(side, names).orEmpty()
-        if (_namedFaint.value?.let { it.side == side && it.speciesName !in names } == true) _namedFaint.value = null
-        (names - previous).lastOrNull()?.let { _namedFaint.value = HudNamedFaint(side, it, System.nanoTime()) }
+        if (_namedFaint.value?.let { it.side == side && it.speciesName != null && it.speciesName !in names } == true)
+            _namedFaint.value = null
+        val latest = (names - previous).lastOrNull() ?: return false
+        _namedFaint.value = HudNamedFaint(side, latest, System.nanoTime())
+        return true
     }
 
     internal fun noteNamedFaintDrawn(faint: HudNamedFaint) {
@@ -226,7 +242,7 @@ object DroidballOverlayPresentation {
     private val confirmedChargedMovesBySpecies = mutableMapOf<String, MutableSet<String>>()
     private val faintedSpeciesNames = mutableSetOf<String>()
 
-    fun showSessionPhase(phase: DroidballSessionPhase) {
+    @Synchronized fun showSessionPhase(phase: DroidballSessionPhase) {
         if (phase == DroidballSessionPhase.RESULT || phase == DroidballSessionPhase.ENDED) {
             _chargeTextProtected.value = false
         }
@@ -253,6 +269,10 @@ object DroidballOverlayPresentation {
             if (!_battleBadgeSeen.value) dismissTeamSelectForBattle()
             _expanded.value = _panelAllowed.value && (_battleBadgeSeen.value || matchStartRequestedHud) && !userHidPendingHud
         } else if (enteringResult) {
+            // Finalization may still publish old crops. Retire this UI owner
+            // even if navigation changes phase before the next Match exists.
+            energyForecastMatchId = null
+            clearOpponentSpecies()
             preBattleMenuSuppressed = true
             userHidPendingHud = false
             _panelAllowed.value = true
@@ -350,6 +370,7 @@ object DroidballOverlayPresentation {
         reportedBallDrawAt = null
         _namedFaint.value = null
         namedFaintsBySide.clear()
+        faintBadgeBySide.clear()
         reportedFaintDrawAt = null
         resourceTimes.clear()
         _opponentEnergyHud.value = OpponentEnergyHud()
@@ -403,7 +424,9 @@ object DroidballOverlayPresentation {
         provisional: Boolean = false,
         observedAtNanos: Long? = null,
         moveEnergy: Map<String, Int> = emptyMap(),
+        matchId: String? = null,
     ) {
+        if (matchId != null && (energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT)) return
         // An older badge can finish OCR after the replacement already has a confirmed move.
         // Its original article stays in custody; only the current HUD selection has a time floor.
         if (observedAtNanos != null) {

@@ -15,7 +15,7 @@ import com.example.overdex.MainActivity
 import com.example.overdex.R
 
 /** Presentation only: never starts or stops observation. */
-internal enum class DroidballNotificationState { IDLE, OBSERVING }
+internal enum class DroidballNotificationState { IDLE, OBSERVING, WAITING_FOR_SCREEN, SCREEN_STALLED }
 
 internal const val DROIDBALL_NOTIFICATION_ID = 197
 internal const val DROIDBALL_CHANNEL_ID = "droidball_observation"
@@ -89,11 +89,16 @@ internal fun droidballNotificationState(
     instrumentVisible: Boolean,
     mode: DroidballOverlayMode,
     registrationMode: Boolean,
+    visualHealth: DroidballVisualHealth? = null,
 ): DroidballNotificationState {
     if (runtime != DroidballRuntimeState.ACTIVE || instrumentVisible) {
         return DroidballNotificationState.IDLE
     }
     return when {
+        !registrationMode && visualHealth == DroidballVisualHealth.WAITING -> DroidballNotificationState.WAITING_FOR_SCREEN
+        !registrationMode && visualHealth in setOf(DroidballVisualHealth.STALLED_SOURCE,
+            DroidballVisualHealth.STALLED_PUBLICATION) -> DroidballNotificationState.SCREEN_STALLED
+        !registrationMode && visualHealth == DroidballVisualHealth.INACTIVE -> DroidballNotificationState.IDLE
         registrationMode -> DroidballNotificationState.OBSERVING
         mode == DroidballOverlayMode.PRE_BATTLE || mode == DroidballOverlayMode.RESULT ->
             DroidballNotificationState.IDLE
@@ -132,10 +137,17 @@ internal fun buildDroidballNotification(
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
     val builder = NotificationCompat.Builder(context, channelId)
-        .setContentTitle(if (observing) "Droidball observing" else "Droidball idle")
+        .setContentTitle(when (state) {
+            DroidballNotificationState.OBSERVING -> "Droidball observing"
+            DroidballNotificationState.WAITING_FOR_SCREEN -> "Droidball waiting for screen"
+            DroidballNotificationState.SCREEN_STALLED -> "Droidball screen feed stalled"
+            DroidballNotificationState.IDLE -> "Droidball idle"
+        })
         .setContentText(when {
             !sessionActive -> "Session stopped. Start when you are ready."
             registrationMode -> "Reading one Pokémon into an owned card."
+            state == DroidballNotificationState.WAITING_FOR_SCREEN -> "No fresh screen frame yet."
+            state == DroidballNotificationState.SCREEN_STALLED -> "No fresh screen frames. If this persists, stop and restart Droidball."
             !observing -> "Session open. Stop to save, or prepare the next match."
             else -> "Battle observation in progress."
         })

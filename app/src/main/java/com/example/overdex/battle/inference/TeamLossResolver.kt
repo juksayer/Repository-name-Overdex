@@ -386,7 +386,17 @@ object TeamLossResolver {
             val openingCovered = opening != null && before.articleId == opening.initialCountId &&
                 first?.key != null && first.identities.any { it.articleId == opening.firstBadgeId && it.atNanos <= count.atNanos }
             if (openingCovered) evidence += requireNotNull(opening).evidenceIds
-            val initialGap = before.atNanos < (first?.at ?: Long.MAX_VALUE) && !openingCovered
+            // The full opening badge and a near-immediate exact native name
+            // can describe the same uninterrupted lead. A bare/fuzzy name,
+            // a later handoff, or known survival cannot bridge this gap.
+            val firstNativeBadge = first?.identities?.firstOrNull()?.takeIf { badge ->
+                badge.exactNativeBadge && badge.speciesId != null &&
+                    badge.atNanos - before.atNanos in 0..SECOND && badge.atNanos < count.atNanos &&
+                    before.count == 3 && count.count == 2 && interval.size == 1 &&
+                    candidates.singleOrNull()?.appearanceArticleId == badge.articleId
+            }
+            val initialGap = before.atNanos < (first?.at ?: Long.MAX_VALUE) &&
+                !openingCovered && firstNativeBadge == null
             val knownTeamSize = appearances.filter { it.at <= count.atNanos }.mapNotNull { it.key }.distinct().size
             // The first species may have been read after the opening badge. Later proof of
             // both other members being alive accounts for all slots in a three-member team.

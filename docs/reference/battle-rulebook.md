@@ -2291,6 +2291,16 @@ in ordinary play when they show the earlier living HP on the same appearance.
 Keep the pending trail, hit, faint, and ball-count records at their source
 times. A zero-ball read cannot support this check.
 
+**Mixed HP bar in completed Replay.** If two complete, consistent bars show
+living HP and an adjacent orange trail on the same confirmed appearance, paint
+those measured widths from the first saved profile through the last corroborated
+frame. Estimate the hold between nearby captures. A small uncertainty needs a
+co-timed numeric reading with matching geometry. A compatible incoming warning
+can overlap that hold. A new hit, a change of appearance, conflicting HP, or an
+interruption breaks the interval. This supplies display timing and keeps a
+one-column survivor visible. A move, damage timestamp, and faint still require
+their own evidence.
+
 **Two named releases across a connection wait in Replay.** Use independently
 retained announcements for each release. When the original recording shows a
 shield choice and one confirmed spend with surviving HP, display one shield
@@ -2315,6 +2325,19 @@ field, the saved outcome must independently identify the result. A matched
 outcome crop can check the existing video clock near the end. Use the measured
 result phases on that clock and retain the accepted result timestamp and the
 full recorded tail separately.
+
+**Estimated player preparation after a confirmed block.** If the native
+block of an opposing charge and the next named player release both have
+retained crops, use the bounded preparation duration and repeated complete
+charge-control samples to estimate when that player preparation became
+visible. Keep the interval and its evidence available on the move marker.
+Unavailable controls can carry over from the preceding exchange, so they
+support a timing estimate only in this context. A fresh direct preparation
+cue takes precedence. A visible control, identity change, confirmed Fast
+Move, or capture interruption in the proposed interval invalidates the
+estimate. The estimate changes playback phase timing. Get Ready, shield use,
+and KO attribution retain their own evidence requirements. The November 22 Moondrop archive
+and retained video samples are the control for the first Aerial Ace.
 
 **Reviewed Replay GO clock.** Two retained, independently timed crops that
 match native frames on either side of visible GO may calibrate its display
@@ -2463,6 +2486,13 @@ shield accounting and from finishing-hit credit. Trainer Corrections are
 separate from recognition. The December 2 7:00, 7:09 and 7:13 p.m. Central
 archives cover missed/late count reads, true shields on either side, a
 similarly colored Foul Play effect, and Disguise without a Protect Shield.
+
+### Ordinary combat presence and transition evidence (2026-12-11)
+
+- **Separate presence from identity and verdict.** Ordinary fast-move play opens both active positions. Keep a previously established living sprite through a missing name or HP-only identity recheck while ordinary field play is still established. A missing sample is not a new contested appearance. Do not use a missing crop, camera rendering choice, or a pending check as proof of a departure. If presence is established but identity is genuinely open, keep it unknown rather than assigning an unrelated bench Pokémon. A confirmed empty-field, replacement prompt, interruption, result, or competing appearance blocks the old-sprite carry.
+- **Rank identity evidence by phase.** A unique lead in the actually witnessed prebattle selection seeds the opening. After the opening, prefer exact source-timed, side-matched native badges and explicit send-in evidence for the current appearance; corroborate transitions with a source-timed participant cry. Use selected roster/bench changes and same-appearance HP as independent support, never as proof of a transition on their own. Stale badge text, unowned HP, and a plausible roster member are not authoritative identity. Do not make the strongest single reader vote for itself twice.
+- **Check for a cry; do not require any one evidence channel.** Missing audio is neither agreement nor a veto. When another independent evidence chain establishes a single supported transition, label the decision **Inferred** and keep the cited observations. If several cries qualify, rank by phase, capture time, sided identity and appearance; retain competitors. A true tie, incompatible survival, shield/Disguise evidence for the proposed hit, interruption, an unresolved competing move, or unsupported side can block the corresponding conclusion. Match result, count, landed attack, and faint remain distinct decisions. A captured orange trail and WIN do not on their own prove a faint. For the bounded no-cry terminal charge path, require independently identified actors, last ball, a completed charge, an owned orange bar followed by a separately observed settled empty rail, and no supported contradiction. An empty rail bounds the faint and does not reveal the exact faint onset. Use the immediately preceding compatible opposing attack when there is no intervening damage candidate. Older archives remain unchanged.
+- **Likely finisher is not KO credit.** When a source-linked named terminal charge and sustained, appearance-owned orange trail support the leading explanation but no settled empty rail or verified faint was captured, Replay may identify the likely move beside the unchanged result. Mark the faint unverified. Never add a faint time, a KO, a zero-HP measurement, or a raw event. A later attack, survivor HP, shield, confirmed switch, or interrupted ending defeats this hypothesis. The Dec. 11 Bastiodon archive is the motivating example.
 
 ### Replay continuity during identity rechecks (2026-12-03)
 
@@ -2762,3 +2792,39 @@ The trainer-arm crop remains calibration evidence until a qualified extension
 reader can distinguish the gesture from moving objects and camera changes.
 The 7:50 archive reproduces the old delay. The 30-frame or one-second aggregate
 gate and the five-second named-faint gate require separate live draw validation.
+
+### Match event duration inventory (December 11, proposed attribution check)
+
+Measure the gap between two separately named cues on the native source clock,
+with a bracket for each transition. Keep clock alignment error, missing
+coverage, and reader delivery latency separate. Use observed durations to
+prioritize where to search. Reject an interpretation only when same-appearance
+evidence and the full uncertainty bracket make its required order impossible;
+a typical duration or an unobserved cue is not a veto. Apply the reviewed
+mid-QTE concession rule above only with its corroborating evidence. A ball
+can go dark before an HP trail settles; visible BLOCKED! can precede a sampled
+move effect. Do not force those cues into an animation order.
+
+See the [first timing inventory](../verification/2026-12-11-match-event-timing-inventory.md)
+for video measurements, archive-only comparisons, and open timing questions.
+This does not add a runtime threshold or grant a KO from timing alone.
+
+### A single native count drop is a faint even without a name (December 11)
+
+A confirmed native 3→2 or 2→1 transition during the same match establishes one
+faint on that side. Make the event visible when the count is accepted; use
+the outgoing active appearance at source time, not whichever name arrived
+last at the publisher. A cry, true departure burst, or HP evidence can help
+name the outgoing appearance; none is mandatory once the drop is confirmed.
+If ownership is genuinely missing or contested, report the faint without a
+name until it can be resolved. Do not faint the new arrival just because the
+badge started naming it before the count reader caught up. A same-count
+switch, duplicate frame, initial baseline, temporary absence, and unchanged
+or unreadable badge do not qualify. The new match begins with no opponent
+name carried in from the old live HUD. The count does not itself identify an
+attack or give KO credit, or measure the exact native HP-to-zero instant.
+
+The 19:57 Moondrop save supplies an opening test: three balls, exact Magikarp
+badge 0.437 seconds later, then the three-to-two drop. Blastoise enters only
+afterward. The short opening count-to-name gap can describe the same lead;
+the old ownership rule incorrectly left that interval unassigned.

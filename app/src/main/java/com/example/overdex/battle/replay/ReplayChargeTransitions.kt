@@ -23,6 +23,14 @@ data class ReplayChargeControlGeometry(
     val sourceWidth: Int, val sourceHeight: Int,
 )
 
+internal data class ReplayPlayerChargePreparation(
+    val possibleStartNanos: LongRange,
+    val sourceArticleIds: Set<String>,
+) {
+    val displayAtNanos get() = possibleStartNanos.first + (possibleStartNanos.last - possibleStartNanos.first) / 2
+    val basis get() = "ESTIMATED_QTE_AFTER_CONFIRMED_BLOCK"
+}
+
 /**
  * Reuses archived measurements without another image reader. UNKNOWN_RIM alone
  * means only that the circle could not be measured. A recent stable positive
@@ -96,6 +104,73 @@ internal class ReplayChargeTransitions(
     private val byCue = cues.mapNotNull { cue -> refine(cue)?.let { cue.articleId to it } }.toMap()
 
     fun forCue(article: ArchivedRealityArticle): ReplayChargeTransition? = byCue[article.articleId]
+
+    /** An earlier protected exchange can finish before its generic Replay effect has cleared. */
+    fun estimatePlayerAfterBlock(
+        releaseAtNanos: Long,
+        releaseArticleIds: Set<String>,
+        previousReleaseAtNanos: Long,
+        previousBlockAtNanos: Long,
+        stablePair: (LongRange) -> Boolean,
+    ): ReplayPlayerChargePreparation? {
+        if (previousBlockAtNanos - previousReleaseAtNanos !in ReplayVisibleShield.impactRange) return null
+        val release = ordered.singleOrNull { row ->
+            val move = row.payload as? ArchivedChargedMoveEnergySpent ?: return@singleOrNull false
+            row.monotonicTimeNanos == releaseAtNanos && row.articleId in releaseArticleIds &&
+                row.sourceId == "CHARGED_MOVE_ANNOUNCEMENT_INTERPRETER" && move.side == "PLAYER" && move.moveName.isNotBlank()
+        } ?: return null
+        val move = release.payload as ArchivedChargedMoveEnergySpent
+        val previous = ordered.singleOrNull { row ->
+            val spent = row.payload as? ArchivedChargedMoveEnergySpent ?: return@singleOrNull false
+            row.monotonicTimeNanos == previousReleaseAtNanos && row.sourceId == release.sourceId &&
+                spent.side == "OPPONENT" && row.matchId == release.matchId
+        } ?: return null
+        val banner = retainedText(releaseAtNanos, release.matchId, setOf("ANNOUNCEMENT_WITNESS"),
+            setOf("ANNOUNCEMENT_CROP_CAPTURE", "CHARGED_IMPACT_ANNOUNCEMENT_CAPTURE"), "AnnouncementCrop",
+            "${move.speciesName} used ${move.moveName}!", ReplayUncataloguedChargeBanner.linked(release).toSet()) ?: return null
+        val block = retainedText(previousBlockAtNanos, release.matchId, setOf("MATCH_OUTCOME_TEXT_WITNESS"),
+            setOf("MATCH_OUTCOME_CROP_CAPTURE", "MATCH_OUTCOME_PROBE_CAPTURE"), "MatchOutcomeCrop", "BLOCKED!") ?: return null
+        val afterBlock = maxOf(previousReleaseAtNanos, previousBlockAtNanos) + 1
+        val earliest = maxOf(afterBlock, releaseAtNanos - ESTIMATED_PLAYER_QTE_NANOS)
+        val exchange = afterBlock until releaseAtNanos
+        val samples = frames.filter { it.at in exchange }
+        val first = samples.firstOrNull() ?: return null
+        // Unavailable rims can also be left over from the old phase. They only
+        // constrain a duration estimate when a complete source pair repeats.
+        if (samples.size < 2 || first.at - earliest !in 1..MAX_ESTIMATED_START_WINDOW_NANOS ||
+            samples.any { !it.unavailable() || it.geometry != first.geometry ||
+                it.readings.any { row -> row.matchId != release.matchId } }) return null
+        if (!stablePair(afterBlock..releaseAtNanos) || phaseBoundaries.higher(previousReleaseAtNanos)?.let { it in exchange } == true ||
+            ordered.any { row ->
+                row.monotonicTimeNanos in exchange && (isReplayPlayerChargeCue(row) ||
+                    row.payload is ArchivedPlayerChargeButtonTouchWitnessed ||
+                    (row.payload as? ArchivedChargeMoveQteVibrationPatternInferred)?.side == "PLAYER")
+            } ||
+            actionTimes(emptyList()).ceiling(afterBlock)?.let { it < releaseAtNanos } == true ||
+            captureGaps.any { (from, through) -> from < releaseAtNanos && through >= afterBlock }) return null
+
+        val ids = samples.take(2).flatMap { it.readings }.map { it.articleId } +
+            listOf(previous.articleId, release.articleId) + block + banner
+        return ReplayPlayerChargePreparation(earliest..first.at, ids.toSet())
+    }
+
+    private fun retainedText(
+        at: Long, matchId: String, textSources: Set<String>, cropSources: Set<String>, cropName: String, exact: String,
+        limitToIds: Set<String>? = null,
+    ): List<String>? {
+        val text = ordered.singleOrNull { row ->
+            val raw = row.payload as? ArchivedRawText ?: return@singleOrNull false
+            row.matchId == matchId && row.monotonicTimeNanos == at && row.sourceId in textSources &&
+                (limitToIds == null || row.articleId in limitToIds) && raw.value.trim().replace(WHITESPACE, " ").equals(exact, true)
+        } ?: return null
+        val links = ReplayUncataloguedChargeBanner.linked(text)
+        val crop = ordered.singleOrNull { row ->
+            val image = row.payload as? ArchivedCropCaptured ?: return@singleOrNull false
+            row.matchId == matchId && row.articleId in links && row.monotonicTimeNanos == at && row.sourceId in cropSources &&
+                image.cropName == cropName && image.overlayBounds == null && ReplayUncataloguedChargeBanner.validNativeCrop(image)
+        } ?: return null
+        return listOf(text.articleId, crop.articleId)
+    }
 
     /**
      * A grade proves an ongoing QTE even if the opening text was missed. Between a
@@ -283,6 +358,9 @@ internal class ReplayChargeTransitions(
         const val MAX_SAMPLE_GAP_NANOS = 750_000_000L
         const val CUE_ASSOCIATION_NANOS = 2_000_000_000L
         const val LOOKBACK_NANOS = 3_500_000_000L
+        const val ESTIMATED_PLAYER_QTE_NANOS = 9_500_000_000L
+        const val MAX_ESTIMATED_START_WINDOW_NANOS = 2_000_000_000L
+        val WHITESPACE = Regex("\\s+")
         fun key(value: String) = value.uppercase().filter(Char::isLetterOrDigit)
         fun ArchivedPlayerChargeButtonFillHeightMeasured.geometry() = ReplayChargeControlGeometry(
             cropLeft, cropTop, cropWidth, cropHeight, sourceWidth, sourceHeight)

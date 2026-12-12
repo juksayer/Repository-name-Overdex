@@ -1,7 +1,9 @@
 package com.example.overdex.battle.observation
 
+import com.example.overdex.battle.inference.confirmedFaintBallCount
 import com.example.overdex.diagnostics.sourceJobLabel
 import com.example.overdex.battle.audio.LiveDepartureMoveSoundWitness
+import com.example.overdex.battle.audio.TransitionCryCheck
 import com.example.overdex.BattleMemory
 import com.example.overdex.battle.custody.AttackIncoming
 import com.example.overdex.battle.custody.ActivePokemonSide
@@ -237,7 +239,8 @@ class Match(
     internal fun previewLiveFaintEvidence(article: RealityArticle) = synchronized(liveFaintPresentationLock) {
         val at = article.monotonicTimeNanos ?: return@synchronized
         if (opponentBallLookback == null || recordedEnd != null || at < observationAttemptStartedAtNanos) return@synchronized
-        faintSignals.preview(article)?.let { names ->
+        val updated = faintSignals.preview(article)
+        val announced = updated?.let { names ->
             val side = when (val payload = article.payload) {
                 is ActivePokemonSpeciesWitnessed -> payload.side
                 is com.example.overdex.battle.custody.ActiveHpBarMeasured -> payload.side
@@ -246,6 +249,9 @@ class Match(
                 else -> ActivePokemonSide.OPPONENT
             }
             DroidballOverlayPresentation.presentMatchFaints(matchId, side, names)
+        }
+        article.confirmedFaintBallCount()?.let { (side, count) ->
+            DroidballOverlayPresentation.showCountFaint(matchId, side, count, at, announced == true)
         }
     }
 
@@ -309,9 +315,15 @@ class Match(
         publishToArticleStreams(article, alreadyAnnounced)
     }
 
-    private fun presentReconciledFaints() = synchronized(liveFaintPresentationLock) {
-        faintSignals.takeHudUpdates().forEach { (side, names) ->
+    private fun presentReconciledFaints(article: RealityArticle? = null) = synchronized(liveFaintPresentationLock) {
+        val announced = faintSignals.takeHudUpdates().mapValues { (side, names) ->
             DroidballOverlayPresentation.presentMatchFaints(matchId, side, names)
+        }
+        val at = article?.monotonicTimeNanos
+        if (at != null && recordedEnd == null && at >= observationAttemptStartedAtNanos) {
+            article.confirmedFaintBallCount()?.let { (side, count) ->
+                DroidballOverlayPresentation.showCountFaint(matchId, side, count, at, announced[side] == true)
+            }
         }
     }
 
@@ -496,6 +508,18 @@ class Match(
                 witnessed.side.takeIf { prior != null && !prior.equals(witnessed.speciesName, ignoreCase = true) }
             }
         }
+        // Audio has its own duty, independent of whether this testimony needs
+        // another badge read. In particular, a delayed faint of the outgoing
+        // fighter must not reset the replacement, but still gets a cry check.
+        if (recordedEnd == null && battleHasStartedAt(article.monotonicTimeNanos)) {
+            TransitionCryCheck.cue(payload, switchedSide)?.let { cue ->
+                val available = DroidballService.audioCaptureAvailable.value == true
+                custody.submitTestimony(SourceId(TransitionCryCheck.SOURCE),
+                    RawTestimony(TransitionCryCheck.requestReceipt(cue, available)),
+                    article.perceivedAt, null, listOf(article.id.value), at)
+                if (available) DroidballService.requestCueCenteredAudio(article.id.value, cue.kind, article.monotonicTimeNanos)
+            }
+        }
         val reason = when {
             payload is VsScreenWitnessed -> "VS"
             payload is CountdownGlyphWitnessed -> "COUNTDOWN"
@@ -520,6 +544,7 @@ class Match(
             payload is com.example.overdex.battle.custody.BattleCryCandidatesMeasured &&
                 article.sourceId.id == com.example.overdex.battle.audio.BattleCryListeningCue.candidateWitnessId &&
                 battleHasStartedAt(article.monotonicTimeNanos) &&
+                !TransitionCryCheck.isTransitionKind(payload.cueKind) &&
                 com.example.overdex.battle.audio.BattleCryListeningCue.accepts(payload.cueKind) -> "CRY"
             else -> return
         }
@@ -939,6 +964,7 @@ class Match(
                                 .associate { it.name to it.energy },
                             provisional = article.sourceId.id == "DECISIVE_BATTLE_CRY_SPECIES_WITNESS",
                             observedAtNanos = article.monotonicTimeNanos,
+                            matchId = matchId,
                         )
                     }
                 }
@@ -947,7 +973,7 @@ class Match(
                 // A count conclusion may have been made before delayed identities
                 // arrived. Render the current source-evidence resolution, never
                 // accumulate names from potentially superseded faint conclusions.
-                presentReconciledFaints()
+                presentReconciledFaints(article)
                 processingSpan?.next("hud_resources")
                 (article.payload as? com.example.overdex.battle.custody.OpponentBattleResourceCountMeasured)?.let { measured ->
                     val at = article.monotonicTimeNanos ?: return@let

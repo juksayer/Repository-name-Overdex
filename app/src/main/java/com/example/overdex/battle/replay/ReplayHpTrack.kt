@@ -730,6 +730,8 @@ data class ReplayHpState(
     val reviewedFillColor: String? = null,
     /** Unshifted damage sample time, retained after the ordinary trail expires. */
     val lastDamageSourceAtNanos: Long? = null,
+    /** The prior fill cannot be presented as current after a witnessed orange impact. */
+    val remainingHpUnresolvedAfterImpact: Boolean = false,
 )
 
 internal data class ReplayHpAppearance(val speciesKey: String, val start: Long, val reconfirmed: Boolean = false)

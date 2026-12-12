@@ -46,6 +46,19 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
 
     fun source(articleId: String): RealityArticle? = sources[articleId] ?: hpHistory.source(articleId) ?: terminalHistory.source(articleId)
 
+    /** Look ahead on a confirmed decrease only; no early write to the official history. */
+    fun previewSingleCount(article: RealityArticle): TeamLossResolution? {
+        val count = article.confirmedFaintBallCount() ?: return null
+        val at = article.monotonicTimeNanos ?: return null
+        if (count.first != side || at < attemptFrom || article.id.value in conflictingIds) return null
+        val counts = observations.values.filterIsInstance<TeamLossObservation.Count>()
+        val before = counts.filter { it.atNanos < at }.minOfOrNull { it.count } ?: return null
+        if (before - count.second != 1 || counts.any { it.atNanos >= at }) return null
+        return TeamLossResolver.resolve(observations.values.toList() + conflictingObservations + benchSurvival +
+            TeamLossObservation.Count(article.id.value, at, count.second))
+            .singleOrNull { it.lossId == article.id.value }
+    }
+
     fun accept(article: RealityArticle): Boolean {
         val at = article.monotonicTimeNanos ?: return false
         if (at < attemptFrom) return false
@@ -156,4 +169,16 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
         resolutions = cache?.team(side, input, compute) ?: compute()
         return true
     }
+}
+
+/** A witness-confirmed native count; never a shield, stale screenshot, or guessed zero. */
+internal fun RealityArticle.confirmedFaintBallCount(): Pair<ActivePokemonSide, Int>? {
+    if (evidenceReferences.orEmpty().distinct().size < 2) return null
+    val count = when (val p = payload) {
+        is PlayerPokeBallCountMeasured -> (ActivePokemonSide.PLAYER to p.visibleCount).takeIf { p.maximumCount == 3 }
+        is OpponentBattleResourceCountMeasured -> (ActivePokemonSide.OPPONENT to p.visibleCount)
+            .takeIf { p.maximumCount == 3 && p.resource == OpponentBattleResource.POKE_BALLS }
+        else -> null
+    } ?: return null
+    return count.takeIf { (side, value) -> value in 1..3 && sourceId.id == "${side.name}_POKE_BALLS_WITNESS" }
 }

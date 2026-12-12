@@ -84,14 +84,17 @@ internal class MatchFaintSignals(
             }
             else -> null
         } ?: return null
-        if (!trackers.getValue(side).preview(article)) return null
+        val tracker = trackers.getValue(side)
+        val changedReservation = tracker.preview(article)
+        val immediate = tracker.previewCountOwner(article)
+        if (!changedReservation && immediate == null) return null
         changed += side
-        return takeHudUpdate(side)
+        return takeHudUpdate(side, immediate)
     }
 
-    private fun takeHudUpdate(side: ActivePokemonSide): Set<String>? {
+    private fun takeHudUpdate(side: ActivePokemonSide, countOwner: String? = null): Set<String>? {
         if (!changed.remove(side)) return null
-        val names = trackers.getValue(side).currentFaintNames()
+        val names = trackers.getValue(side).currentFaintNames() + listOfNotNull(countOwner)
         if (names == presented[side].orEmpty()) return null
         presented[side] = names
         return names
@@ -155,6 +158,10 @@ internal class TeamFaintTracker(
 ) {
     private val reservations = LiveOutgoingFaintReservations(side)
     fun preview(article: RealityArticle) = reservations.observe(article, inTimeline = false)
+    fun previewCountOwner(article: RealityArticle): String? =
+        history.previewSingleCount(article)?.resolved?.speciesName?.takeUnless {
+            reservations.blocksIncoming(article.id.value, it)
+        }
     fun takeReservationNotices() = reservations.takeNotices()
 
     fun currentFaintNames(): Set<String> {

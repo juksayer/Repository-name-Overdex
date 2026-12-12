@@ -1054,8 +1054,10 @@ internal class ReplayFinishingEvidence(
                     else -> false
                 }
             }) return null
-        val terminal = faint.basis == TerminalChargedFaintResolver.BASIS &&
+        val terminal = faint.basis in setOf(TerminalChargedFaintResolver.BASIS, ReplayTerminalEmptyCharge.BASIS) &&
             faint.sourceArticleIds.any { it in ids }
+        val settledEmpty = faint.basis == ReplayTerminalEmptyCharge.BASIS
+        if (settledEmpty && blocked(charge, faint.side, faint.recordedAtNanos)) return null
         val orange = cryImpact(faint)?.takeIf { it.monotonicTimeNanos!! - charge.sourceAtNanos in 0..MAX_CHARGE_IMPACT }
         val shieldProof = unshielded(charge, faint) ?: orange?.let {
             shieldReadings(faint.side, Long.MIN_VALUE, charge.sourceAtNanos).lastOrNull()
@@ -1079,7 +1081,11 @@ internal class ReplayFinishingEvidence(
             val time = it.monotonicTimeNanos!!
             ReplayFinishingReception(time, qualifiedEmpty(faint.side, time, faint.appearanceAtNanos))
         }
-        val landing = receipt?.atNanos ?: faint.presentationAtNanos
+        val orangeSupport = if (settledEmpty) faint.sourceArticleIds.mapNotNull(byId::get).singleOrNull {
+            val hp = it.payload as? ArchivedCompleteHpBarObserved
+            hp?.side == faint.side && hp.damageColumns > 0 && it.monotonicTimeNanos!! in charge.sourceAtNanos..faint.recordedAtNanos
+        } ?: return null else null
+        val landing = receipt?.atNanos ?: orangeSupport?.monotonicTimeNanos ?: faint.presentationAtNanos
         if (landing < charge.preparationAtNanos ||
             !recipientPresent(faint, charge.preparationAtNanos, landing) ||
             (measured == null && appearanceAt(charge.side, landing) != owner)) return null
@@ -1087,8 +1093,9 @@ internal class ReplayFinishingEvidence(
             faint.side, faint.speciesName, faint.appearanceAtNanos, charge.moveName, charge.sourceAtNanos,
             faint.recordedAtNanos, landing, faint.replacementAtNanos, (charge.articleIds + ids).sorted(),
             faint.sourceArticleIds.sorted(), shieldProof.orEmpty(),
-            if (linkedOrange != null) DepartureCryFaint.IMPACT else if (receipt == null) TerminalChargedFaintResolver.BASIS else LiveFinishingHitResolver.PHASE_CHARGE,
-            receipt)
+            if (settledEmpty) ReplayTerminalEmptyCharge.BASIS else if (linkedOrange != null) DepartureCryFaint.IMPACT
+            else if (receipt == null) TerminalChargedFaintResolver.BASIS else LiveFinishingHitResolver.PHASE_CHARGE,
+            receipt, impactSupportArticleIds = listOfNotNull(orangeSupport?.articleId))
     }
 
     fun witnessedDamagedBar(row: ArchivedRealityArticle, side: String, appearance: Long): Boolean {

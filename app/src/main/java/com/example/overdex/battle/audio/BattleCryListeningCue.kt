@@ -8,6 +8,7 @@ internal object BattleCryListeningCue {
     private val kinds = setOf(
         "VS_SCREEN", "SPECIES_ENTRY", "COUNTDOWN_3", "COUNTDOWN_2", "COUNTDOWN_1",
         "COUNTDOWN_GO", "COUNTDOWN_VISUAL_PRESENCE", "POKEMON_FAINTED", "OPPONENT_DEPARTED_NON_FAINT",
+        "ACTIVE_APPEARANCE_SWITCH",
     )
 
     fun accepts(kind: String): Boolean = kind in kinds
