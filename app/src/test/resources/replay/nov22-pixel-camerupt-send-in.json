@@ -1,0 +1,35 @@
+{
+  "matchId": "d2895133-75c6-47ab-a7b2-34a41d70c3bd",
+  "startArticleId": "bc2be771-5108-40c3-91f2-523cb7ac65cb",
+  "recordingSha256": "e152245a9e8f9d278dda07e9e9220a9abd0359bbae4c89129975a11c3ee1e24e",
+  "videoAtGoNanos": 13387011111,
+  "sendIns": [
+    {
+      "previousSpecies": "Turtonator",
+      "previousSpeciesId": 776,
+      "previousRosterArticleId": "1efd386b-ab83-4c83-b67f-836c8497c227",
+      "species": "Camerupt",
+      "speciesId": 323,
+      "rosterArticleId": "32c647a0-27dc-4efe-ba1a-50432cf72018",
+      "emptyTerritoryCropArticleId": "784d3044-477e-4bc1-9a09-7fdca5616f62",
+      "departureVideoNanos": 52719288888,
+      "clearVideoNanos": 52855200000,
+      "ballVideoNanos": 54726911111,
+      "ballClearVideoNanos": 55214766666,
+      "spriteVideoNanos": 55322677777,
+      "settledVideoNanos": 55494800000
+    }
+  ],
+  "fastMoveMotion": [
+    {
+      "side": "PLAYER",
+      "species": "Camerupt",
+      "move": "Incinerate",
+      "useArticleId": "3e8c0f43-2e12-48bb-9534-1835a7bfcbf4",
+      "onsetVideoNanos": 56267744444,
+      "peakVideoNanos": 56603988888,
+      "settledVideoNanos": 57709922222,
+      "effectVideoNanos": 56267744444
+    }
+  ]
+}

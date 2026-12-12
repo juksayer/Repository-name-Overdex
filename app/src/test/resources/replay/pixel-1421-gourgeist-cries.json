@@ -1,0 +1,174 @@
+{
+  "cries": [
+    {
+      "speciesId": 323,
+      "estimatedOnsetNanos": 738616044711,
+      "referenceDurationNanos": 1190000000,
+      "fragments": [
+        {
+          "articleId": "5682925a-89c3-4f89-ac73-10435f436d6d",
+          "captureAtNanos": 738400810550,
+          "audioSha256": "66d78f1e11861fff87a89ee2a7963cd08641ad5c89f8476477862588acf0eda3",
+          "referenceSha256": "ef361d575934d1a4214e3b2d230c60b6ec79fb7e62257033b9da8a3fff94337d",
+          "queryOffsetNanos": 212000000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 600000000,
+          "correlation": 0.9999878,
+          "runnerUpName": "Infestation",
+          "runnerUpCorrelation": 0.14381264
+        },
+        {
+          "articleId": "81e5b425-54e6-41fb-831e-9351429a1625",
+          "captureAtNanos": 738203794711,
+          "audioSha256": "82a26f04fbc4ef73b5497368b719b82b85744c6302a3b977f5e5a1c72121985b",
+          "referenceSha256": "ef361d575934d1a4214e3b2d230c60b6ec79fb7e62257033b9da8a3fff94337d",
+          "queryOffsetNanos": 412250000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 600000000,
+          "correlation": 0.9938501,
+          "runnerUpName": "Fire Blast",
+          "runnerUpCorrelation": 0.14336763
+        },
+        {
+          "articleId": "a13edee6-bf56-47e8-a441-38368a6bff98",
+          "captureAtNanos": 738246364667,
+          "audioSha256": "095db5fd584043c11c2774f92a2dd87eb410f0cd3b22c8ffb5047534cbcf81b6",
+          "referenceSha256": "ef361d575934d1a4214e3b2d230c60b6ec79fb7e62257033b9da8a3fff94337d",
+          "queryOffsetNanos": 372000000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 600000000,
+          "correlation": 0.9999878,
+          "runnerUpName": "Fire Blast",
+          "runnerUpCorrelation": 0.14394978
+        }
+      ]
+    },
+    {
+      "speciesId": 711,
+      "estimatedOnsetNanos": 774717093674,
+      "referenceDurationNanos": 1979500000,
+      "fragments": [
+        {
+          "articleId": "09f25a14-2ae9-4c4a-97f7-d4d63ac3d93d",
+          "captureAtNanos": 774987718674,
+          "audioSha256": "e0d2ee1ec444a1763981fe841e4db75657e1b0c8f46137cbab7f97cf18756488",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 29375000,
+          "referenceOffsetNanos": 300000000,
+          "durationNanos": 600000000,
+          "correlation": 0.98357797,
+          "runnerUpName": "Shadow Ball",
+          "runnerUpCorrelation": 0.17068766
+        }
+      ]
+    },
+    {
+      "speciesId": 711,
+      "estimatedOnsetNanos": 820280937300,
+      "referenceDurationNanos": 1979500000,
+      "fragments": [
+        {
+          "articleId": "83dc752e-4df2-4795-a665-f57f03d95f84",
+          "captureAtNanos": 821003681591,
+          "audioSha256": "68b2bc2c796f6a765ed2b758c98f9d55ba0d9de0e0776c7a1fbce4e406fd94ad",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 176000000,
+          "referenceOffsetNanos": 900000000,
+          "durationNanos": 600000000,
+          "correlation": 1.0,
+          "runnerUpName": "Cry 776",
+          "runnerUpCorrelation": 0.20770322
+        },
+        {
+          "articleId": "0eba8fe0-8f73-43ae-a325-b009b5db3a0c",
+          "captureAtNanos": 812732312300,
+          "audioSha256": "a88de17db2d4c6fbd6237744a1499c80b8bb6b53dad6e0bcf322d4d6175a795e",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 7548625000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 600000000,
+          "correlation": 1.0,
+          "runnerUpName": "Cry 776",
+          "runnerUpCorrelation": 0.21577474
+        }
+      ]
+    }
+  ],
+  "terminalWholeCries": [
+    {
+      "speciesId": 711,
+      "estimatedOnsetNanos": 820280937300,
+      "referenceDurationNanos": 1979500000,
+      "fragments": [
+        {
+          "articleId": "0eba8fe0-8f73-43ae-a325-b009b5db3a0c",
+          "captureAtNanos": 812732312300,
+          "audioSha256": "a88de17db2d4c6fbd6237744a1499c80b8bb6b53dad6e0bcf322d4d6175a795e",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 7548625000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 1979500000,
+          "correlation": 1.0,
+          "runnerUpName": "Cry 776",
+          "runnerUpCorrelation": 0.21577474
+        },
+        {
+          "articleId": "0eba8fe0-8f73-43ae-a325-b009b5db3a0c",
+          "captureAtNanos": 812732312300,
+          "audioSha256": "a88de17db2d4c6fbd6237744a1499c80b8bb6b53dad6e0bcf322d4d6175a795e",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 7548625000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 1979500000,
+          "correlation": 1.0,
+          "runnerUpName": "Shadow Ball",
+          "runnerUpCorrelation": 0.16951354
+        },
+        {
+          "articleId": "0eba8fe0-8f73-43ae-a325-b009b5db3a0c",
+          "captureAtNanos": 812732312300,
+          "audioSha256": "a88de17db2d4c6fbd6237744a1499c80b8bb6b53dad6e0bcf322d4d6175a795e",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 7548625000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 1979500000,
+          "correlation": 1.0,
+          "runnerUpName": "Cry 776",
+          "runnerUpCorrelation": 0.299096
+        }
+      ]
+    }
+  ],
+  "fastEffects": [
+    {
+      "moveName": "Fairy Wind",
+      "estimatedOnsetNanos": 809717679182,
+      "fragments": [
+        {
+          "articleId": "25d07086-9fbf-4480-9ac8-82fbb96820c8",
+          "captureAtNanos": 811595657008,
+          "audioSha256": "8616f26715e13e83006094429849c35e01517c7bdec35abdf0e2ad37e7e972ac",
+          "referenceSha256": "b515f1368a87289f5141f893b0e76508fa9233d649d671da4487c3be2d2a51f6",
+          "queryOffsetNanos": 19250000,
+          "referenceOffsetNanos": 1901875000,
+          "durationNanos": 600000000,
+          "correlation": 0.99838865,
+          "runnerUpName": "Poison Fang",
+          "runnerUpCorrelation": 0.24744876
+        },
+        {
+          "articleId": "11fcf827-3cfb-42c5-b7a5-2ad9a6745808",
+          "captureAtNanos": 800173929182,
+          "audioSha256": "46439b63f8e64ee0a5b90942e33facae529b9bd8986c1576185ca22754fe1b1f",
+          "referenceSha256": "b515f1368a87289f5141f893b0e76508fa9233d649d671da4487c3be2d2a51f6",
+          "queryOffsetNanos": 11343750000,
+          "referenceOffsetNanos": 1800000000,
+          "durationNanos": 600000000,
+          "correlation": 0.99681276,
+          "runnerUpName": "Poison Fang",
+          "runnerUpCorrelation": 0.1720852
+        }
+      ]
+    }
+  ]
+}

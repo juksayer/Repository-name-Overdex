@@ -1,0 +1,18 @@
+{
+  "matchId": "e38f4bb1-3f33-47f0-97c5-cff3820c06a4",
+  "startArticleId": "00afcc9e-bb71-4cc5-8a9c-58d538b115f2",
+  "recordingSha256": "7c66e2aa8e64db02e3a6bd2e4d555f05826a2c0af288cdaf112ffbc7558ef17e",
+  "videoAtGoNanos": 55131745000,
+  "fastMoveMotion": [
+    {
+      "side": "PLAYER",
+      "species": "Turtonator",
+      "move": "Incinerate",
+      "useArticleId": "23880d9b-a1bc-4d67-8cda-95cb9487c3d2",
+      "onsetVideoNanos": 104744488889,
+      "peakVideoNanos": 105007277778,
+      "settledVideoNanos": 106730911111,
+      "effectVideoNanos": 105432555556
+    }
+  ]
+}

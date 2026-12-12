@@ -1,0 +1,88 @@
+{
+    "entranceSounds": [
+        {
+            "speciesId": 475,
+            "name": "Gallade",
+            "fragment": {
+                "articleId": "427f3214-fda8-4f90-b17d-4638bcb567b6",
+                "captureAtNanos": 1014646795829,
+                "audioSha256": "12ecda435081bcc6e7fc6ffb645db5daed1727a12e888bd8360755c76b5cd5a4",
+                "referenceSha256": "cadd171e503f5861b5ce32058547033c12107ab06a8d71936e6d26ceeea649e4",
+                "queryOffsetNanos": 584000000,
+                "referenceOffsetNanos": 240000000,
+                "durationNanos": 360000000,
+                "correlation": 0.9254304
+            }
+        },
+        {
+            "speciesId": 189,
+            "name": "Jumpluff",
+            "fragment": {
+                "articleId": "ea8620bf-bb84-4692-a6bc-41a71c0fe573",
+                "captureAtNanos": 1017443362410,
+                "audioSha256": "c2a2841a15ffb29d57811b4138143e5a48f99aecc326e01fda8b0f332124b15a",
+                "referenceSha256": "632917028bf8954ac52a04ae21ef2df84d9672423ece920b4038b53d575b75b2",
+                "queryOffsetNanos": 58625000,
+                "referenceOffsetNanos": 360000000,
+                "durationNanos": 360000000,
+                "correlation": 0.9460683
+            }
+        },
+        {
+            "speciesId": null,
+            "name": "Fairy Wind",
+            "fragment": {
+                "articleId": "5ee2608e-6ea9-4fe2-9dc3-459457fa9646",
+                "captureAtNanos": 1018635531695,
+                "audioSha256": "650dd223393daa643185d0dcf4c482a75b97d1578baad3cb1d6616fbf544630e",
+                "referenceSha256": "b515f1368a87289f5141f893b0e76508fa9233d649d671da4487c3be2d2a51f6",
+                "queryOffsetNanos": 148000000,
+                "referenceOffsetNanos": 240000000,
+                "durationNanos": 360000000,
+                "correlation": 0.7745035
+            }
+        },
+        {
+            "speciesId": null,
+            "name": "Fairy Wind",
+            "fragment": {
+                "articleId": "04d0abca-19b1-45c6-830d-09df576b36f6",
+                "captureAtNanos": 1020640911687,
+                "audioSha256": "c40e8ec8182ebf02c5234e29b34be25e154278f001d266f7569318ad4cbb5579",
+                "referenceSha256": "b515f1368a87289f5141f893b0e76508fa9233d649d671da4487c3be2d2a51f6",
+                "queryOffsetNanos": 369375000,
+                "referenceOffsetNanos": 840000000,
+                "durationNanos": 360000000,
+                "correlation": 0.8394043
+            }
+        },
+        {
+            "speciesId": null,
+            "name": "Fairy Wind",
+            "fragment": {
+                "articleId": "bc246557-bca3-4706-be51-fd7ade9f9e87",
+                "captureAtNanos": 1022241022419,
+                "audioSha256": "15a4274ea08a7b1a00fd2f9dd9bc4cb769ee07fa9e14430743dad01cc3715d1d",
+                "referenceSha256": "b515f1368a87289f5141f893b0e76508fa9233d649d671da4487c3be2d2a51f6",
+                "queryOffsetNanos": 782750000,
+                "referenceOffsetNanos": 720000000,
+                "durationNanos": 360000000,
+                "correlation": 0.8443238
+            }
+        },
+        {
+            "speciesId": null,
+            "name": "Fairy Wind",
+            "fragment": {
+                "articleId": "4eda1c30-4f5d-4c95-893c-10b83ca11113",
+                "captureAtNanos": 1024248675484,
+                "audioSha256": "d18a3ed299a68f2a0619e90d9617faf5e5d8cb35183ee8fbf4ccd945d34c3392",
+                "referenceSha256": "b515f1368a87289f5141f893b0e76508fa9233d649d671da4487c3be2d2a51f6",
+                "queryOffsetNanos": 102750000,
+                "referenceOffsetNanos": 2040000000,
+                "durationNanos": 360000000,
+                "correlation": 0.9107232
+            }
+        }
+    ]
+}

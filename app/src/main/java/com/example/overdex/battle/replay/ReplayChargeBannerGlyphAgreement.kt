@@ -1,0 +1,78 @@
+package com.example.overdex.battle.replay
+
+import android.graphics.Bitmap
+import com.example.overdex.model.observation.OcrBox
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.sqrt
+
+/** Compares the letters at the native positions in two crops of the same banner.
+ * This requires separately recognized reference text and does not read new words. */
+internal object ReplayChargeBannerGlyphAgreement {
+    fun matches(reference: Bitmap, candidate: Bitmap, line: OcrBox, move: OcrBox): Boolean {
+        val width = reference.width
+        val height = reference.height
+        if (candidate.width != width || candidate.height != height || width !in 20..2048 || height !in 20..256)
+            return false
+        fun pixels(bitmap: Bitmap) = IntArray(width * height).also {
+            bitmap.getPixels(it, 0, width, 0, 0, width, height)
+        }
+        return matches(width, height, pixels(reference), pixels(candidate), line, move)
+    }
+
+    internal fun matches(
+        width: Int, height: Int, reference: IntArray, candidate: IntArray, line: OcrBox, move: OcrBox,
+    ): Boolean {
+        if (width !in 20..2048 || height !in 20..256 || reference.size != width * height || candidate.size != reference.size)
+            return false
+        fun valid(box: OcrBox) = box.left >= STEP && box.top >= STEP && box.right <= width - STEP &&
+            box.bottom <= height - STEP && box.right - box.left >= 12 && box.bottom - box.top >= 12
+        if (!valid(line) || !valid(move) || move.left < line.left || move.right > line.right ||
+            move.top < line.top || move.bottom > line.bottom) return false
+
+        val observed = candidate.neutralChannel()
+        val original = reference.neutralChannel()
+        fun agree(left: Int, right: Int, top: Int, bottom: Int, similarity: Double): Boolean? {
+            var leftEnergy = 0.0
+            var rightEnergy = 0.0
+            var agreement = 0.0
+            for (y in top until bottom) for (x in left until right) {
+                val offset = y * width + x
+                val a = original.stroke(offset, width).toDouble()
+                val b = observed.stroke(offset, width).toDouble()
+                leftEnergy += a * a
+                rightEnergy += b * b
+                agreement += a * b
+            }
+            val minimumEnergy = (right - left) * (bottom - top) * 16.0 * 16.0
+            if (leftEnergy < minimumEnergy) return null
+            return rightEnergy >= minimumEnergy && agreement >= similarity * sqrt(leftEnergy * rightEnergy)
+        }
+        if (agree(floor(line.left).toInt(), ceil(line.right).toInt(), floor(line.top).toInt(),
+                ceil(line.bottom).toInt(), .90) != true) return false
+        val left = floor(move.left).toInt()
+        val right = ceil(move.right).toInt()
+        val top = floor(move.top).toInt()
+        val bottom = ceil(move.bottom).toInt()
+        if (agree(left, right, top, bottom, .85) != true) return false
+        // Check the suffix locally. A coincident long prefix can otherwise hide a different last letter.
+        val bands = ((right - left) / 9).coerceIn(2, 40)
+        val checked = (0 until bands).map { band ->
+            agree(left + (right - left) * band / bands, left + (right - left) * (band + 1) / bands,
+                top, bottom, .83)
+        }
+        return checked.count { it == true } >= (bands + 1) / 2 && checked.last() == true && false !in checked
+    }
+
+    private fun IntArray.neutralChannel() = IntArray(size) { i ->
+        val rgb = this[i]
+        minOf(rgb shr 16 and 255, rgb shr 8 and 255, rgb and 255)
+    }
+
+    private fun IntArray.stroke(i: Int, width: Int): Int {
+        val vertical = STEP * width
+        return 4 * this[i] - this[i - STEP] - this[i + STEP] - this[i - vertical] - this[i + vertical]
+    }
+
+    private const val STEP = 3
+}

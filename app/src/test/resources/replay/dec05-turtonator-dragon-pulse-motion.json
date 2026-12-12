@@ -1,0 +1,35 @@
+{
+  "matchId": "e38f4bb1-3f33-47f0-97c5-cff3820c06a4",
+  "startArticleId": "00afcc9e-bb71-4cc5-8a9c-58d538b115f2",
+  "recordingSha256": "7c66e2aa8e64db02e3a6bd2e4d555f05826a2c0af288cdaf112ffbc7558ef17e",
+  "videoAtGoNanos": 55131745000,
+  "chargedMoveMotion": [
+    {
+      "preparationArticleId": "c4f016a8-f6f5-4efc-aeee-0f9a58fa83a8",
+      "chargeArticleId": "7c3bf5e1-8565-4c82-8249-92f948828988",
+      "shieldCropArticleId": "a9dcb7fc-91de-432f-ad4e-ed37f02f925d",
+      "followingChargeArticleId": "8ee27d3d-4abe-4626-98d4-5f6e42e63c42",
+      "defender": "Cramorant",
+      "preparation": { "beforeVideoNanos": 66600678000, "visibleVideoNanos": 66688800000 },
+      "release": { "beforeVideoNanos": 72841189000, "visibleVideoNanos": 72925689000 },
+      "projectileDeparture": { "beforeVideoNanos": 73941011000, "visibleVideoNanos": 74036944000 },
+      "shieldAppearance": { "beforeVideoNanos": 74267633000, "visibleVideoNanos": 74380967000 },
+      "blocked": { "beforeVideoNanos": 74537744000, "visibleVideoNanos": 74626778000 },
+      "shieldClear": { "beforeVideoNanos": 74904644000, "visibleVideoNanos": 75033233000 },
+      "controlsReturn": { "beforeVideoNanos": 75767900000, "visibleVideoNanos": 75920044000 },
+      "followingPreparation": { "beforeVideoNanos": 76265278000, "visibleVideoNanos": 76348333000 },
+      "camera": {
+        "moveInVideoNanos": 66640588889,
+        "attackerFramedVideoNanos": 67138466667,
+        "panVideoNanos": 73941011111,
+        "recipientFramedVideoNanos": 74380966667,
+        "returnVideoNanos": 75606711111,
+        "wideVideoNanos": 75767900000,
+        "playerFacing": {
+          "frontVideoNanos": 67030866667,
+          "clearFrontVideoNanos": 74036944444
+        }
+      }
+    }
+  ]
+}

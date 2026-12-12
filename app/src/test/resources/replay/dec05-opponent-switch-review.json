@@ -1,0 +1,21 @@
+{
+  "matchId": "e38f4bb1-3f33-47f0-97c5-cff3820c06a4",
+  "startArticleId": "00afcc9e-bb71-4cc5-8a9c-58d538b115f2",
+  "recordingSha256": "7c66e2aa8e64db02e3a6bd2e4d555f05826a2c0af288cdaf112ffbc7558ef17e",
+  "videoAtGoNanos": 55131745000,
+  "opponentSwitches": [
+    {
+      "outgoingBadgeArticleId": "acae8ba4-b5b3-4ae7-81ad-0c8959387906",
+      "outgoingBadgeCropArticleId": "c58105ed-f555-4544-9c3a-79a46f737fad",
+      "incomingBadgeArticleId": "47aed1ef-4f57-4c95-85fe-9ba9856db5ae",
+      "incomingBadgeCropArticleId": "514e757e-2c12-4c1e-a99b-a573c34a8c2b",
+      "priorBallCountArticleId": "c285c53b-8ffe-4b07-bbb3-1212ef1745fb",
+      "subsequentBallCountArticleId": "3ef25568-1c14-46dc-a781-e520ab920ceb",
+      "entryVideoNanos": 61736322222,
+      "ballVideoNanos": 62173366666,
+      "ballClearVideoNanos": 62622177777,
+      "spriteVideoNanos": 63215855555,
+      "settledVideoNanos": 63322355555
+    }
+  ]
+}

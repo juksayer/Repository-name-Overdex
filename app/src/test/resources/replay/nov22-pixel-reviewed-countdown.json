@@ -1,0 +1,61 @@
+{
+  "matchId": "d2895133-75c6-47ab-a7b2-34a41d70c3bd",
+  "startArticleId": "bc2be771-5108-40c3-91f2-523cb7ac65cb",
+  "recordingSha256": "e152245a9e8f9d278dda07e9e9220a9abd0359bbae4c89129975a11c3ee1e24e",
+  "videoAtGoNanos": 13387011111,
+  "clockCalibration": {
+    "goAbsentVideoNanos": 13352000000,
+    "anchors": [
+      {
+        "cropArticleId": "3eaa8159-5941-4faa-bfd8-61d9fba25560",
+        "cropSha256": "093ed464dac045cdbcb46a63e3ee923e4c6425e97de1b890643e26d0c4d855bf",
+        "videoFrameNanos": 12174533333,
+        "uncertaintyNanos": 60000000
+      },
+      {
+        "cropArticleId": "5ece02fc-5e7c-36e7-95a6-1b1a9649ed8a",
+        "cropSha256": "2d1d330e11f0a8b3478bbc02ce92ccea5fae30bef136edd55d6ba0176bb28d6a",
+        "videoFrameNanos": 120464266667,
+        "uncertaintyNanos": 40000000
+      },
+      {
+        "cropArticleId": "3b774844-3a94-4a6b-9ae7-a1472f1e6978",
+        "cropSha256": "a7ad1b58d66bf199b8dcf89b365e87962ef111f534e55b823430b52bdf2a29f9",
+        "videoFrameNanos": 153215844444,
+        "uncertaintyNanos": 65000000
+      }
+    ]
+  },
+  "countdown": {
+    "glyphs": [
+      {
+        "glyph": "3",
+        "firstVisibleVideoNanos": 10630700000,
+        "fullSizeVideoNanos": 10718777778,
+        "fadeVideoNanos": 11324566667,
+        "firstClearVideoNanos": 11446855556
+      },
+      {
+        "glyph": "2",
+        "firstVisibleVideoNanos": 11641611111,
+        "fullSizeVideoNanos": 11707355556,
+        "fadeVideoNanos": 12286422222,
+        "firstClearVideoNanos": 12367255556
+      },
+      {
+        "glyph": "1",
+        "firstVisibleVideoNanos": 12485100000,
+        "fullSizeVideoNanos": 12577700000,
+        "fadeVideoNanos": 13174088889,
+        "firstClearVideoNanos": 13247844444
+      },
+      {
+        "glyph": "GO",
+        "firstVisibleVideoNanos": 13387011111,
+        "fullSizeVideoNanos": 13455711111,
+        "fadeVideoNanos": 14007322222,
+        "firstClearVideoNanos": 14150633333
+      }
+    ]
+  }
+}

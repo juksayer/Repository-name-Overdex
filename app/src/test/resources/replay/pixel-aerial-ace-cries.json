@@ -1,0 +1,61 @@
+{
+  "cries": [
+    {
+      "speciesId": 475,
+      "estimatedOnsetNanos": 971083685184,
+      "referenceDurationNanos": 1631125000,
+      "fragments": [
+        {
+          "articleId": "17350c90-a776-40b1-a3ac-b3b74b8ad754",
+          "captureAtNanos": 970530310184,
+          "audioSha256": "66de063b5c4076e5c646b3bfc899c46f086d9e80c7698e2fea789108f92f7e87",
+          "referenceSha256": "cadd171e503f5861b5ce32058547033c12107ab06a8d71936e6d26ceeea649e4",
+          "queryOffsetNanos": 553375000,
+          "referenceOffsetNanos": 0,
+          "durationNanos": 600000000,
+          "correlation": 0.9737211,
+          "runnerUpName": "Energy Ball",
+          "runnerUpCorrelation": 0.20052435
+        }
+      ]
+    },
+    {
+      "speciesId": 711,
+      "estimatedOnsetNanos": 994183604666,
+      "referenceDurationNanos": 1979500000,
+      "fragments": [
+        {
+          "articleId": "faec9b06-888e-4d14-b7ab-85351159790e",
+          "captureAtNanos": 995126229666,
+          "audioSha256": "b1b5ae187e26416941c293c63af661c76d354af78dbbafc237cd7b00816dae1d",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 257375000,
+          "referenceOffsetNanos": 1200000000,
+          "durationNanos": 600000000,
+          "correlation": 0.9536179,
+          "runnerUpName": "Cry 776",
+          "runnerUpCorrelation": 0.23574965
+        }
+      ]
+    },
+    {
+      "speciesId": 711,
+      "estimatedOnsetNanos": 1069953428582,
+      "referenceDurationNanos": 1979500000,
+      "fragments": [
+        {
+          "articleId": "3cacd706-40c2-4218-9c44-f3c10725386a",
+          "captureAtNanos": 1069985428582,
+          "audioSha256": "afcd03c03d434a76ac09e8f73332210df3fc9a9f2a823f5b09ce3104a360290e",
+          "referenceSha256": "426b904abbb39ffbde8bd2f7e2c4f4804ee3c5a9adee0739c45790f82df01240",
+          "queryOffsetNanos": 268000000,
+          "referenceOffsetNanos": 300000000,
+          "durationNanos": 600000000,
+          "correlation": 1.0,
+          "runnerUpName": "Cry 776",
+          "runnerUpCorrelation": 0.20100522
+        }
+      ]
+    }
+  ]
+}

@@ -31,6 +31,7 @@ import com.example.overdex.battle.archive.ArchivedMatchRecordStarted
 import com.example.overdex.battle.archive.ArchivedRawText
 import com.example.overdex.battle.archive.MatchArchivePackageReader
 import com.example.overdex.battle.archive.MatchArchiveSerializer
+import com.example.overdex.battle.replay.ArchivedEndingAudioRecognizer
 import com.example.overdex.battle.replay.ArchivedSpeciesCropRecognizer
 import com.example.overdex.battle.replay.ReplayIdentityObservation
 import com.example.overdex.battle.replay.ReplayWindow
@@ -149,6 +150,11 @@ class ReplayBlanchePlaybackDeviceTest {
                         },
                         resolveChargedMoves = { species ->
                             repository.getPokemonByName(species)?.chargedMoves.orEmpty().also { moveReads.incrementAndGet() }
+                        },
+                        resolveArchivedAudio = { selected, moves, speciesIds ->
+                            ArchivedEndingAudioRecognizer.recognize(selected, moves, speciesIds, source::inputStream) { path ->
+                                context.assets.open(path).use { it.readBytes() }
+                            }
                         },
                         resolveArchivedSpeciesCrops = { selected, progress ->
                             cropPasses.incrementAndGet()

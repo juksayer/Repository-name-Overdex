@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "matchId": "c3a18fd7-3c0f-42fa-81b6-e1bd8180c6f8",
+  "mediaIncluded": false,
+  "articles": [
+    {
+      "articleId": "c7e0ce9b-20fd-40c7-8d82-37101a73989b",
+      "matchId": "c3a18fd7-3c0f-42fa-81b6-e1bd8180c6f8",
+      "perceivedAt": 1796157628093,
+      "recordedAt": 1796157629087,
+      "sourceId": "BATTLE_MODE_WITNESS_CAPTURE",
+      "payload": {
+        "kind": "crop_captured",
+        "artifactPath": "artifacts/crops/sha256/91e3f49dd0878bc1d457b5d4c2ab216ce2058f6f95e3f5e98534e315a7a20f14.png",
+        "sha256": "91e3f49dd0878bc1d457b5d4c2ab216ce2058f6f95e3f5e98534e315a7a20f14",
+        "byteCount": 43198,
+        "mediaType": "image/png",
+        "cropName": "BattleModeOpponentLabelCrop",
+        "sourceWidth": 672,
+        "sourceHeight": 1493,
+        "cropLeft": 18,
+        "cropTop": 519,
+        "cropRight": 374,
+        "cropBottom": 673,
+        "overlayBounds": null
+      },
+      "predecessorIds": [],
+      "confidence": null,
+      "sequenceNumber": 364,
+      "evidenceReferences": [],
+      "monotonicTimeNanos": 42832459596322
+    },
+    {
+      "articleId": "fd258877-54a8-409c-922f-a37b8c51230e",
+      "matchId": "c3a18fd7-3c0f-42fa-81b6-e1bd8180c6f8",
+      "perceivedAt": 1796157628093,
+      "recordedAt": 1796157629090,
+      "sourceId": "BATTLE_MODE_WITNESS_OCR",
+      "payload": {
+        "kind": "raw_text",
+        "value": "Blanche",
+        "ocr": null
+      },
+      "predecessorIds": [],
+      "confidence": null,
+      "sequenceNumber": 365,
+      "evidenceReferences": [
+        "c7e0ce9b-20fd-40c7-8d82-37101a73989b"
+      ],
+      "monotonicTimeNanos": 42832459596322
+    },
+    {
+      "articleId": "b1b395be-09b2-4130-b1ef-3eda3830ee51",
+      "matchId": "c3a18fd7-3c0f-42fa-81b6-e1bd8180c6f8",
+      "perceivedAt": 1796157628093,
+      "recordedAt": 1796157629095,
+      "sourceId": "BATTLE_MODE_WITNESS",
+      "payload": {
+        "kind": "raw_text",
+        "value": "TEAM_LEADER",
+        "ocr": null
+      },
+      "predecessorIds": [],
+      "confidence": null,
+      "sequenceNumber": 366,
+      "evidenceReferences": [
+        "fd258877-54a8-409c-922f-a37b8c51230e"
+      ],
+      "monotonicTimeNanos": 42832459596322
+    },
+    {
+      "articleId": "fb5c228e-cda7-4949-9362-e74d0109189e",
+      "matchId": "c3a18fd7-3c0f-42fa-81b6-e1bd8180c6f8",
+      "perceivedAt": 1796157634038,
+      "recordedAt": 1796157635119,
+      "sourceId": "WITNESSED_BATTLE_START",
+      "payload": {
+        "kind": "match_started"
+      },
+      "predecessorIds": [
+        "f361b4bc-0cdd-4638-a8c4-cda3eb55c40e"
+      ],
+      "confidence": null,
+      "sequenceNumber": null,
+      "evidenceReferences": null,
+      "monotonicTimeNanos": 42838381381860
+    },
+    {
+      "articleId": "7b7001a2-7670-4f7e-96df-e89798211f02",
+      "matchId": "c3a18fd7-3c0f-42fa-81b6-e1bd8180c6f8",
+      "perceivedAt": 1796157776129,
+      "recordedAt": 1796157777449,
+      "sourceId": "BATTLE_INTERPRETER",
+      "payload": {
+        "kind": "match_ended",
+        "result": "WIN"
+      },
+      "predecessorIds": [
+        "2d2d3ea2-f1c7-4e41-a8a6-c003aa496dd9"
+      ],
+      "confidence": null,
+      "sequenceNumber": null,
+      "evidenceReferences": null,
+      "monotonicTimeNanos": 42980501669869
+    }
+  ]
+}
