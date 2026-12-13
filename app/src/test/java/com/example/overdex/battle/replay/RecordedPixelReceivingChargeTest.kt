@@ -38,7 +38,9 @@ class RecordedPixelReceivingChargeTest {
         assertEquals("PLAYER", reviewed.sceneAt(selected).protectShield?.defendingSide)
         assertNull(reviewed.sceneAt(offscreen).protectShield)
         assertEquals("PLAYER", reviewed.sceneAt(shieldReturn).protectShield?.defendingSide)
-        assertNull(baseline.sceneAt(release).chargeCamera)
+        // The reconstructed camera can already be active. Only the review supplies
+        // the exact native close-shot timing and measurements checked below.
+        assertFalse(requireNotNull(baseline.sceneAt(release).chargeCamera).sourceReviewed)
         assertEquals(release, reviewed.sceneAt(release).chargeCamera?.startedAtNanos)
         assertTrue(reviewed.sceneAt(release).chargedMoveActions.any {
             it.moveName == motion.move && it.phase == ReplayChargePhase.STRIKING

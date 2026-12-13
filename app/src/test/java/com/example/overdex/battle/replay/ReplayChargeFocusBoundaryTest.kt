@@ -56,6 +56,9 @@ class ReplayChargeFocusBoundaryTest {
         val model = MatchReplayModel(archive)
         val start = 3 * SECOND
         assertTrue(model.sceneAt(start - 1).chargedMoveActions.isEmpty())
+        // The verified attack warning precedes the choice UI. Their clocks are separate.
+        assertEquals(SECOND, model.sceneAt(SECOND).chargeCamera?.startedAtNanos)
+        assertEquals(1f, model.sceneAt(start).chargeCamera?.shoulderAmountAt(start) ?: 0f, 0f)
         assertEquals("Opponent charging…", model.sceneAt(start).announcement)
         assertEquals(start, model.sceneAt(start).chargeFocus?.startedAtNanos)
         val midpoint = model.sceneAt(start + 4_750_000_000L)
@@ -118,6 +121,26 @@ class ReplayChargeFocusBoundaryTest {
         val later = model.sceneAt(13 * SECOND).chargedMoveActions.single()
         assertEquals(ReplayChargePhase.CHARGING, later.phase)
         assertFalse("QTE_VIBRATION_PATTERN" in later.evidenceKinds)
+    }
+
+    @Test fun `reconstructed camera follows the same cue or inferred start as the charge itself`() {
+        for (side in listOf("PLAYER", "OPPONENT")) {
+            for (witnessed in listOf(false, true)) {
+                val cue = if (side == "PLAYER") ArchivedGetReadyWitnessed else ArchivedAttackIncoming
+                val named = at("named", 15, spend(side))
+                val tail = at("result", 20, ArchivedMatchEnded("WIN"))
+                val model = MatchReplayModel(if (witnessed) archive(at("cue", 7, cue), named, tail)
+                    else archive(named, tail))
+                val startAt = (if (witnessed) 7 else 5) * SECOND
+                assertNull(model.sceneAt(startAt - 1).chargeCamera)
+                val camera = requireNotNull(model.sceneAt(startAt).chargeCamera)
+                assertEquals(startAt, camera.startedAtNanos)
+                assertEquals(ReplayChargePhase.CHARGING, model.sceneAt(startAt).chargedMoveActions.single().phase)
+                assertEquals(1f, camera.shoulderAmountAt(15 * SECOND - 1), 0f)
+                assertEquals(ReplayChargePhase.STRIKING, model.sceneAt(15 * SECOND).chargedMoveActions.single().phase)
+                assertEquals(camera, model.sceneAt(startAt).chargeCamera)
+            }
+        }
     }
 
     private fun spend(side: String) = ArchivedChargedMoveEnergySpent(side,

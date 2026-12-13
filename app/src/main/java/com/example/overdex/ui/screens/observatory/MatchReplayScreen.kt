@@ -107,6 +107,7 @@ import com.example.overdex.battle.replay.ReplayEventMarkerKind
 import com.example.overdex.battle.replay.ReplayFastMoveAction
 import com.example.overdex.battle.replay.ReplayChargedMoveAction
 import com.example.overdex.battle.replay.ReplayChargeCameraPose
+import com.example.overdex.battle.replay.ReplayCourtProjection
 import com.example.overdex.battle.replay.ReplayShoulderStaging
 import com.example.overdex.battle.replay.ReplayChargePose
 import com.example.overdex.battle.replay.ReplayStalledPlayerBodyFrame
@@ -1557,10 +1558,11 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val playerFootCorrection = playerSpriteSize * (playerBaseBottom - (playerArt?.bottom ?: .87f))
                 val neutralPlayerCenterY = viewport?.let {
                     it.playerGroundY.dp - neutralPlayerSpriteSize * (playerBaseBottom - .5f)
-                } ?: 24.dp
+                } ?: (24.dp + with(LocalDensity.current) { 25f.toDp() })
                 val playerCenterY = shoulder?.playerCenterY(neutralPlayerCenterY.value, playerSpriteSize.value,
                     playerArt?.top ?: .15f, playerArt?.bottom ?: .87f)?.dp ?: neutralPlayerCenterY
-                val playerActionY = shoulder?.playerActionY(neutralPlayerCenterY.value)?.dp ?: neutralPlayerCenterY
+                val playerActionY = shoulder?.playerActionY(neutralPlayerCenterY.value)?.dp
+                    ?: if (viewport == null) 24.dp else neutralPlayerCenterY
                 val opponentFootOffset = opponentSpriteSize * ((opponentArt?.bottom ?: .87f) - .5f)
                 val neutralOpponentCenterY = viewport?.let { it.opponentGroundY.dp - opponentFootOffset } ?: 0.dp
                 val opponentCenterY = framedBody?.let { body ->
@@ -1622,18 +1624,26 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         translationY = pose.verticalTranslation(size.height)
                     }
                 }) {
-                    val scenery = Modifier.fillMaxSize().graphicsLayer {
-                        val amount = shoulder?.amount ?: 0f
-                        scaleX = 1f + amount * .08f
-                        scaleY = scaleX
-                        translationX = -size.width * amount * .025f
+                    val neutralPlayerGround = viewport?.playerGroundY?.dp
+                        ?: (24.dp + neutralPlayerSpriteSize * .23f + with(LocalDensity.current) { 25f.toDp() })
+                            .coerceAtMost(fieldHeight * .31f)
+                    val neutralOpponentGround = viewport?.opponentGroundY?.dp
+                        ?: (opponentSpriteSize * .24f).coerceAtMost(fieldHeight * .19f)
+                    val playerGround = shoulder?.playerGroundY(playerCenterY.value, playerSpriteSize.value,
+                        playerArt?.bottom ?: .87f)?.dp ?: (viewport?.playerGroundY?.dp ?: (24.dp + playerSpriteSize * .37f))
+                    val projection = shoulder?.let {
+                        fun x(offset: Dp) = .5f + offset.value / fieldWidth.value
+                        fun y(offset: Dp) = .5f + offset.value / fieldHeight.value
+                        ReplayCourtProjection(x(-neutralHalfWidth), y(neutralPlayerGround),
+                            x(neutralOpponentX), y(neutralOpponentGround), x(-playerDistance), y(playerGround),
+                            x(opponentX), y(opponentGround), it.amount)
                     }
-                    if (arena != null) ReplayArenaBackdrop(arena, scenery)
+                    val scenery = Modifier.fillMaxSize()
+                    if (arena != null) ReplayArenaBackdrop(arena, scenery, projection)
                     else ReplayArenaGround(scenery, fieldWidth, fieldHeight, neutralHalfWidth,
-                        neutralPlayerSpriteSize, opponentSpriteSize)
+                        neutralPlayerSpriteSize, opponentSpriteSize, projection)
                     val opponentLight = scene.opponentSendInMaterialization
                     val playerLight = scene.playerSendInMaterialization
-                    val playerGround = viewport?.playerGroundY?.dp ?: (24.dp + playerSpriteSize * .37f)
                     opponentLight?.takeUnless { replacement != null || it.phase == ReplaySendInMaterializationPhase.FEET_BLOOM }?.let {
                         ReplaySendInLight(it, false, opponentX, opponentGround, opponentSpriteSize)
                     }
@@ -1726,7 +1736,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                                     targetSize = if (playerAttacks) opponentSpriteSize else playerSpriteSize)
                             } else {
                                 FastMoveReplayIndicator(action, playerDistance, opponentForwardX, opponentForwardY,
-                                    Modifier.align(Alignment.Center), playerCenterY = playerCenterY,
+                                    Modifier.align(Alignment.Center), playerCenterY = if (viewport == null && shoulder == null) 24.dp else playerCenterY,
                                     playerBaselinePixels = playerBaselinePixels)
                             }
                         }

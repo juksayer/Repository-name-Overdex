@@ -5452,28 +5452,35 @@ class MatchReplayModel(
                 row.payload is ArchivedObservationSessionStoppedByUser || row.payload is ArchivedScreenIgnoredByUser
         }.mapNotNull { it.monotonicTimeNanos }
         val displayed = recordedChargedMoveUses.associateWith(::displayedCharge)
+        fun cameraStart(use: ReplayChargedMoveUse) = minOf(use.preparationAtNanos, use.displayPreparationAtNanos)
         displayed.mapNotNull { (recorded, use) ->
             reviewedPlayerCharges[recorded]?.let { return@mapNotNull it.visual.camera }
             reviewedReceivingCharges[recorded]?.camera?.let { return@mapNotNull it }
             reviewedChargeVisuals[recorded]?.camera?.let { return@mapNotNull it }
             val side = use.side
-            if (!use.isCompleted || use.moveName == null || !side.isBattleSide()) return@mapNotNull null
-            val witnessedPreparation = "GET_READY" in use.evidenceKinds || "ATTACK_INCOMING" in use.evidenceKinds ||
-                "SHIELD_PROMPT" in use.evidenceKinds
-            // A confirmed, named release gets the same shot with or without
-            // a shield. Start earlier only with a preparation cue or a qualified estimate.
+            if (!side.isBattleSide()) return@mapNotNull null
+            // Start at the supported preparation, not a later shield-choice
+            // display cue, whether the opening was observed or reconstructed.
+            val from = cameraStart(use)
             val release = use.animationAtNanos
-            val from = if (witnessedPreparation || recorded in estimatedPlayerPreparations) use.displayPreparationAtNanos else release
-            val impact = use.impactAtNanos
             val defender = oppositeSide(side)
-            if (from > release || release >= impact || combatantFor(side, from) == null ||
-                combatantFor(defender, release) == null || !canPerformReplayAction(side, from, release) ||
-                appearanceAt(defender, release) != appearanceAt(defender, impact)) return@mapNotNull null
-            val nextUse = displayed.entries.filter { it.key != recorded }.map { it.value.displayPreparationAtNanos }
+            val nextUse = displayed.entries.filter { it.key != recorded }.map { cameraStart(it.value) }
             val cuts = appearances.map { it.atNanos } + stops + nextUse + listOfNotNull(combatEndNanos)
-            val clear = minOf(impact + 750_000_000L, cuts.filter { it > from }.minOrNull() ?: recordingEndNanos)
-            if (clear <= impact) return@mapNotNull null
-            ReplayChargeCameraWindow.estimated(side, from, release, impact, clear)
+            val nextCut = cuts.filter { it > from }.minOrNull() ?: recordingEndNanos
+            if (from > release || combatantFor(side, from) == null || combatantFor(defender, from) == null)
+                return@mapNotNull null
+            if (!use.isCompleted) {
+                val clear = minOf(release, nextCut)
+                return@mapNotNull if (clear > from && canPerformReplayAction(side, from, from))
+                    ReplayChargeCameraWindow.open(side, from, clear) else null
+            }
+            val impact = use.impactAtNanos
+            val clear = minOf(impact + 750_000_000L, nextCut)
+            if (clear <= from || !canPerformReplayAction(side, from, from)) return@mapNotNull null
+            if (clear <= release) return@mapNotNull ReplayChargeCameraWindow.open(side, from, clear)
+            if (release >= impact || !canPerformReplayAction(side, from, release) ||
+                appearanceAt(defender, release) != appearanceAt(defender, impact)) return@mapNotNull null
+            ReplayChargeCameraWindow.estimated(side, from, release, minOf(impact, clear), clear)
         }
     }
 
