@@ -31,6 +31,38 @@ timeout decisions using remaining Pokémon followed by HP. Retrieved November
 11, 2026; the guide is dated 2023. This rulebook does not hard-code its old timer
 durations or assume that one active HP bar supplies a complete timeout comparison.
 
+## More than one way to confirm a battle event
+
+**EVIDENCE-ALT-01 — design requirement (December 13).** Every battle-event
+confirmation gate must accept more than one independently sufficient evidence
+path. A path can be a direct observation or a combination of independent
+observations that, in source order, rules out the credible alternatives.
+Think OR between sufficient paths and AND within a path that needs several
+observations. One missing reader must not veto a different path that meets its
+own evidentiary requirements. A reader wake, overlapping copies of one cue,
+and the absence of contradictory testimony do not count as independent proof.
+
+For a faint, a verified native ball-count drop proves the team loss even if
+identity or cause is unresolved. A separate candidate path without badge
+evidence is a landed hit, the outgoing Pokémon's localized departure cry,
+and independent evidence of a forced replacement or depleted HP for the
+same appearance. Rule out a living switch, a shield or interruption where it
+contradicts the proposed cause, and competing attacks before assigning cause.
+An observed cry is not automatically a faint cry. A supported faint can stand
+even if the attack responsible is unresolved.
+
+Record an indirect conclusion as inferred with its source references; never
+manufacture a raw measurement or an exact timestamp. If a second path later
+agrees, attach its evidence to the same event. If evidence conflicts, keep the
+conflict visible and leave unsupported details open. Replay readiness and
+match/attempt boundaries are not battle-event confirmations and stay intact.
+
+**Acceptance:** Run each path with the other path's readings and any cached
+conclusions that depend on them withheld. Check for one event with both paths
+present, the same event with either sufficient path alone, and no false event
+in a matched negative. This specifies the design, not current coverage. Start
+with a recorded non-final faint and a living-switch control before widening.
+
 ## Team-count facts
 
 These are the intended meanings of validated badge observations, not a claim
@@ -1434,7 +1466,6 @@ cover delayed and in-flight delivery. See [verification and acceptance limits](.
 | CHARGE-09e · source-reviewed opposing living hit | A source-aligned recording shows an incoming charge, a shield choice that closes without a block, a named release, and a living impact. The archive independently supplies the named move, both established appearances, and complete compatible HP evidence on either side. | Time the incoming message, choice, release, camera, projectile, impact and control return separately. Display the supported HP change at the native impact until the original measurement takes over. | A shield choice supplies no shield expenditure. A confirmed defense, faint, competing charge, interruption or changed appearance rejects the living-hit review. Preserve both the original move and HP clocks. |
 | CHARGE-09f · source-reviewed opposing hit with a replacement | A named opposing release and an independently resolved player count faint are joined by a recipient-specific charge phase. The same complete bar changes from living to orange-only to empty, with consistent shield evidence. | Show the supported hit and faint as one exchange. A calibrated recording can time the shield choice, attack, HP rail, loss of the team ball, contraction, departure and replacement picker independently. | A living remainder, shielded hit, competing attack or changed appearance withholds credit. Preserve the archived release and faint clocks. An empty outline after impact supplies no exact first damage time. |
 | CHARGE-10 · shortened Replay flight | A completed generic charged animation would end before the next supported Fast Move can begin. Both appearances remain stable and the charge has no source-timed contact, shield or finishing association. | Leave up to 120 ms at the visible endpoint before the existing cutoff. The following Fast Move starts on its own schedule. | The endpoint is presentation timing. It supplies no measured reception, HP loss, energy or finishing credit. Preserve separately established contact and the existing appearance-change cutoff. |
-| CHARGE-CAMERA · ordinary reconstructed shot | Replay has started a supported charge preparation (observed or bounded inference) with both combatants established. | Begin the shoulder swing at the same display time as the charge. Settle before the decorative projectile on a sequence with preparation time, keep the far Pokémon at ordinary scale, and project the same court plate with both ground anchors. Return when the exchange clears or is interrupted. | Camera timing does not establish an attack, exact preparation duration, hit, shield or faint. Approximately 9.5 seconds is a useful PvP reference, not a duration applied to every match or to Rocket and team leader battles. Source-reviewed camera and evidence placements retain their own recorded geometry. |
 | CHARGE-11 · source-reviewed shielded release and handoff | An exact completed player charge, its independently accepted block, stable appearances, and the next accepted opposing charge agree with a calibrated original recording. | Use the recorded opening, targets, grade, visible projectile and panel intervals, and incoming cue. Hold ordinary controls through a direct handoff. When the recorded block text stays above the returning recipient bar, follow that bar and use the text’s own clear frame, including when the next shield prompt is visible. | The bar and label supply presentation geometry and timing. Resource counts, measured HP, attack evidence, and finishing decisions keep their existing sources. Missing ownership or conflicting defense leaves ordinary Replay available. |
 | STAT-01 | An accepted stat-change sound has exactly one compatible, attributed named charge in the six-second source-time window. | Attribute the observed change and target side with both sources. Retract that side/name assignment if later evidence introduces another compatible move. | A move's possible or guaranteed reference effect alone is not an observed change. Timing proximity must not choose between competing candidates. Preserve the original cue and any revision. |
 
@@ -1644,6 +1675,7 @@ recognition accuracy claim or implemented inference change.
 | CRY-01 — proposed | A faint is independently established and a compatible attacker/target damage event precedes the matching victim cry. | Consider that damage-producing move for KO credit, retaining source-time and appearance evidence. | Last animation/banner alone is insufficient. Pending Fast Move damage can straddle shield/charge sequences; the cry time is not necessarily the damage time. Do not invent a missing attack. |
 | CRY-02 — shortcut contradicted | Two different opponent species cries occur close together. | Open a bounded transition/identity check. | 1605 recording: Swampert entry at 97.740 s and Abomasnow entry at 101.217 s are an ordinary switch, with Swampert later returning alive. A 3.477 s gap overlaps confirmed KO-pair gaps of 2.240–4.970 s. This pair does not itself prove a faint. |
 | CRY-03 — implemented candidate; device trial pending | Source-ordered cry history has an established active species, then its cry repeats before a different species enters. | Treat the repeated active cry as a departure/faint candidate for corroboration. Match phase can distinguish opening entries. | In the non-mirror pilot this marked four reviewed faints and did not mark the two ordinary switches. Roster-to-side mapping came from video; missed cries, mirror sides and other cry contexts remain unvalidated. A final KO need not have a replacement cry. Elapsed match time alone does not distinguish mid-battle switches from KOs. |
+| CRY-06 — player forced replacement in completed Replay | A preserved native player prompt reads “Switch in a new Pokémon?” or another exact phrase accepted by the replacement reader. The established outgoing player Pokémon gives a localized non-mirror cry before the prompt; a confirmed different player send-in follows it. The short source-time windows on each side are checked separately. | Use the prompt as a by-time for one faint without requiring a ball-count drop or an empty-HP measurement. Count evidence, where present, must not produce a second faint. | A regular swap, shield screen, interrupted observation attempt, continued living HP, or contradictory count is not this sequence. A confirmed forced replacement does not name the attack, prove its impact, spend a ball in the source archive, or measure exact faint time. Nov 23 17:32 Golbat: cry +28.064, first verified prompt +29.416, Gallade entry +32.333. The saved reader runs only in preparation, not during live observation or playback. |
 | CRY-06 — complete damage color and a localized departure cry | A side’s established active Pokémon has a whole bar with orange damage, zero live columns and zero unexplained columns, followed within two seconds by its localized cry. One native ball or two independently named earlier losses establish it is the last conscious teammate. | Resolve one faint at the cry onset, even before results. The final native count can remain one. Keep the orange frame as the measured reception and evaluate the attacker separately. | A mirror cry, an entrance, later surviving HP, a contradictory result or a living replacement prevents terminal credit. For a nonfinal departure this path additionally requires a matching recent live fill and a corroborated replacement within three seconds. A block or competing use can leave the faint recorded with its attack unresolved. Covered by `RecordedDepartureCryTest`. |
 | CRY-06 — last opponent, distinct entrance and departure cries | The opponent’s native badge identifies the species during its localized entrance cry and confirms it again after entry. Its team shows one remaining ball. The player roster excludes a mirror. A later, separately localized cry matches the same species. | Record one opponent faint at the second cry’s source onset. A live sliver measured before the cry describes earlier health. The faint supplies neither a damage timestamp nor an attack owner. | An overlapping sound, a replacement, verified surviving HP after the cry, or a contradictory result leaves the terminal decision unresolved. Moondrop archive `75672efc` and `RecordedDepartureCryTest` cover the Vaporeon exchange. |
 | CRY-06 — participant-only battle cry comparisons | Start with up to three selected player species and up to three independently identified opponents. A trusted side-specific sighting can fill an unknown player slot. | Compare cries only against eligible team members. A mirror species uses one species reference pool and still requires side evidence. | Unknown slots stay empty. A cry candidate cannot add itself to the roster. An empty pool skips comparison and the captured audio retains its own evidence record. |
@@ -2610,6 +2642,15 @@ player departure hint may collect up to 12 small badge crops within six seconds
 of the hint, including after the live count settles. Compact archives retain
 scheduled player badge crops so a match result arriving first cannot discard
 a later handoff's evidence. That extra capture does not confirm the hint.
+
+A player receiving-charge cue may also wake one bounded player-ball burst
+when the battlefield returns, with a timed fallback if the HP locator cannot
+verify the return. This is only a capture request, not a Replay reservation or
+faint. A brief hidden badge is unreadable; an unchanged pair does not end the
+burst early. In the December 12 Camerupt–Altaria save, the video shows two
+balls dropping to one after Dazzling Gleam before Gourgeist enters, while an
+earlier living switch leaves two. The original archive missed those early
+badge frames. The recording is a grading reference, not Replay evidence.
 
 A changed player name with a cited same-frame native badge may also reserve
 the check without a send-in banner. The name identifies the active Pokémon;

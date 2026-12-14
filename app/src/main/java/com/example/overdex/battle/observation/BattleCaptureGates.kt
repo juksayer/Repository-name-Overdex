@@ -127,6 +127,8 @@ class TeamResourceSnapshotGate(
     private var lastSwitchReservationAt = Long.MIN_VALUE
     private var tentativePlayerBurstFrom: Long? = null
     private var tentativePlayerBurstFrames = 0
+    private var playerChargeReturnAt: Long? = null
+    private var playerChargeReturnPending = false
 
     private fun tentativePlayerBurst(cropName: String, at: Long): Boolean =
         cropName == ballCrop(ActivePokemonSide.PLAYER) && tentativePlayerBurstFrames < 12 &&
@@ -140,6 +142,37 @@ class TeamResourceSnapshotGate(
             tentativePlayerBurstFrom?.let { observedAt - it < 6_000_000_000L } == true) return
         tentativePlayerBurstFrom = observedAt
         tentativePlayerBurstFrames = 0
+    }
+
+    /** A receiving charge can hide both the HP-based departure cue and the badge. */
+    @Synchronized internal fun preparePlayerChargeBadgeReturn(at: Long) {
+        val current = now()
+        if (ended || !startObserved || at < attemptFrom || at > current ||
+            current - at >= PLAYER_RETURN_EXPIRES ||
+            playerChargeReturnAt?.let { at - it < 6 * SECOND } == true ||
+            chargeDefender?.let { it.first == ActivePokemonSide.OPPONENT && it.second > at } == true) return
+        playerChargeReturnAt = at
+        playerChargeReturnPending = true
+    }
+
+    @Synchronized internal fun onChargeBattlefieldReturn(at: Long) {
+        wakePlayerChargeReturn(at, visual = true)
+    }
+
+    private fun wakePlayerChargeReturn(at: Long, visual: Boolean) {
+        val prepared = playerChargeReturnAt ?: return
+        val current = now()
+        if (!playerChargeReturnPending || ended || at > current ||
+            at - prepared < (if (visual) PLAYER_RETURN_VISUAL_MIN else PLAYER_RETURN_FALLBACK)) return
+        playerChargeReturnPending = false
+        if (at - prepared >= PLAYER_RETURN_EXPIRES || current - prepared >= PLAYER_RETURN_EXPIRES) return
+        requestSnapshot(setOf(ballCrop(ActivePokemonSide.PLAYER)), at, "incoming_charge_badge_return")
+        // Keep the raw frames through an unchanged pair or a briefly obscured
+        // badge. Only the existing pixel witness can publish a new count.
+        if (tentativePlayerBurstFrom?.let { at - it < 6 * SECOND } != true) {
+            tentativePlayerBurstFrom = at
+            tentativePlayerBurstFrames = 0
+        }
     }
 
     /** Only inspect the adjacent strip while a known native count can still decrease. */
@@ -181,6 +214,9 @@ class TeamResourceSnapshotGate(
 
     @Synchronized fun isEnabled(cropName: String): Boolean {
         checkPendingPlayerEntry(cropName)
+        if (cropName == ballCrop(ActivePokemonSide.PLAYER)) {
+            playerChargeReturnAt?.let { wakePlayerChargeReturn(it + PLAYER_RETURN_FALLBACK, visual = false) }
+        }
         wakeShieldReturn(cropName)
         concierge.sweep(cropName, now())
         return !ended && (assignments.enabled(cropName) || tentativePlayerBurst(cropName, now()))
@@ -308,6 +344,8 @@ class TeamResourceSnapshotGate(
         // the same choice even when their source frames are not identical.
         if (chargeDefender?.let { it.first == defender && at - it.second <= 6_000_000_000L } == true) return
         chargeDefender = defender to at
+        if (defender == ActivePokemonSide.PLAYER) preparePlayerChargeBadgeReturn(at)
+        else if (playerChargeReturnAt?.let { at > it } == true) playerChargeReturnPending = false
         val crop = shieldCrop(defender)
         assignments.request(setOf(crop), at, "charge_preparation", cue)
         // The early OCR route can arrive well ahead of the typed charge used.
@@ -509,11 +547,15 @@ class TeamResourceSnapshotGate(
         opponentBallCount = null; lastAdjacentCheckAt = null; opponentCountAt = Long.MIN_VALUE; lastEntry = null; unsidedEntry = null
         lastSwitchReservationAt = Long.MIN_VALUE
         tentativePlayerBurstFrom = null; tentativePlayerBurstFrames = 0
+        playerChargeReturnAt = null; playerChargeReturnPending = false
         awaitingRead.clear(); decodedThrough.clear(); impactCheckFrom = null; lastImpactAt = null; lastSidedImpactAt = null; chargeDefender = null
         shieldReturns.clear()
         speciesBySide.clear(); speciesAtBySide.clear(); hpAtBySide.clear(); emptyHpSides.clear()
     }
     private companion object {
+        const val PLAYER_RETURN_VISUAL_MIN = 3_000_000_000L
+        const val PLAYER_RETURN_FALLBACK = 8_000_000_000L
+        const val PLAYER_RETURN_EXPIRES = 12_000_000_000L
         const val ENTRY_SIDE_WAIT_NANOS = 2_000_000_000L
         const val SECOND = 1_000_000_000L
     }

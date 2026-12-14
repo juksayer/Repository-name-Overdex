@@ -94,6 +94,79 @@ class TeamResourceSnapshotGateTest {
         assertFalse(gate.isEnabled(playerBalls))
     }
 
+    @Test fun `incoming charge saves the first lower ball pair without a species handoff`() {
+        val gate = gate()
+        gate.observe(article(MatchStarted, now))
+        resolveAll(gate)
+        now += SECOND
+        val incomingAt = now
+        gate.observe(article(AttackIncoming, incomingAt))
+        assertFalse(gate.isEnabled(playerBalls))
+        val confirmation = BattleResourceCountConfirmation()
+        fun frame(offsetMs: Long, count: Int?): BattleResourceCountConfirmation.Confirmed? {
+            now = incomingAt + offsetMs * 1_000_000
+            assertTrue(gate.isEnabled(playerBalls))
+            assertTrue(gate.acceptsFrame(playerBalls, now))
+            gate.captured(playerBalls, now)
+            val result = confirmation.observe(article(RawTestimony("test crop"), now), count)
+            gate.finishedRead(playerBalls, now, count != null, result?.observed?.monotonicTimeNanos)
+            return result
+        }
+        assertNull(frame(8_000, 2))
+        assertEquals(2, frame(8_200, 2)?.count)
+        assertNull(frame(8_400, null))
+        assertNull(frame(8_600, 1))
+        val loss = requireNotNull(frame(8_800, 1))
+        assertEquals(1, loss.count)
+        assertEquals(incomingAt + 8_600_000_000L, loss.observed.monotonicTimeNanos)
+        assertEquals(2, loss.evidence.map { it.monotonicTimeNanos }.distinct().size)
+        now = incomingAt + 14 * SECOND
+        assertFalse(gate.isEnabled(playerBalls))
+    }
+
+    @Test fun `visual return wakes only a prepared incoming charge and reset discards it`() {
+        val gate = gate()
+        gate.observe(article(MatchStarted, now))
+        resolveAll(gate)
+        now += SECOND
+        gate.observe(article(GetReadyWitnessed, now))
+        now += 5 * SECOND
+        gate.onChargeBattlefieldReturn(now)
+        assertFalse(gate.isEnabled(playerBalls))
+
+        gate.preparePlayerChargeBadgeReturn(now) // Lower shield prompt, before OCR.
+        now += 5 * SECOND
+        gate.onChargeBattlefieldReturn(now)
+        assertTrue(gate.acceptsFrame(playerBalls, now))
+
+        now += SECOND
+        gate.observe(article(ObservationRestartedByUser, now))
+        now += 4 * SECOND
+        gate.onChargeBattlefieldReturn(now)
+        assertFalse(gate.isEnabled(playerBalls))
+    }
+
+    @Test fun `living switch with unchanged count does not acquire another loss`() {
+        val gate = gate()
+        gate.observe(article(MatchStarted, now))
+        resolveAll(gate)
+        now += SECOND
+        gate.observeSpecies(ActivePokemonSide.PLAYER, "Gourgeist", now)
+        now += SECOND
+        gate.observeSpecies(ActivePokemonSide.PLAYER, "Camerupt", now)
+        val confirmation = BattleResourceCountConfirmation()
+        val confirmed = (1..2).mapNotNull {
+            now += SECOND / 5
+            assertTrue(gate.acceptsFrame(playerBalls, now))
+            gate.captured(playerBalls, now)
+            confirmation.observe(article(RawTestimony("test crop"), now), 2).also { result ->
+                gate.finishedRead(playerBalls, now, true, result?.observed?.monotonicTimeNanos)
+            }
+        }
+        assertEquals(listOf(2), confirmed.map { it.count })
+        assertFalse(gate.isEnabled(playerBalls))
+    }
+
     @Test fun `adjacent strip checks share a rate limit and stop at the last ball`() {
         val gate = gate()
         fun counted(n: Int) = gate.observe(article(OpponentBattleResourceCountMeasured(

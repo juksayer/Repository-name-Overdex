@@ -196,10 +196,22 @@ internal suspend fun prepareReplay(
         val installedAt = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
         ReplayReviewCache.open(File(context.cacheDir, "replay-review"), installedAt, savedWithCredit, openArchive)
     } else null
-    val archive = if (uri != null && savedWithCredit.mediaIncluded && sharedReadings == null) {
+    val withSavedEntry = if (uri != null && savedWithCredit.mediaIncluded && sharedReadings == null) {
         val withEntry = reviewArchivedOpponentEntry(context, savedWithCredit, openArchive, cache)
         if (withEntry === savedWithCredit) savedWithCredit else MatchEndAttackCredit.review(context, withEntry)
     } else savedWithCredit
+    val archive = if (withSavedEntry.mediaIncluded && (uri != null || openSavedRevision != null) &&
+        ReplaySavedReplacementReader.hasCandidates(withSavedEntry)) {
+        onUpdate(ReplayPreparationState(progress = ReplayCropProgress("CHECKING REPLACEMENT PROMPT")))
+        val reviewed = try {
+            withTimeoutOrNull(12_000L) { ReplaySavedReplacementReader.review(withSavedEntry, openArchive) }
+        } catch (e: MlKitException) {
+            if (e.errorCode != MlKitException.UNAVAILABLE) throw e
+            null
+        }
+        reviewed ?: return@withContext ReplayPreparationState(complete = true,
+            error = "The saved replacement prompt check could not finish. Try opening Replay again.")
+    } else withSavedEntry
     val videoReview = withContext(Dispatchers.IO) { ReplayVideoReview.read(context.filesDir, savedArchive) }
     val frames = File(context.filesDir, "artifacts/frames/sha256")
     val reviewKey = if (openSavedRevision != null && cache != null) {

@@ -8,13 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import com.example.overdex.battle.replay.ReplayCourtProjection
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.res.imageResource
@@ -39,7 +33,6 @@ internal fun ReplayArenaGround(
     halfSpacing: Dp,
     playerSprite: Dp,
     opponentSprite: Dp,
-    projection: ReplayCourtProjection? = null,
 ) {
     val pitch = with(LocalDensity.current) {
         (height / 2 + 24.dp + playerSprite * .23f + (25f.toDp()))
@@ -53,8 +46,7 @@ internal fun ReplayArenaGround(
     val plate = remember(halfX, farY, nearY) { rasterCourt(halfX, farY, nearY).asImageBitmap() }
     Canvas(modifier) {
         if (size.width < 1 || size.height < 1) return@Canvas
-        if (projection != null) drawProjectedCourt(plate, projection, 0f, 0f, size.width, size.height)
-        else drawImage(plate, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+        drawImage(plate, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
             filterQuality = FilterQuality.None)
     }
 }
@@ -141,8 +133,7 @@ private fun rasterCourt(halfX: Int, farY: Int, nearY: Int): Bitmap {
 
 /** Artwork is square; the crop uses the same uniform projection as the fighter slots. */
 @Composable
-internal fun ReplayArenaBackdrop(arena: ReplayArenaChoice, modifier: Modifier,
-                                 projection: ReplayCourtProjection? = null) {
+internal fun ReplayArenaBackdrop(arena: ReplayArenaChoice, modifier: Modifier) {
     val art = androidx.compose.ui.graphics.ImageBitmap.imageResource(arena.drawable)
     Canvas(modifier.testTag("replay-arena-${arena.name}")) {
         if (size.width < 1f || size.height < 1f) return@Canvas
@@ -150,31 +141,9 @@ internal fun ReplayArenaBackdrop(arena: ReplayArenaChoice, modifier: Modifier,
         val side = view.artSize.roundToInt().coerceAtLeast(1)
         clipRect {
             drawRect(androidx.compose.ui.graphics.Color(0xFF19272D))
-            if (projection != null) drawProjectedCourt(art, projection, view.left, view.top, view.artSize, view.artSize)
-            else drawImage(art, dstOffset = androidx.compose.ui.unit.IntOffset(
+            drawImage(art, dstOffset = androidx.compose.ui.unit.IntOffset(
                 view.left.roundToInt(), view.top.roundToInt()),
                 dstSize = IntSize(side, side), filterQuality = FilterQuality.None)
         }
     }
-}
-
-
-/** Bend the original pixels as one surface; no per-shot replacement or regenerated markings. */
-private fun DrawScope.drawProjectedCourt(
-    art: ImageBitmap, projection: ReplayCourtProjection, left: Float, top: Float, width: Float, height: Float,
-) {
-    val cols = 1
-    val rows = 48
-    val vertices = FloatArray((cols + 1) * (rows + 1) * 2)
-    for (row in 0..rows) {
-        val y = (top + height * row / rows) / size.height
-        val projectedY = projection.projectY(y) * size.height
-        for (col in 0..cols) {
-            val x = (left + width * col / cols) / size.width
-            val i = 2 * (row * (cols + 1) + col)
-            vertices[i] = projection.projectX(x, y) * size.width
-            vertices[i + 1] = projectedY
-        }
-    }
-    drawIntoCanvas { it.nativeCanvas.drawBitmapMesh(art.asAndroidBitmap(), cols, rows, vertices, 0, null, 0, null) }
 }

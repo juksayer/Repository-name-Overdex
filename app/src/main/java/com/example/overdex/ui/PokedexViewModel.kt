@@ -1247,13 +1247,17 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             },
             chargedImpactHpRegion = calibration.chargedImpactHpRegion,
             onBattlefieldReturn = { at ->
+                teamResourceSnapshotGate.onChargeBattlefieldReturn(at)
                 chargeTextProtection.battlefieldReturned(at)
                 com.example.overdex.battle.custody.ActivePokemonSide.entries.forEach { side ->
                     terminalVisualGate.requestChargedReturn(side, at)
                 }
             },
             onPlayerGradeVisualHint = { at -> terminalVisualGate.preparePlayerGradeVisualHint(at) },
-            onReceivingPromptVisualHint = { at -> terminalVisualGate.prepareReceivingPromptVisualHint(at) },
+            onReceivingPromptVisualHint = { at ->
+                teamResourceSnapshotGate.preparePlayerChargeBadgeReturn(at)
+                terminalVisualGate.prepareReceivingPromptVisualHint(at)
+            },
             onCompleteColorCaptured = { payload, at ->
                 chargeTextProtection.observeBar(payload, at)
                 if (com.example.overdex.battle.observation.isCompleteBarAttentionHint(payload)) {

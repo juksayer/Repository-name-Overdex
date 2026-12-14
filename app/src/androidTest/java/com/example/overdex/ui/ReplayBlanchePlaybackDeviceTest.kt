@@ -349,10 +349,14 @@ class ReplayBlanchePlaybackDeviceTest {
     }
 
     /** Real emulator dependency setup; never substitute guessed crop identities for unavailable OCR. */
-    private suspend fun ensureTextRecognitionModule(context: Context, requireOcr: Boolean): Boolean = withContext(Dispatchers.IO) {
+    internal suspend fun ensureTextRecognitionModule(
+        context: Context,
+        requireOcr: Boolean,
+        reportName: String = "replay-blanche-playback-mlkit-preflight.txt",
+    ): Boolean = withContext(Dispatchers.IO) {
         val startedAt = SystemClock.elapsedRealtime()
         val deadline = startedAt + 60_000L
-        val report = File(context.cacheDir, "replay-blanche-playback-mlkit-preflight.txt")
+        val report = File(context.cacheDir, reportName)
         val messages = mutableListOf("Real Play services text-recognition module preflight; requireOcr=$requireOcr")
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         val client = ModuleInstall.getClient(context)

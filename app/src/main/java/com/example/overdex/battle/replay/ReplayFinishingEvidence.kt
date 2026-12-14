@@ -53,6 +53,8 @@ internal class ReplayFinishingEvidence(
 
         // A partial reference match gives a by-time. Promote it to an onset only
         // when an independent localization identifies the same departure.
+        if (knockout?.basis == ReplayForcedReplacementFaint.BASIS && countWindow != null)
+            return ReplayFaintTiming.window(after, by)
         val departure = localizedCries.filter { row ->
             val at = row.monotonicTimeNanos!!
             val cry = row.payload as ArchivedBattleCryLocalized

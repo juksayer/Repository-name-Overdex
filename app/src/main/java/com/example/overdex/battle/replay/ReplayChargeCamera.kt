@@ -54,11 +54,8 @@ data class ReplayChargeCameraWindow internal constructor(
             val t = ((cursor - from).toDouble() / (until - from).coerceAtLeast(1)).coerceIn(0.0, 1.0).toFloat()
             return t * t * (3f - 2f * t)
         }
-        return when {
-            cursor >= returnAtNanos -> 1f - ease(returnAtNanos, clearAtNanos)
-            attackerFramedAtNanos == startedAtNanos -> 1f
-            else -> ease(startedAtNanos, attackerFramedAtNanos)
-        }
+        return if (cursor < returnAtNanos) ease(startedAtNanos, minOf(returnAtNanos, startedAtNanos + 380_000_000L))
+            else 1f - ease(returnAtNanos, clearAtNanos)
     }
 
     // Keep source-reviewed frames intact; reduce only the added magnification
@@ -75,18 +72,13 @@ data class ReplayChargeCameraWindow internal constructor(
         private val OPPONENT_IMPACT = ReplayChargeCameraPose(1.44f, .61f, .50f)
 
         fun estimated(side: String, preparation: Long, release: Long, contact: Long, clear: Long): ReplayChargeCameraWindow {
-            val rest = minOf(preparation + SHOULDER_PAN_NANOS, maxOf(preparation, release - 1))
-            return ReplayChargeCameraWindow(preparation, rest, release, contact,
+            // During an opponent's shield choice the wide view can persist until the throw.
+            val start = if (side == "OPPONENT") maxOf(preparation, release - 650_000_000L) else preparation
+            val pan = release + minOf((contact - release) / 3, 260_000_000L)
+            val attackFrame = if (start == release) release + (pan - release) / 2 else minOf(start + 500_000_000L, release)
+            return ReplayChargeCameraWindow(start, attackFrame, pan, contact,
                 contact + (clear - contact) / 2, clear, side)
         }
-
-        fun open(side: String, preparation: Long, clear: Long): ReplayChargeCameraWindow {
-            val rest = minOf(preparation + SHOULDER_PAN_NANOS, preparation + (clear - preparation) / 2)
-            val recover = maxOf(rest, clear - 220_000_000L)
-            return ReplayChargeCameraWindow(preparation, rest, recover, recover, recover, clear, side)
-        }
-
-        private const val SHOULDER_PAN_NANOS = 380_000_000L
     }
 }
 
@@ -171,59 +163,18 @@ internal data class ReplayShoulderStaging(
     fun playerX(neutral: Float) = blend(neutral, -width * .25f)
     fun opponentX(neutral: Float) = blend(neutral, width * .25f)
     fun opponentY(neutral: Float) = blend(neutral, 0f)
-    fun playerSize(neutral: Float) = neutral * (1f + .42f * amount)
+    fun playerSize(neutral: Float) = neutral * (1f + .25f * amount)
 
     fun playerCenterY(neutralY: Float, drawnSize: Float, alphaTop: Float, alphaBottom: Float): Float {
         val top = alphaTop.coerceIn(0f, .99f)
         val bottom = alphaBottom.coerceIn(top + .01f, 1f)
-        val visible = minOf(drawnSize * (bottom - top) * .76f, height * .44f)
+        val visible = minOf(drawnSize * (bottom - top) * .32f, height * .21f)
         // Keep the upper silhouette inside the CRT. If transparent padding
         // makes a center below the frame impossible, visible artwork wins.
         val croppedCenter = height * .5f + drawnSize * (.5f - top) - visible
         return blend(neutralY, croppedCenter)
     }
 
-    fun playerGroundY(centerY: Float, size: Float, alphaBottom: Float) =
-        centerY + size * (alphaBottom.coerceIn(0f, 1f) - .5f)
-
     fun playerActionY(neutralY: Float) = blend(neutralY, height * .34f)
     private fun blend(from: Float, to: Float) = from + (to - from) * amount
-}
-
-
-/** Screen-space projection of the existing court raster. Depth, not the sprite layer,
- * owns the plate and its markings. Both feet are fixed points in this mapping. */
-internal data class ReplayCourtProjection(
-    val nearX: Float, val nearY: Float, val farX: Float, val farY: Float,
-    val stagedNearX: Float, val stagedNearY: Float, val stagedFarX: Float, val stagedFarY: Float,
-    val amount: Float,
-) {
-    // Positions are normalized to the full CRT, independent of sprite padding and density.
-    private val horizon = farY - .18f
-
-    private fun parameters(y: Float): Triple<Float, Float, Float> {
-        val depth = ((y - farY) / (nearY - farY).coerceAtLeast(.01f)).coerceIn(0f, 1f)
-        val visibility = ((y - horizon) / (farY - horizon)).coerceIn(0f, 1f)
-        val oldX = farX + (nearX - farX) * depth
-        val newX = stagedFarX + (stagedNearX - stagedFarX) * depth
-        val widthScale = 1f + visibility * maxOf(
-            amount * (.12f + .30f * depth),
-            (newX - oldX) / oldX.coerceAtLeast(.05f),
-            (oldX - newX) / (1f - oldX).coerceAtLeast(.05f),
-        )
-        return Triple(oldX, oldX + (newX - oldX) * visibility, widthScale)
-    }
-
-    fun projectX(x: Float, y: Float): Float {
-        val (oldX, newX, widthScale) = parameters(y)
-        return newX + (x - oldX) * widthScale
-    }
-
-    fun projectY(y: Float): Float {
-        val depth = ((y - farY) / (nearY - farY).coerceAtLeast(.01f)).coerceIn(0f, 1f)
-        val visibility = ((y - horizon) / (farY - horizon)).coerceIn(0f, 1f)
-        val farShift = stagedFarY - farY
-        val nearShift = stagedNearY - nearY
-        return y + (farShift + (nearShift - farShift) * depth) * visibility
-    }
 }

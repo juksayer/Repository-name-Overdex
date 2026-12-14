@@ -68,7 +68,8 @@ internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, proje
         "replay-terminal-charge:${loss.side}:${loss.sourceArticleId}:${loss.atNanos}"
 
     val resolutionsByArticleId = (DepartureCryFaint.resolve(records + audioRecords) + TerminalChargedFaintResolver.resolve(records + playerShieldRecords) + handoff +
-        bursts.map { it.faint } + listOfNotNull(if (allowSettledEmpty) ReplayTerminalEmptyCharge.find(archive, shieldPanels, shieldImpacts) else null))
+        bursts.map { it.faint } + listOfNotNull(if (allowSettledEmpty) ReplayTerminalEmptyCharge.find(archive, shieldPanels, shieldImpacts) else null) +
+        ReplayForcedReplacementFaint.resolve(archive))
         .distinctBy { it.side to TeamLossResolver.speciesKey(it.owner.speciesName) }
         .filterNot { loss -> existing.any { a ->
             (a.payload as? ArchivedActivePokemonFaintedWitnessed)?.let {
@@ -87,6 +88,7 @@ internal class ReplayTerminalChargedFaintProjection(archive: MatchArchive, proje
         val sample = (original.payload as? ArchivedTerminalParticleObservations)?.samples
             ?.singleOrNull { it.sourceAtNanos == loss.atNanos }
         if (sample == null && original.payload !is ArchivedBattleCryLocalized &&
+            !(loss.basis == ReplayForcedReplacementFaint.BASIS && original.payload is ArchivedForcedReplacementPromptWitnessed) &&
             audioRecords.none { it.id == original.articleId } &&
             original.articleId !in handoffDepartureAudioIds &&
             !(loss.basis == ReplayTerminalEmptyCharge.BASIS && original.payload is ArchivedCompleteHpBarObserved))
