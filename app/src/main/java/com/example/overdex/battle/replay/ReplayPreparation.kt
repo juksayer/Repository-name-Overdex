@@ -105,6 +105,8 @@ internal data class ReplayPreparationState(
     val progress: ReplayCropProgress = ReplayCropProgress("READING ARCHIVE"),
     val error: String? = null,
     val superseded: Boolean = false,
+    // Only the owned-file coordinator sets this for process-local ready reuse.
+    val readyInputs: List<String>? = null,
 ) {
     // A worker can finish unsuccessfully. Neither a draft model nor an error unlocks transport.
     val playableReplay: PreparedReplay?
@@ -173,6 +175,7 @@ internal suspend fun prepareReplay(
     loadCrops: ReplayCropLoader? = null,
     openSavedRevision: (() -> InputStream)? = null,
     sharedReadings: ReplayReviewEvidence? = null,
+    beforeReplacementReview: (suspend () -> Unit)? = null,
 ): ReplayPreparationState = withContext(Dispatchers.Default) {
     val start = android.os.SystemClock.elapsedRealtime()
     val savedArchive = archive
@@ -204,12 +207,18 @@ internal suspend fun prepareReplay(
         ReplaySavedReplacementReader.hasCandidates(withSavedEntry)) {
         onUpdate(ReplayPreparationState(progress = ReplayCropProgress("CHECKING REPLACEMENT PROMPT")))
         val reviewed = try {
-            withTimeoutOrNull(12_000L) { ReplaySavedReplacementReader.review(withSavedEntry, openArchive) }
+            withTimeoutOrNull(12_000L) {
+                beforeReplacementReview?.invoke()
+                ReplaySavedReplacementReader.review(withSavedEntry, openArchive)
+            }
         } catch (e: MlKitException) {
             if (e.errorCode != MlKitException.UNAVAILABLE) throw e
             null
         }
-        reviewed ?: return@withContext ReplayPreparationState(complete = true,
+        reviewed ?: if (ReplayForcedReplacementFaint.countCoversCandidateEpisodes(withSavedEntry)) {
+            // The count route already settles these losses; other readers must still finish.
+            withSavedEntry
+        } else return@withContext ReplayPreparationState(complete = true,
             error = "The saved replacement prompt check could not finish. Try opening Replay again.")
     } else withSavedEntry
     val videoReview = withContext(Dispatchers.IO) { ReplayVideoReview.read(context.filesDir, savedArchive) }

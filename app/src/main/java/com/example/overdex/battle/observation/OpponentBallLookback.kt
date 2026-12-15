@@ -39,6 +39,33 @@ internal class OpponentBallLookback(
     private var check: Check? = null
     private var cuesThrough = Long.MIN_VALUE
     private var baseline: Baseline? = null
+    private data class Geometry(val source: HpCropLookback.Source, val bounds: BattleCropBounds?)
+    private var geometry: Geometry? = null
+    private var nextGeometryCheckAt = Long.MIN_VALUE
+
+    /**
+     * A published native frame can correct the crop for the acquired-frame reader.
+     * This teaches coordinates only. Each acquired frame still has to show all
+     * native ball slots and a drop still needs two distinct source frames.
+     */
+    fun refreshGeometry(source: HpCropLookback.Source, at: Long, locate: () -> BattleCropBounds?) {
+        val probe = synchronized(this) {
+            if (at < source.attempt || !selectAttempt(source.attempt) ||
+                source.stream < maxOf(this.source?.stream ?: Long.MIN_VALUE, geometry?.source?.stream ?: Long.MIN_VALUE))
+                return
+            if (geometry?.source != source) {
+                geometry = Geometry(source, null)
+                nextGeometryCheckAt = Long.MIN_VALUE
+            }
+            if (at < nextGeometryCheckAt) return
+            nextGeometryCheckAt = at + GEOMETRY_PROBE_INTERVAL
+            geometry
+        }
+        val verified = locate() ?: return
+        synchronized(this) {
+            if (geometry === probe) geometry = Geometry(source, verified)
+        }
+    }
 
     fun offer(
         source: HpCropLookback.Source,
@@ -48,10 +75,23 @@ internal class OpponentBallLookback(
         overlay: AnchorRegion?,
         copy: (BattleCropBounds) -> IntArray?,
         acquiredFrameSequence: Long? = null,
-    ) = sample(source, at, wallTime, statusBarBottom, overlay, copy, acquiredFrameSequence) {
+    ) = sampleWithGeometry(source, at, wallTime, statusBarBottom, overlay, copy, acquiredFrameSequence) {
         val contract = BattleCropContracts.opponentPokeBalls
         BattleCropResolver.resolveRect(region, source.width, source.height, contract.minimumSize, contract.areaInRegion)
             ?.let { BattleCropBounds(it.left, it.top, it.right, it.bottom) }
+    }
+
+    internal fun sampleWithGeometry(
+        source: HpCropLookback.Source,
+        at: Long,
+        wallTime: Long,
+        statusBarBottom: Int,
+        overlay: AnchorRegion?,
+        copy: (BattleCropBounds) -> IntArray?,
+        acquiredFrameSequence: Long? = null,
+        assignedBounds: () -> BattleCropBounds?,
+    ) = sample(source, at, wallTime, statusBarBottom, overlay, copy, acquiredFrameSequence) {
+        synchronized(this) { geometry?.takeIf { it.source == source }?.bounds } ?: assignedBounds()
     }
 
     internal fun sample(
@@ -137,6 +177,8 @@ internal class OpponentBallLookback(
             sampledAt = null
             sampledSequence = null
             baseline = null
+            geometry = null
+            nextGeometryCheckAt = Long.MIN_VALUE
             check = null
             cuesThrough = Long.MIN_VALUE
             clearHistory()
@@ -217,6 +259,7 @@ internal class OpponentBallLookback(
     private companion object {
         const val MONITOR_INTERVAL = PlayerSwitchBadgeLookback.INTERVAL
         const val CHECK_INTERVAL = 80_000_000L
+        const val GEOMETRY_PROBE_INTERVAL = 250_000_000L
         // At higher source rates use both clocks, leaving draw time inside the
         // 30-frame budget even when a change follows the last idle sample.
         const val MONITOR_FRAME_INTERVAL = 8L

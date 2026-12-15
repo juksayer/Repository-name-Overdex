@@ -10,12 +10,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import java.util.LinkedHashMap
 
-/** One worker, with a small backlog and one ready Replay. A foreground open joins or prioritizes its request. */
+/** One worker with a small backlog and a bounded cache of finished Replays. */
 internal class ReplayPreparationQueue<K>(
     scope: CoroutineScope,
     canPrepare: Flow<Boolean>,
     private val recording: (K) -> String,
+    private val readyCapacity: Int = 2,
     private val prepare: suspend (K, (ReplayPreparationState) -> Unit) -> ReplayPreparationState,
 ) {
     private class Request<K>(val key: K) {
@@ -24,9 +26,20 @@ internal class ReplayPreparationQueue<K>(
 
     private val lock = Any()
     private val pending = MutableStateFlow<List<Request<K>>>(emptyList())
-    private var ready: Request<K>? = null
+    // Evict by access order. Keep the original one-slot behavior when a Replay
+    // alone exceeds the shared article budget; it should still reopen once.
+    private val ready = LinkedHashMap<K, Request<K>>(2, .75f, true)
 
     init {
+        require(readyCapacity in 1..2)
+        scope.launch {
+            canPrepare.collect { allowed ->
+                if (!allowed) synchronized(lock) {
+                    // Don't retain a second model during live recording.
+                    while (ready.size > 1) ready.remove(ready.keys.first())
+                }
+            }
+        }
         scope.launch {
             canPrepare.combine(pending) { allowed, requests -> requests.firstOrNull().takeIf { allowed } }
                 .distinctUntilChanged()
@@ -47,7 +60,13 @@ internal class ReplayPreparationQueue<K>(
                     synchronized(lock) {
                         if (request in pending.value) {
                             request.state.value = result
-                            if (result.playableReplay != null) ready = request
+                            if (result.playableReplay != null) {
+                                ready[request.key] = request
+                                while (ready.size > 1 && (ready.size > readyCapacity ||
+                                            ready.values.sumOf { it.state.value.replay?.archive?.articles?.size ?: 0 } > MAX_READY_ARTICLES)) {
+                                    ready.remove(ready.keys.first())
+                                }
+                            }
                             pending.value = pending.value - request
                         }
                     }
@@ -55,8 +74,14 @@ internal class ReplayPreparationQueue<K>(
         }
     }
 
+    fun cached(key: K): ReplayPreparationState? = synchronized(lock) { ready[key]?.state?.value }
+
+    fun discardCached(key: K, cached: ReplayPreparationState) = synchronized(lock) {
+        if (ready[key]?.state?.value === cached) ready.remove(key)
+    }
+
     fun request(key: K, foreground: Boolean = false): StateFlow<ReplayPreparationState> = synchronized(lock) {
-        ready?.takeIf { it.key == key }?.let { return@synchronized it.state }
+        ready[key]?.let { return@synchronized it.state }
         val current = pending.value
         current.firstOrNull { it.key == key }?.let { existing ->
             if (foreground && current.first() !== existing) pending.value = listOf(existing) + (current - existing)
@@ -67,7 +92,7 @@ internal class ReplayPreparationQueue<K>(
         val recording = recording(key)
         val replaced = current.filter { recording(it.key) == recording }
         replaced.forEach { it.state.value = ReplayPreparationState(superseded = true) }
-        if (ready?.let { recording(it.key) == recording } == true) ready = null
+        ready.keys.removeAll { recording(it) == recording }
         val rest = current - replaced.toSet()
         val ordered = if (foreground) listOf(request) + rest else rest + request
         if (ordered.size > MAX_PENDING) {
@@ -81,5 +106,6 @@ internal class ReplayPreparationQueue<K>(
 
     private companion object {
         const val MAX_PENDING = 4
+        const val MAX_READY_ARTICLES = 20_000
     }
 }

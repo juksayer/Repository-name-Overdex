@@ -19,10 +19,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.overdex.battle.archive.MatchArchivePackageReader
 import com.example.overdex.battle.replay.MatchReplayModel
+import com.example.overdex.battle.replay.ReplayCalibratedVideoClock
 import com.example.overdex.battle.replay.ReplayVideoReview
 import com.example.overdex.data.GameMasterLoader
 import com.example.overdex.model.Move
 import com.example.overdex.model.PokemonType
+import com.example.overdex.ui.screens.observatory.ReplayArenaChoice
 import com.example.overdex.ui.screens.observatory.ReplayBattlefield
 import com.example.overdex.ui.screens.observatory.prepareReplaySpriteArt
 import java.io.File
@@ -36,8 +38,16 @@ import org.junit.Test
 class RecordedPlayerChargeHitDeviceTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun pixelDragonClawShowsGradeThenLivingImpactAndRestoresControls() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    private data class ChargeFixture(
+        val frames: File,
+        val review: ReplayVideoReview,
+        val clock: ReplayCalibratedVideoClock,
+        val model: MatchReplayModel,
+    )
+
+    private fun loadDragonClaw(): ChargeFixture {
         val frames = File(context.cacheDir, "charge-review")
         val original = File(frames, "pixel.zip")
         assumeTrue("The original November 22 Pixel archive is required", original.isFile)
@@ -45,7 +55,6 @@ class RecordedPlayerChargeHitDeviceTest {
             MatchArchivePackageReader.read(it, artifactPolicy = MatchArchivePackageReader.ArtifactPolicy.REFERENCES_ONLY)
         }
         val review = requireNotNull(ReplayVideoReview.read(context.filesDir, archive))
-        val hit = review.playerChargeHits.single()
         val clock = requireNotNull(review.calibratedClock(archive))
         val game = GameMasterLoader(context)
         val species = requireNotNull(game.getPokemon("turtonator"))
@@ -54,6 +63,57 @@ class RecordedPlayerChargeHitDeviceTest {
             Move(move.name, PokemonType.valueOf(move.type.uppercase()), move.power, move.energy, false)
         }
         val model = MatchReplayModel(archive, videoReview = review, chargedMovesBySpeciesName = mapOf(species.speciesName to moves))
+        return ChargeFixture(frames, review, clock, model)
+    }
+
+    @Test fun woodlandDragonClawLandsOnceOnTheLivingRecipientWithoutAShield() {
+        val (frames, review, clock, model) = loadDragonClaw()
+        val hit = review.playerChargeHits.single()
+        val camera = requireNotNull(hit.camera)
+        fun time(pts: Long) = requireNotNull(clock.nativeVideoToArchiveNanos(pts))
+        val cursor = mutableLongStateOf(time(camera.attackerFramedVideoNanos))
+        val art = runBlocking {
+            prepareReplaySpriteArt(context, model.combatantAppearancesForSprites(), model.combatantAlternateFacingsForSprites())
+        }
+        compose.setContent {
+            ReplayBattlefield(model.sceneAt(cursor.longValue), cursor.longValue, context,
+                arena = ReplayArenaChoice.WOODLAND_COURT, preparedArt = art)
+        }
+        val arena = compose.onNodeWithTag("replay-arena-WOODLAND_COURT", useUnmergedTree = true)
+        val player = compose.onNodeWithContentDescription("Turtonator")
+        val recipient = compose.onNodeWithContentDescription("Golbat")
+        val impact = compose.onNodeWithContentDescription("Dragon Claw on opponent")
+        val shield = compose.onNodeWithContentDescription("Opponent Protect Shield")
+        fun seek(pts: Long) {
+            compose.runOnIdle { cursor.longValue = time(pts) }
+        }
+        seek(requireNotNull(hit.gradeOnVideoNanos))
+        arena.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "PREPARATION"))
+        player.assertIsDisplayed()
+        recipient.assertDoesNotExist()
+        seek(hit.effectContactVideoNanos)
+        arena.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "IMPACT"))
+        recipient.assertIsDisplayed()
+        player.assertDoesNotExist()
+        shield.assertDoesNotExist()
+        impact.assertIsDisplayed()
+        val scene = model.sceneAt(cursor.longValue)
+        assertTrue(requireNotNull(scene.reviewedOpponentChargeHp).filledFraction!! > 0f)
+        assertTrue(scene.opponent?.isFainted == false)
+        val bounds = recipient.fetchSemanticsNode().boundsInRoot
+        File(frames, "woodland-unshielded-impact.png").outputStream().use {
+            compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        seek(camera.wideVideoNanos + 1)
+        arena.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "WIDE"))
+        seek(hit.effectContactVideoNanos)
+        assertEquals(bounds, recipient.fetchSemanticsNode().boundsInRoot)
+        impact.assertIsDisplayed()
+    }
+
+    @Test fun pixelDragonClawShowsGradeThenLivingImpactAndRestoresControls() {
+        val (frames, review, clock, model) = loadDragonClaw()
+        val hit = review.playerChargeHits.single()
         val cursor = mutableLongStateOf(requireNotNull(clock.nativeVideoToArchiveNanos(requireNotNull(hit.controlsBeforeVideoNanos))))
         val art = runBlocking {
             prepareReplaySpriteArt(context, model.combatantAppearancesForSprites(), model.combatantAlternateFacingsForSprites())

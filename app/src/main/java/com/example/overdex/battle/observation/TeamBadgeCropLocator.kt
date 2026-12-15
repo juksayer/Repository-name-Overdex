@@ -13,24 +13,29 @@ import kotlin.math.abs
  * shapes. This is capture geometry only and never writes a calibration profile.
  */
 internal object TeamBadgeCropLocator {
-    fun locate(region: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion {
+    fun locate(region: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion =
+        verifiedRegion(region, calibration, frame) ?: region.regionIn(calibration)
+
+    internal fun verifiedRegion(
+        region: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame,
+    ): AnchorRegion? {
         val assigned = region.regionIn(calibration)
         val name = when (region) {
             BattleRegionId.PLAYER_TEAM_INFO, BattleRegionId.PLAYER_POKE_BALLS, BattleRegionId.PLAYER_SHIELDS ->
                 calibration.playerSpeciesNameRegion
             BattleRegionId.OPPONENT_TEAM_INFO, BattleRegionId.OPPONENT_POKE_BALLS, BattleRegionId.OPPONENT_SHIELDS ->
                 calibration.opponentSpeciesNameRegion
-            else -> return assigned
+            else -> return null
         }
         if (frame.canObserve(assigned) && containsExpectedShape(region, assigned, frame)) return assigned
         val located = SpeciesBadgeTextLocator.locate(frame.bitmap, name,
             listOfNotNull(frame.overlayRegion, frame.retainedBadgeRegion), frame.statusBarBottomPx)
         val offset = located.y - name.y
         if (abs(offset) * frame.bitmap.height < 1f ||
-            !SpeciesCaptureVisibility.canRead(located, frame.overlayRegion) || !frame.canObserve(located)) return assigned
+            !SpeciesCaptureVisibility.canRead(located, frame.overlayRegion) || !frame.canObserve(located)) return null
         val translated = assigned.copy(y = assigned.y + offset)
-        if (translated.y < 0f || translated.y + translated.height > 1f || !frame.canObserve(translated)) return assigned
-        return if (containsExpectedShape(region, translated, frame)) translated else assigned
+        if (translated.y < 0f || translated.y + translated.height > 1f || !frame.canObserve(translated)) return null
+        return if (containsExpectedShape(region, translated, frame)) translated else null
     }
 
     /** Check the actual name row and the resource row beneath it, including after a vertical relocation. */

@@ -13,7 +13,11 @@ internal data class CryWaveformFit(
  * reference pool; no full-library fallback. Correlation is a measurement, not faint/side evidence.
  * Single-worker use only. One transform size per reference is cached, bounded by MAX_REFERENCES.
  */
-internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
+internal class CryWaveformMatcher(
+    references: List<CryWaveformReference>,
+    private val packedRealCorrelation: Boolean,
+) {
+    constructor(references: List<CryWaveformReference>) : this(references, false)
     private data class Spectrum(val real: DoubleArray, val imaginary: DoubleArray)
     private class Prepared(val reference: CryWaveformReference, val samples: DoubleArray, val energy: Double) {
         var spectrum: Spectrum? = null
@@ -29,6 +33,7 @@ internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
         val squares: DoubleArray
         val productR: DoubleArray
         val productI: DoubleArray
+        val packed by lazy(LazyThreadSafetyMode.NONE) { PackedProduct(spectrumSize) }
 
         init {
             require(length <= MAX_QUERY_SAMPLES)
@@ -50,6 +55,40 @@ internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
             productI = DoubleArray(size)
         }
     }
+    private class PackedRotation(size: Int) {
+        val cosine = DoubleArray(size / 2) { cos(2 * PI * it / size) }
+        val sine = DoubleArray(size / 2) { sin(2 * PI * it / size) }
+    }
+
+    class PackedProduct(size: Int) {
+        private val half = size / 2
+        private val rotation = packedRotations[Integer.numberOfTrailingZeros(size)].value
+        private val even = DoubleArray(half)
+        private val odd = DoubleArray(half)
+
+        fun invert(queryR: DoubleArray, queryI: DoubleArray, refR: DoubleArray, refI: DoubleArray) {
+            // Both signals are real. Pack the even and odd correlation samples into the real
+            // and imaginary channels of one half-size inverse instead of computing an unused
+            // imaginary output for every sample. Preserve the original circular indexing.
+            val sine = rotation.sine
+            val cosine = rotation.cosine
+            for (k in 0 until half) {
+                val j = k + half
+                val lowR = queryR[k] * refR[k] - queryI[k] * refI[k]
+                val lowI = queryR[k] * refI[k] + queryI[k] * refR[k]
+                val highR = queryR[j] * refR[j] - queryI[j] * refI[j]
+                val highI = queryR[j] * refI[j] + queryI[j] * refR[j]
+                val diffR = lowR - highR
+                val diffI = lowI - highI
+                even[k] = (lowR + highR - (diffR * sine[k] + diffI * cosine[k])) * .5
+                odd[k] = (lowI + highI + (diffR * cosine[k] - diffI * sine[k])) * .5
+            }
+            transform(even, odd, inverse = true)
+        }
+
+        operator fun get(i: Int): Double = if (i and 1 == 0) even[i shr 1] else odd[i shr 1]
+    }
+
     init { require(references.size <= MAX_REFERENCES) }
     private val prepared = references.distinctBy { it.speciesId to it.sha256 }.mapNotNull { ref ->
         val mono = StatChangeSoundMatcher.mono8k(ref.audio)
@@ -87,19 +126,42 @@ internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
                 transform(r, im, inverse = false)
                 Spectrum(r, im).also { ref.spectrum = it }
             }
-            for (i in 0 until size) {
-                productR[i] = real[i] * spectrum.real[i] - imaginary[i] * spectrum.imaginary[i]
-                productI[i] = real[i] * spectrum.imaginary[i] + imaginary[i] * spectrum.real[i]
+            fun invertFull() {
+                for (i in 0 until size) {
+                    productR[i] = real[i] * spectrum.real[i] - imaginary[i] * spectrum.imaginary[i]
+                    productI[i] = real[i] * spectrum.imaginary[i] + imaginary[i] * spectrum.real[i]
+                }
+                transform(productR, productI, inverse = true)
             }
-            transform(productR, productI, inverse = true)
+            val packed = if (packedRealCorrelation) query.packed else null
+            if (packed == null) invertFull() else packed.invert(real, imaginary, spectrum.real, spectrum.imaginary)
             var best = 0.0
+            var second = 0.0
             var offset = 0
-            for (i in 0..query.length - n) {
-                val sum = sums[i + n] - sums[i]
-                val variance = (squares[i + n] - squares[i] - sum * sum / n).coerceAtLeast(0.0)
-                if (variance <= 0.0) continue
-                val correlation = (abs(productR[i + n - 1]) / sqrt(variance * ref.energy)).coerceIn(0.0, 1.0)
-                if (correlation > best) { best = correlation; offset = i }
+            fun scan(usePacked: Boolean) {
+                for (i in 0..query.length - n) {
+                    val sum = sums[i + n] - sums[i]
+                    val variance = (squares[i + n] - squares[i] - sum * sum / n).coerceAtLeast(0.0)
+                    if (variance <= 0.0) continue
+                    val index = i + n - 1
+                    val value = if (usePacked && packed != null) packed[index] else productR[index]
+                    val correlation = (abs(value) / sqrt(variance * ref.energy)).coerceIn(0.0, 1.0)
+                    if (correlation > best) {
+                        if (usePacked) second = best
+                        best = correlation
+                        offset = i
+                    } else if (usePacked && correlation > second) second = correlation
+                }
+            }
+            scan(packed != null)
+            if (packed != null && best > 0.0 && best - second <= NEAR_TIED_OFFSET) {
+                // Different FFT arithmetic can move the last few bits. Let the existing
+                // full inverse decide coincident peaks using the original tie behavior.
+                invertFull()
+                best = 0.0
+                second = 0.0
+                offset = 0
+                scan(false)
             }
             CryWaveformFit(ref.reference.speciesId, ref.reference.sha256, best.toFloat(),
                 offset.toLong() * 1_000_000_000L / RATE, n.toLong() * 1_000_000_000L / RATE)
@@ -110,6 +172,11 @@ internal class CryWaveformMatcher(references: List<CryWaveformReference>) {
         const val RATE = 8_000
         const val MAX_QUERY_SAMPLES = RATE * 4
         const val MAX_REFERENCES = 32
+        private const val NEAR_TIED_OFFSET = 1e-9
+        // At most one immutable rotation table per bounded, power-of-two query size.
+        private val packedRotations = Array(33 - Integer.numberOfLeadingZeros(MAX_QUERY_SAMPLES - 1)) { i ->
+            lazy { PackedRotation(1 shl i) }
+        }
         private const val MIN_REFERENCE_SAMPLES = RATE / 10
 
         /** In-place radix-two FFT; inverse includes normalization. */

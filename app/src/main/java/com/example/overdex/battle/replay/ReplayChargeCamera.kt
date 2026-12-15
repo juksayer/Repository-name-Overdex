@@ -16,6 +16,7 @@ data class ReplayChargeCameraWindow internal constructor(
     private val reviewedPlayerFront: LongRange? = null,
     private val reviewedWindupZoom: LongRange? = null,
     private val directToRecipient: Boolean = false,
+    internal val releaseAtNanos: Long = panAtNanos,
 ) {
     internal val playerFrontFrames: LongRange =
         reviewedPlayerFront ?: when {
@@ -77,7 +78,7 @@ data class ReplayChargeCameraWindow internal constructor(
             val pan = release + minOf((contact - release) / 3, 260_000_000L)
             val attackFrame = if (start == release) release + (pan - release) / 2 else minOf(start + 500_000_000L, release)
             return ReplayChargeCameraWindow(start, attackFrame, pan, contact,
-                contact + (clear - contact) / 2, clear, side)
+                contact + (clear - contact) / 2, clear, side, releaseAtNanos = release)
         }
     }
 }

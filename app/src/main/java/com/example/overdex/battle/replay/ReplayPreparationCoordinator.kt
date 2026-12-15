@@ -1,5 +1,6 @@
 package com.example.overdex.battle.replay
 
+import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -24,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.FileNotFoundException
 
 /** Shares preparation for immutable generations of app-owned archives. */
@@ -33,6 +35,7 @@ class ReplayPreparationCoordinator internal constructor(
     canPrepare: Flow<Boolean>,
     findPokemon: suspend (String) -> Pokemon?,
     speciesNames: suspend () -> Set<String>,
+    beforeReplacementReview: (suspend () -> Unit)? = null,
 ) {
     private data class Revision(val uri: Uri, val device: Long, val inode: Long, val size: Long, val modified: Long, val nanos: Long)
 
@@ -41,7 +44,10 @@ class ReplayPreparationCoordinator internal constructor(
     private val saves = MutableStateFlow(0L)
     private val scheduling = Mutex()
     private val captureAllowsPreparation = canPrepare.stateIn(scope, SharingStarted.Eagerly, false)
-    private val queue = ReplayPreparationQueue<Revision>(scope, captureAllowsPreparation, { it.uri.toString() }) { revision, update ->
+    private val queue = ReplayPreparationQueue<Revision>(
+        scope, captureAllowsPreparation, { it.uri.toString() },
+        readyCapacity = if (context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == false) 2 else 1,
+    ) { revision, update ->
         fun superseded() = ReplayPreparationState(superseded = true)
         withContext(Dispatchers.IO) {
             val descriptor = context.contentResolver.openFileDescriptor(revision.uri, "r")
@@ -55,10 +61,12 @@ class ReplayPreparationCoordinator internal constructor(
                     ParcelFileDescriptor.AutoCloseInputStream(ParcelFileDescriptor.dup(descriptor.fileDescriptor))
                 }
                 val archive = MatchArchivePackageReader.read(openRevision())
+                val inputs = readyInputs(archive.matchId)
                 val prepared = prepareReplay(context, archive, revision.uri,
                     ReplayReferenceLookup.fromRepository(findPokemon, speciesNames), update,
-                    openSavedRevision = openRevision)
-                if (revision != revisionOf(revision.uri)) superseded() else prepared
+                    openSavedRevision = openRevision, beforeReplacementReview = beforeReplacementReview)
+                if (revision != revisionOf(revision.uri)) superseded()
+                else prepared.copy(readyInputs = inputs?.takeIf { it == readyInputs(archive.matchId) })
             }
         }
     }
@@ -96,7 +104,43 @@ class ReplayPreparationCoordinator internal constructor(
     }
 
     private suspend fun request(uri: Uri, foreground: Boolean): Pair<Revision, StateFlow<ReplayPreparationState>>? =
-        scheduling.withLock { revisionOf(uri)?.let { it to queue.request(it, foreground) } }
+        scheduling.withLock {
+            val revision = revisionOf(uri) ?: return@withLock null
+            queue.cached(revision)?.let { cached ->
+                val matchId = cached.playableReplay?.archive?.matchId
+                if (cached.readyInputs == null || matchId == null ||
+                    cached.readyInputs != withContext(Dispatchers.IO) { readyInputs(matchId) }) {
+                    queue.discardCached(revision, cached)
+                }
+            }
+            revision to queue.request(revision, foreground)
+        }
+
+    private fun readyInputs(matchId: String): List<String>? = try {
+        val root = context.filesDir
+        val video = File(root, "replay_video_reviews")
+        val files = buildList {
+            // Full frames are content-addressed, immutable files; changes to membership
+            // (including eviction of old frames) change the directory's revision.
+            add(File(root, "artifacts/frames/sha256"))
+            if (runCatching { java.util.UUID.fromString(matchId).toString() == matchId }.getOrDefault(false)) {
+                add(File(video, "$matchId.json"))
+                add(File(video, "$matchId.mp4"))
+            }
+        }
+        files.map { file ->
+            try {
+                val s = Os.stat(file.path)
+                "${s.st_dev}:${s.st_ino}:${s.st_size}:${s.st_mtim.tv_sec}:${s.st_mtim.tv_nsec}:${s.st_ctim.tv_sec}:${s.st_ctim.tv_nsec}"
+            } catch (e: ErrnoException) {
+                if (e.errno == OsConstants.ENOENT) "absent" else throw e
+            }
+        }
+    } catch (_: ErrnoException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
 
     private suspend fun revisionOf(uri: Uri): Revision? = withContext(Dispatchers.IO) {
         if (!owns(uri)) return@withContext null

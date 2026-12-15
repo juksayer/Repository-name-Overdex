@@ -169,6 +169,10 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.example.overdex.battle.replay.ReplayExcerptStore
 import com.example.overdex.battle.replay.ReplayWindow
 
+// Hold the fixed pre-pan viewpoint while validating event and damage parity.
+// Keep reviewed camera evidence in the model without using it to move the stage.
+private const val REPLAY_CHARGE_CAMERA_MOTION = false
+
 enum class ReplayEntryPoint { Playback, Events, Legend }
 
 /** A clean CRT battle stage. Replay transport and diagnostics live in the ODX-Fi LCD. */
@@ -1439,15 +1443,43 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val fieldHeight = maxHeight
                 // Shared centers for fighter slots, ground marks, and attack endpoints.
                 val viewport = arena?.let { ReplayArenaViewport(maxWidth.value, maxHeight.value, it) }
-                val neutralHalfWidth = viewport?.let { -it.playerX.dp } ?: maxWidth * .18f
-                val cameraWindow = scene.chargeCamera
+                val woodland = if (arena == ReplayArenaChoice.WOODLAND_COURT)
+                    ReplayWoodlandCourt.shotAt(cursor, scene.chargeCamera) else null
+                val woodlandCharge = woodland?.movingCharge == true
+                val woods = woodland?.let { WoodlandProjection(it.camera, fieldWidth.value, fieldHeight.value) }
+                val woodsWide = woods?.let { WoodlandProjection(ReplayWoodlandCourt.wide, it.width, it.height) }
+                val nearMark = ReplayWoodlandCourt.playerMark
+                val farMark = ReplayWoodlandCourt.opponentMark
+                val woodlandPlayer = woods?.project(nearMark)
+                val woodlandOpponent = woods?.project(farMark)
+                val widePlayer = woodsWide?.project(nearMark)
+                val wideOpponent = woodsWide?.project(farMark)
+                fun withinWoodlandView(point: WoodlandScreenPoint?): Boolean = woods == null ||
+                    (point != null && point.x in -.08f * woods.width..1.08f * woods.width &&
+                        point.y in 0f..1.14f * woods.height)
+                val woodlandPlayerVisible = withinWoodlandView(woodlandPlayer)
+                val woodlandOpponentVisible = withinWoodlandView(woodlandOpponent)
+                // Offscreen anchors still give an independently supported projectile a direction.
+                fun woodsX(point: WoodlandScreenPoint?, edge: Float): Dp? = woods?.let {
+                    ((point?.x ?: it.width * edge) - it.width / 2f).coerceIn(-it.width, it.width).dp
+                }
+                fun woodsGround(point: WoodlandScreenPoint?): Dp? = woods?.let {
+                    ((point?.y ?: it.height * .79f) - it.height / 2f).coerceIn(-it.height, it.height).dp
+                }
+                fun woodsSize(base: Dp, current: WoodlandScreenPoint?, wide: WoodlandScreenPoint?): Dp =
+                    if (current == null || wide == null) base else
+                        (base * (current.unit / wide.unit)).coerceIn(base * .67f, fieldWidth * .92f)
+                val neutralHalfWidth = woodsX(widePlayer, 0f)?.let { -it }
+                    ?: viewport?.let { -it.playerX.dp } ?: maxWidth * .18f
+                val cameraWindow = scene.chargeCamera.takeIf { REPLAY_CHARGE_CAMERA_MOTION && woodland == null }
                 val shoulder = cameraWindow?.shoulderAmountAt(cursor)?.takeIf {
                     it > 0f && scene.player != null && scene.opponent != null &&
                         scene.playerBodyInFrame && scene.opponentBodyInFrame
                 }?.let {
                     ReplayShoulderStaging(fieldWidth.value, fieldHeight.value, it)
                 }
-                val travelHalfWidth = shoulder?.playerX(-neutralHalfWidth.value)?.let { -it.dp } ?: neutralHalfWidth
+                val travelHalfWidth = woodsX(woodlandPlayer, -.09f)?.let { -it }
+                    ?: shoulder?.playerX(-neutralHalfWidth.value)?.let { -it.dp } ?: neutralHalfWidth
                 val replacement = scene.reviewedOpponentReplacement
                 val arrival = replacement?.arrivalPose
                 val framing = scene.reviewedReplacementFraming
@@ -1456,8 +1488,9 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val incomingLanding = replacement?.landing?.takeIf {
                     (scene.opponentSwitchArtwork?.pose?.spriteOpacity ?: 0f) > 0f
                 }
-                val neutralOpponentX = viewport?.opponentX?.dp ?: neutralHalfWidth
-                val shoulderOpponentX = shoulder?.opponentX(neutralOpponentX.value)?.dp ?: neutralOpponentX
+                val neutralOpponentX = woodsX(wideOpponent, 1f) ?: viewport?.opponentX?.dp ?: neutralHalfWidth
+                val shoulderOpponentX = woodsX(woodlandOpponent, 1.09f)
+                    ?: shoulder?.opponentX(neutralOpponentX.value)?.dp ?: neutralOpponentX
                 val opponentX = framedBody?.let { body ->
                     val sourceX = fieldWidth * (body.centerX - .5f)
                     val neutralX = framing?.opponentNeutralBody?.centerX ?: body.centerX
@@ -1469,8 +1502,9 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val opponentSlotInset = maxWidth / 4 - opponentX
                 val spriteSize = minOf(149.5.dp, maxWidth * .40f)
                 val neutralPlayerSpriteSize = spriteSize * 1.27f
-                val playerSpriteSize = shoulder?.playerSize(neutralPlayerSpriteSize.value)?.dp ?: neutralPlayerSpriteSize
-                val opponentSpriteSize = spriteSize * (.90f * .925f)
+                val playerSpriteSize = shoulder?.playerSize(neutralPlayerSpriteSize.value)?.dp
+                    ?: woodsSize(neutralPlayerSpriteSize, woodlandPlayer, widePlayer)
+                val opponentSpriteSize = woodsSize(spriteSize * (.90f * .925f), woodlandOpponent, wideOpponent)
                 val healthBarWidth = maxWidth * .33f
                 fun ordinaryBar(x: Dp, player: Boolean) = ReplayReviewedHpPlacement(
                     centerX = .5f + x.value / fieldWidth.value,
@@ -1493,29 +1527,38 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         placement.height * (1f + (authoredNeutral.height / recordedNeutral.height - 1f) * amount),
                     )
                 }
-                val shieldSize = replayProtectShieldSize(spriteSize, maxHeight)
+                val shieldSize = if (woodlandCharge) {
+                    minOf(replayProtectShieldSize(opponentSpriteSize, maxHeight), fieldWidth * .73f)
+                } else replayProtectShieldSize(spriteSize, maxHeight)
                 val playerArtworkCombatant = scene.playerArtworkCombatant
                 val playerArtworkMatchesState = scene.playerArtworkMatchesState
                 val opponentArtworkCombatant = scene.opponentArtworkCombatant
                 val opponentArtworkMatchesState = scene.opponentArtworkMatchesState
                 val fastMoveBodyActions = scene.fastMoveBodyActions
                 val reviewedPlayerHitHp = scene.reviewedFastMoveHp["PLAYER"].takeIf { scene.player?.isFainted == false }
-                val playerHp = (reviewedPlayerHitHp ?: scene.reviewedPlayerChargeHp ?: scene.playerHp).takeIf { playerArtworkMatchesState && scene.playerSendInPose == null &&
-                    (scene.reviewedPlayerHpInFrame ?: (!scene.reviewedPlayerChargeActive || scene.playerBodyInFrame)) }
-                val playerHpPlacement = scene.reviewedPlayerHpPlacement?.let {
+                val playerHp = (reviewedPlayerHitHp ?: scene.reviewedPlayerChargeHp ?: scene.playerHp).takeIf {
+                    playerArtworkMatchesState && scene.playerSendInPose == null && woodlandPlayerVisible &&
+                        woodland?.phase != WoodlandShotPhase.PREPARATION &&
+                        (scene.reviewedPlayerHpInFrame ?: (!scene.reviewedPlayerChargeActive || scene.playerBodyInFrame))
+                }
+                val sourcePlayerHpPlacement = scene.reviewedPlayerHpPlacement?.let {
                     alignedBar(it, scene.reviewedFastMoveHpNeutral["PLAYER"], ordinaryBar(-travelHalfWidth, true), 1f)
                 } ?: replacement?.playerHpPlacement?.let {
                     alignedBar(it, replacement.playerHpNeutralPlacement, ordinaryBar(-travelHalfWidth, true))
                 }
-                val opponentHpPlacement = scene.reviewedOpponentHpPlacement?.let {
+                val sourceOpponentHpPlacement = scene.reviewedOpponentHpPlacement?.let {
                     alignedBar(it, scene.reviewedFastMoveHpNeutral["OPPONENT"], ordinaryBar(neutralOpponentX, false), 1f)
                 }
                 val reviewedOpponentHitHp = scene.reviewedFastMoveHp["OPPONENT"].takeIf { scene.opponent?.isFainted == false }
                 val opponentHp = (reviewedOpponentHitHp ?: scene.reviewedOpponentChargeHp ?: scene.opponentHp).takeIf {
-                    replacement == null && opponentArtworkMatchesState && (scene.reviewedOpponentHpInFrame
+                    replacement == null && opponentArtworkMatchesState && woodlandOpponentVisible && (scene.reviewedOpponentHpInFrame
                         ?: (!scene.reviewedPlayerChargeActive || scene.opponentBodyInFrame))
                 }
-                val playerDrawsBack = !scene.playerFacesCamera
+                val playerDrawsBack = if (woodland != null) {
+                    val eye = woodland.camera.eye
+                    (eye.x - nearMark.x) * (farMark.x - nearMark.x) +
+                        (eye.z - nearMark.z) * (farMark.z - nearMark.z) <= 0f
+                } else cameraWindow == null || !scene.playerFacesCamera
                 val playerPreparedArt = playerArtworkCombatant.spriteArtKey(back = playerDrawsBack)?.let(preparedArt::get)
                 val opponentPreparedArt = opponentArtworkCombatant.spriteArtKey(back = false)?.let(preparedArt::get)
                 val reviewedNearBody = scene.reviewedStalledPlayerBody?.takeIf { scene.playerBodyInFrame }
@@ -1558,9 +1601,11 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 val neutralPlayerCenterY = viewport?.let {
                     it.playerGroundY.dp - neutralPlayerSpriteSize * (playerBaseBottom - .5f)
                 } ?: 24.dp
-                val playerCenterY = shoulder?.playerCenterY(neutralPlayerCenterY.value, playerSpriteSize.value,
+                val playerCenterY = woodsGround(woodlandPlayer)?.let { it - playerSpriteSize * (playerBaseBottom - .5f) }
+                    ?: shoulder?.playerCenterY(neutralPlayerCenterY.value, playerSpriteSize.value,
                     playerArt?.top ?: .15f, playerArt?.bottom ?: .87f)?.dp ?: neutralPlayerCenterY
-                val playerActionY = shoulder?.playerActionY(neutralPlayerCenterY.value)?.dp ?: neutralPlayerCenterY
+                val playerActionY = if (woodland != null) playerCenterY
+                    else shoulder?.playerActionY(neutralPlayerCenterY.value)?.dp ?: neutralPlayerCenterY
                 val opponentFootOffset = opponentSpriteSize * ((opponentArt?.bottom ?: .87f) - .5f)
                 val neutralOpponentCenterY = viewport?.let { it.opponentGroundY.dp - opponentFootOffset } ?: 0.dp
                 val opponentCenterY = framedBody?.let { body ->
@@ -1572,8 +1617,21 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                     sourceY + (neutralOpponentCenterY - fieldHeight * (it.neutralCenterY - .5f) +
                         opponentFootOffset) * it.neutralAlignment
                 } ?: incomingLanding?.let { fieldHeight * (it.centerY - .5f) - opponentFootOffset }
+                    ?: woodsGround(woodlandOpponent)?.let { it - opponentFootOffset }
                     ?: shoulder?.opponentY(neutralOpponentCenterY.value)?.dp ?: neutralOpponentCenterY
                 val opponentGround = opponentCenterY + opponentFootOffset
+                fun woodlandRail(x: Dp, head: Dp): ReplayReviewedHpPlacement {
+                    val minY = fieldHeight * -.5f + 47.dp
+                    val maxY = (fieldHeight * .5f - 18.dp).coerceAtLeast(minY)
+                    val y = (head - 13.dp).coerceIn(minY, maxY)
+                    return ordinaryBar(x, false).copy(centerY = .5f + y.value / fieldHeight.value)
+                }
+                val playerHpPlacement = if (woodland != null && (woodlandCharge || sourcePlayerHpPlacement == null))
+                    woodlandRail(-playerDistance, playerCenterY + playerFootCorrection +
+                        playerSpriteSize * ((playerArt?.top ?: .15f) - .5f)) else sourcePlayerHpPlacement
+                val opponentHpPlacement = if (woodland != null && (woodlandCharge || sourceOpponentHpPlacement == null))
+                    woodlandRail(opponentX, opponentCenterY + opponentSpriteSize * ((opponentArt?.top ?: .15f) - .5f))
+                    else sourceOpponentHpPlacement
                 val playerBaselinePixels = if (viewport == null && shoulder == null) 25f else 0f
                 val opponentDrawnSize = opponentSpriteSize * (framedBody?.scale ?: arrival?.renderScale ?: 1f)
                 val opponentForwardX = opponentX + opponentDrawnSize *
@@ -1583,6 +1641,11 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                     // can float above short, wide art.
                     (art.bottom - art.top) * .55f
                 } ?: .49f)
+                val woodlandShieldLanding = if (woodlandCharge) {
+                    val limit = ((fieldWidth - shieldSize) / 2 - 2.dp).coerceAtLeast(0.dp)
+                    val x = shieldCenterX(false, travelHalfWidth, playerSpriteSize, opponentForwardX)
+                    DpOffset(x.coerceIn(-limit, limit), opponentForwardY)
+                } else null
                 val reviewedOpponentPose = framedBody?.let { body -> ReplaySendInPose(spriteOpacity = 1f, spriteScale = body.scale) }
                     ?: scene.opponentSwitchArtwork?.pose
                 val entryLight = scene.opponentSendInMaterialization
@@ -1628,12 +1691,14 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         scaleY = scaleX
                         translationX = -size.width * amount * .025f
                     }
-                    if (arena != null) ReplayArenaBackdrop(arena, scenery)
+                    if (woodland != null) ReplayWoodlandCourtBackdrop(woodland, scenery)
+                    else if (arena != null) ReplayArenaBackdrop(arena, scenery)
                     else ReplayArenaGround(scenery, fieldWidth, fieldHeight, neutralHalfWidth,
                         neutralPlayerSpriteSize, opponentSpriteSize)
                     val opponentLight = scene.opponentSendInMaterialization
                     val playerLight = scene.playerSendInMaterialization
-                    val playerGround = viewport?.playerGroundY?.dp ?: (24.dp + playerSpriteSize * .37f)
+                    val playerGround = woodsGround(woodlandPlayer) ?: viewport?.playerGroundY?.dp
+                        ?: (24.dp + playerSpriteSize * .37f)
                     opponentLight?.takeUnless { replacement != null || it.phase == ReplaySendInMaterializationPhase.FEET_BLOOM }?.let {
                         ReplaySendInLight(it, false, opponentX, opponentGround, opponentSpriteSize)
                     }
@@ -1670,7 +1735,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             sendInPose = reviewedOpponentPose,
                             reviewedFastMoveBodyProgress = scene.reviewedFastMoveBodyProgress["OPPONENT"].takeIf { opponentArtworkMatchesState },
                             preparedArt = opponentPreparedArt,
-                            drawBody = scene.opponentBodyInFrame && framing?.hideOpponentBody != true,
+                            drawBody = scene.opponentBodyInFrame && woodlandOpponentVisible && framing?.hideOpponentBody != true,
                             blockedCalloutGap = (fieldHeight * .004f).takeIf { "OPPONENT" in scene.blockedCalloutSides },
                         )
                     }
@@ -1693,7 +1758,8 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         scene.reviewedReceivingSlashProgress?.let { ReviewedReceivingSlash(it, camera) }
                         scene.protectShield?.takeIf {
                             it !== closePlayerShield &&
-                                (it.defendingSide == "PLAYER" || (it.reviewedBounds == null && opponentArtworkMatchesState))
+                                (it.defendingSide == "PLAYER" || ((it.reviewedBounds == null || woodlandCharge) &&
+                                    opponentArtworkMatchesState && woodlandOpponentVisible))
                         }?.let { shield ->
                             val playerDefends = shield.defendingSide == "PLAYER"
                             val placement = playerShieldPlacement.takeIf { playerDefends }
@@ -1701,8 +1767,10 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                                 ReviewedPlayerShield(shield, placement, fieldWidth, fieldHeight,
                                     Modifier.align(AbsoluteAlignment.TopLeft).zIndex(1f))
                             } else {
-                                val x = shieldCenterX(playerDefends, travelHalfWidth, playerSpriteSize, opponentForwardX)
-                                ProtectShieldGraphic(shield, Modifier.align(Alignment.Center)
+                                val x = woodlandShieldLanding?.x?.takeUnless { playerDefends }
+                                    ?: shieldCenterX(playerDefends, travelHalfWidth, playerSpriteSize, opponentForwardX)
+                                val visibleShield = if (woodlandCharge && !playerDefends) shield.copy(reviewedBounds = null) else shield
+                                ProtectShieldGraphic(visibleShield, Modifier.align(Alignment.Center)
                                     .zIndex(if (playerDefends) 1f else 0f)
                                     .offset(x, if (playerDefends) playerActionY else opponentForwardY)
                                     .graphicsLayer {
@@ -1747,7 +1815,8 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             ChargedMoveReplayIndicator(visible, travelHalfWidth, playerSpriteSize,
                                 opponentForwardX, opponentForwardY, Modifier.align(Alignment.Center),
                                 playerCenterY = playerActionY, playerBaselinePixels = playerBaselinePixels,
-                                reviewedShieldLanding = reviewedShieldCenter.takeIf { visible.side == "OPPONENT" && visible.hitsProtectShield })
+                                reviewedShieldLanding = if (!visible.hitsProtectShield) null
+                                    else if (visible.side == "PLAYER") woodlandShieldLanding else reviewedShieldCenter)
                         }
                     }
                     Row(
@@ -1776,7 +1845,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             preparedArt = playerPreparedArt,
                             drawBackSprite = playerDrawsBack,
                             footCorrection = playerFootCorrection,
-                            drawBody = scene.playerBodyInFrame && reviewedNearArt == null,
+                            drawBody = scene.playerBodyInFrame && woodlandPlayerVisible && reviewedNearArt == null,
                             blockedCalloutGap = (fieldHeight * .004f).takeIf { "PLAYER" in scene.blockedCalloutSides },
                         )
                         Box(Modifier.weight(1f))
@@ -1847,9 +1916,16 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                     }
                 }
                 scene.reviewedShieldedOrb?.let { orb ->
-                    ReviewedShadowOrb(orb, fieldWidth, fieldHeight, Modifier.align(AbsoluteAlignment.TopLeft))
+                    val projected = woodlandShieldLanding?.let { landing ->
+                        val action = scene.chargedMoveActions.firstOrNull { it.side == "PLAYER" && it.hitsProtectShield }
+                        val flight = action?.let { ReplayChargePose.at(it, true).projectileProgress } ?: 1f
+                        val x = (-travelHalfWidth + playerSpriteSize * .28f) * (1f - flight) + landing.x * flight
+                        val y = (playerActionY - playerSpriteSize * .12f) * (1f - flight) + landing.y * flight
+                        orb.copy(centerX = .5f + x.value / fieldWidth.value, centerY = .5f + y.value / fieldHeight.value)
+                    } ?: orb
+                    ReviewedShadowOrb(projected, fieldWidth, fieldHeight, Modifier.align(AbsoluteAlignment.TopLeft))
                 }
-                scene.protectShield?.takeIf { it.defendingSide == "OPPONENT" }?.let { shield ->
+                scene.protectShield?.takeIf { it.defendingSide == "OPPONENT" && !woodlandCharge }?.let { shield ->
                     shield.reviewedBounds?.takeIf { opponentArtworkMatchesState }?.let { bounds ->
                         val width = fieldWidth * bounds.width
                         val height = fieldHeight * bounds.height
@@ -1940,7 +2016,11 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             }
                             Text(timer.secondsRemaining?.toString() ?: "…", color = Color.White, fontSize = 24.sp)
                         }
-                        timer.reason?.let { Text(it, color = Color.White, fontSize = 10.sp) }
+                        timer.reason?.let { reason ->
+                        val caption = if (reason == "CHOOSE POKÉMON") "SWITCH IN A NEW POKÉMON" else reason
+                        Text(caption, Modifier.widthIn(max = 100.dp), color = Color.White,
+                            fontSize = 10.sp, textAlign = TextAlign.Center)
+                    }
                     }
                 }
                 scene.qteMilestone?.let { milestone ->
@@ -1965,7 +2045,9 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                             (("PLAYER" in scene.blockedCalloutSides && playerHp != null) ||
                                 ("OPPONENT" in scene.blockedCalloutSides && opponentHp != null)))
                 }
-                val reviewedCaption = charge.takeIf { scene.reviewedShieldedPresentation || scene.reviewedIncomingHitPresentation }
+                val reviewedCaption = charge.takeIf {
+                    woodlandCharge || scene.reviewedShieldedPresentation || scene.reviewedIncomingHitPresentation
+                }
                 reviewedCaption?.let { caption ->
                     Text(caption, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,

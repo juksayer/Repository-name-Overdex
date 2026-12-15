@@ -864,6 +864,20 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             statusBarBottomPx = statusBarBottom,
                         ))
                     }
+                    if (opponentBadgePresent && opponentBalls != null && hpSource != null &&
+                        visualStreamId == streamId &&
+                        fieldViewModel.droidballSession.value === captureSession &&
+                        hpMatch.observationAttemptStartedAtNanos == hpSource.attempt &&
+                        captureSession.hasCompletedMatch == false &&
+                        hpMatch.opponentBallLookback === opponentBalls) {
+                        opponentBalls.refreshGeometry(hpSource, receivedAtNanos) {
+                            val contract = BattleCropContracts.opponentPokeBalls
+                            TeamBadgeCropLocator.verifiedRegion(contract.region, badgeCalibration, nativeFrame)
+                                ?.let { BattleCropResolver.resolveRect(it, imgWidth, imgHeight,
+                                    contract.minimumSize, contract.areaInRegion) }
+                                ?.let { BattleCropBounds(it.left, it.top, it.right, it.bottom) }
+                        }
+                    }
                     retainOwnedCrops(capturedAtWallTimeMillis, frameHudRegion, statusBarBottom)
                     if (emitSucceeded) {
                         successEmitCount++

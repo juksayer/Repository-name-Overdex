@@ -103,6 +103,8 @@ internal class ReplayTeamLossProjection(archive: MatchArchive, reviewedHandoffs:
         val opening = if (side == "PLAYER") confirmedOpeningLead(observations) else null
         TeamLossResolver.resolve(observations, opening)
     }
+    internal val playerCountResolutions: List<TeamLossResolution>
+        get() = baselineResolutions.getValue("PLAYER")
     // Test the recording's earlier count against the ordinary owner resolver.
     // The actual count Article and its later native capture stay intact.
     private val reviewedResolutions = reviewedHandoffs.mapNotNull { handoff ->

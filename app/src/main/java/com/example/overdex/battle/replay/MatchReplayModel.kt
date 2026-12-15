@@ -6096,7 +6096,10 @@ class MatchReplayModel(
     }
 
     internal fun combatantAlternateFacingsForSprites(): List<ReplayCombatant> = chargeCameraWindows.mapNotNull { camera ->
-        combatantFor("PLAYER", camera.playerFrontFrames.first)
+        val frontAt = camera.playerFrontFrames.firstOrNull() ?: camera.startedAtNanos.takeIf {
+            camera.attackingSide == "PLAYER" && it < camera.releaseAtNanos
+        }
+        frontAt?.let { combatantFor("PLAYER", it) }
     }.distinctBy { it.speciesId to it.speciesName }
 
     private fun replayCadence(payload: Any): ReplayCadence? = when (payload) {

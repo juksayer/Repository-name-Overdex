@@ -57,6 +57,33 @@ class CryWaveformMatcherTest {
         assertEquals(4991 * 125_000L, secondPool.measureMono8k(query).single().offsetNanos)
     }
 
+    @Test fun `packed replay fits agree at even odd and edge offsets and preserve repeated peaks`() {
+        val first = signal(10)
+        val second = signal(11, 3071)
+        val references = listOf(
+            CryWaveformReference(42, "first", audio(first)),
+            CryWaveformReference(334, "second", audio(second)),
+            CryWaveformReference(475, "rival", audio(signal(12, 800))),
+        )
+        val full = CryWaveformMatcher(references)
+        val packed = CryWaveformMatcher(references, packedRealCorrelation = true)
+        for (length in listOf(1600, 4095, 4096, 4097, 9600, 32000, 4096)) {
+            val last = length - first.size
+            for (offset in listOf(0, minOf(7, last), last).distinct()) {
+                val query = signal(length + offset, length)
+                first.copyInto(query, offset)
+                val expected = full.measureMono8k(query)
+                assertEquals(expected, packed.measureMono8k(query))
+                assertEquals(offset * 125_000L, expected.first().offsetNanos)
+            }
+        }
+        val repeated = signal(13, 9600)
+        first.copyInto(repeated, 401)
+        first.copyInto(repeated, 6100)
+        assertEquals(full.measureMono8k(repeated), packed.measureMono8k(repeated))
+        assertEquals(full.measureMono8k(ShortArray(1600)), packed.measureMono8k(ShortArray(1600)))
+    }
+
     @Test(expected=IllegalArgumentException::class) fun `rejects an unbounded analysis window`() {
         CryWaveformMatcher(emptyList()).measureMono8k(ShortArray(32001))
     }

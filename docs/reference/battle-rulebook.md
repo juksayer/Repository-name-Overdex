@@ -57,6 +57,14 @@ agrees, attach its evidence to the same event. If evidence conflicts, keep the
 conflict visible and leave unsupported details open. Replay readiness and
 match/attempt boundaries are not battle-event confirmations and stay intact.
 
+**Saved replacement prompts and readiness.** If replacement-prompt OCR times
+out or is temporarily unavailable, continue preparation only when each
+affected episode independently has a single native player count loss
+attributed to its outgoing appearance in source order. A different
+appearance, an ambiguous count loss, or a separate unresolved episode does
+not satisfy that requirement. Continue the other required Replay readers;
+this route creates no prompt testimony, damage reading or KO credit.
+
 **Acceptance:** Run each path with the other path's readings and any cached
 conclusions that depend on them withheld. Check for one event with both paths
 present, the same event with either sufficient path alone, and no false event
@@ -415,6 +423,22 @@ timer assignments have source-time hard deadlines. None of these scheduling
 choices changes when the underlying battle event happened.
 
 ### Post-faint player choice
+
+**Replacement timer as a second clock (candidate, December 14).** Accepted
+numerals from the native decision timer can support the prompt's timing when
+matched to the same replacement interval. Once the starting numeral and
+one-second cadence are established for that mode, a single accepted number
+bounds estimated elapsed time to one tick; the starting numeral need not be
+seen in each match. Distinct frames bracketing a numeral transition can
+tighten the bound to the frame gap. Scrub both directions around a readable
+digit; confirm at the next observed tick and intersect compatible onset
+windows. Keep conflicting reads unresolved. A blank/unreadable frame cannot
+date a digit change. Without the starting numeral, ticks support elapsed
+time between readings, not time since first appearance. A
+prompt establishes what the game is asking; the timer does not prove the
+faint, its exact time, a card choice, or the attack that caused it. Show no
+numbered seconds for a save that supplies only a replacement wait.
+
 
 The in-battle bench and post-faint chooser are separate layouts of the
 witnessed party order. For a two-card projection, keep the order actually
@@ -1432,7 +1456,7 @@ cover delayed and in-flight delivery. See [verification and acceptance limits](.
 | CHARGE-01 | A dedicated accepted stream preserves the shield-choice prompt. | Start the opponent’s Replay wind-up at the first shield prompt. Show “Opponent charging…” and ease the rise until a matching announcement within ten seconds. In Team Leader and Rocket practice, a shield decision can close the wait early. Use the observed prompt-to-announcement interval even when it is well under 9.5 seconds. If the announcement is unavailable, the prompt-only cue expires after an estimated 9.5 seconds or an earlier interruption. | The prompt does not prove shield expenditure, name a move, debit that move's energy or invent a completed strike. Generic shield text from an unrelated crop is insufficient. |
 | CHARGE-01a — completed Replay, November 22 paired match | A later badge confirms the same continuous appearance during a charged move. | Keep the earlier preparation within that appearance. A switch or unresolved handoff bounds the estimate. | A repeated name cannot date the start of the charge. |
 | CHARGE-01b — completed Replay, November 22 Pixel | A retained native frame near a recorded block contains the shield-choice prompt while the attacker is unidentified. | Show opponent preparation at the prompt’s capture time. Independently check the attacker at release. | The prompt alone establishes neither the attacker’s name nor shield use. |
-| CHARGE-07 | Replay has a supported player QTE or opponent shield-choice/incoming preparation, followed by a completed charge. | Ease into the larger player / smaller opponent framing, hold through the presentation impact, then ease back over 750 ms. Framing is separate from the attack action so its return does not add an attack. | An uncompleted preparation has only its existing bounded expiry, not an invented impact. New preparation, replacement, restart and Match boundaries stop stale framing. Decision timer and disappearing controls are supporting cues, not proof of a named move, damage or shield expenditure. |
+| CHARGE-07 — presentation parked; use fixed view during parity testing | Replay has a supported player QTE or opponent shield-choice/incoming preparation, followed by a completed charge. | Ease into the larger player / smaller opponent framing, hold through the presentation impact, then ease back over 750 ms. Framing is separate from the attack action so its return does not add an attack. | An uncompleted preparation has only its existing bounded expiry, not an invented impact. New preparation, replacement, restart and Match boundaries stop stale framing. Decision timer and disappearing controls are supporting cues, not proof of a named move, damage or shield expenditure. |
 | CHARGE-02 | A dedicated announcement/QTE reader accepts a qualifying phase cue from an already-preserved crop for the current Match, with valid source clocks and provenance. | It may prepare the bounded receiving-side HP watch immediately, before raw/accepted/typed publication completes, carrying the original crop reference and capture time. Continue the unchanged canonical evidence chain. | Scheduling is not an attack, impact, damage or faint. Recognition/receipt time cannot replace the source time, unknown text cannot supply a cue, and a stopped reader or ended Match cannot be reopened. |
 | CHARGE-02a | The charged-impact capture has an eligible source frame. | Preserve the calibrated announcement strip from that same frame on the charged-impact capture cadence. Keep both crop records and their original source clocks even when OCR reads the announcement late. | A preserved crop supplies pixels for recognition. It does not establish a move, damage, or a faint on its own. |
 | CHARGE-02b — protected OCR input | A persisted charged-impact announcement companion has a wide bright letter row, even if the ordinary visual ranker cannot separate it from the pale backdrop. | Give one of the nearby similarly shaped crops a bounded reserve ahead of ordinary blank/repeat selections. Log the selected crop ID and retain its original source time. | The visual rank is scheduling evidence only. Two reserve slots and a ten-second age limit are not a guarantee under arbitrary load. Native OCR must read the pixels before a named move can be published. No faint or finishing credit follows from this rank. Fixture: Vaporeon Hydro Pump, match `53f51f2d`, readable crops near 3:33–3:34 with a later blank. |
@@ -2286,6 +2310,21 @@ Take reviewed facing boundaries from the visible original frames. Otherwise
 use the corresponding attacker or recipient phase of the supported camera
 window. Keep the ordinary rear view through unresolved phases.
 
+**Outgoing charge reverse angle (December 14, Woodland Court).** If the
+Replay model supplies a supported player charge window with preparation,
+the camera turns between the combatants and frames the front of the
+attacker. The recipient moves outside the frame through the QTE. Use the
+reviewed pan cue or the release to start the swing toward the recipient.
+When a window starts at the release, go directly from the wide shot to
+impact. The pitch, combatant marks, and impact position share the same
+court coordinates. A confirmed block places the shield and projectile
+contact at the same point. Appearance, HP, shield use, and KO credit keep
+their own evidence.
+In the Golbat versus Sneasel Poison Fang clip, the turn begins around 0:02.16,
+the release is visible around 0:08.92, and Sneasel is framed around 0:09.40.
+These are clip offsets for this exchange. This camera applies to player
+charges on Woodland Court. Incoming charges use their existing presentation.
+
 **Centered HP ownership after a charge.** A centered impact crop can capture
 the other combatant's HP before both bars return to their ordinary positions.
 For a disputed opponent read after a named player charge, require two co-timed
@@ -2870,3 +2909,17 @@ The 19:57 Moondrop save supplies an opening test: three balls, exact Magikarp
 badge 0.437 seconds later, then the three-to-two drop. Blastoise enters only
 afterward. The short opening count-to-name gap can describe the same lead;
 the old ownership rule incorrectly left that interval unassigned.
+
+### Native crop geometry follows the badge, including unpublished frames (December 14)
+
+The native Pixel 4 XL recording for match `c5705b58` shows two opponent balls
+before Altaria's departure, then one on Clodsire's return. The Timeline stopped
+at two. Its earlier published crops recovered to source rows 164–167, but the
+acquired-frame monitor still used saved row 220 and could not read the badge.
+
+When live observation confirms a native badge, let that frame supply the
+monitor's crop coordinates for the same stream, attempt, and dimensions. This
+does not change saved calibration, reuse any badge pixels or count, or create a
+faint. Two eligible source frames must still agree on the decrease. A living
+switch with an unchanged count and a hidden badge cannot submit a drop. The
+shield reader's cadence and faint attribution remain separate.

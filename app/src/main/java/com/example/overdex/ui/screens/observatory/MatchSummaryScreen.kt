@@ -156,7 +156,7 @@ fun MatchSummaryRoute(
 private enum class SummaryAction(val label: String) {
     OPEN_MATCHES("OPEN MATCH HISTORY"), INSPECT("INSPECT TIMELINE / REPLAY"),
     REPLAY_ONLY("EXPORT REPLAY ONLY"), COMPACT("EXPORT COMPACT"), FULL("EXPORT FULL"),
-    OPEN_EXPORTED("OPEN EXPORTED MATCH"), BACK("BACK"),
+    OPEN_EXPORTED("OPEN IMPORTED MATCH"), BACK("BACK"),
 }
 
 /** CRT is read-only; every control is on the LCD and reachable by instrument buttons. */

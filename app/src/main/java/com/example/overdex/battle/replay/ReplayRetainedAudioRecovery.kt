@@ -109,7 +109,7 @@ object ReplayRetainedAudioRecovery {
             val offsets = ((0..mono.size - length step 2400).toList() + (mono.size - length)).distinct()
             Prepared(ref, offsets, mono.size * SECOND / 8000, CryWaveformMatcher(offsets.mapIndexed { i, offset ->
                 CryWaveformReference(i + 1, ref.sha256, Pcm16Audio(8000, 1, mono.copyOfRange(offset, offset + length)))
-            }))
+            }, packedRealCorrelation = true))
         }
         if (prepared.sumOf { it.offsets.size } > 384) return ReplayAudioRecovery(
             unavailableReferences = listOf("Reference fragments exceed recovery memory bound"))

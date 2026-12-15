@@ -68,7 +68,7 @@ class MatchSummaryNavigationDeviceTest {
         repeat(8) { compose.runOnIdle { up() }; compose.waitForIdle() }
         compose.onNodeWithText("YOU WIN").assertIsDisplayed()
         val labels = listOf("OPEN MATCH HISTORY", "INSPECT TIMELINE / REPLAY", "EXPORT REPLAY ONLY",
-            "EXPORT COMPACT", "EXPORT FULL", "OPEN EXPORTED MATCH", "BACK")
+            "EXPORT COMPACT", "EXPORT FULL", "OPEN IMPORTED MATCH", "BACK")
         compose.runOnIdle { left() }
         compose.onNodeWithText(labels.first()).assertIsSelected()
         labels.forEachIndexed { i, label ->
@@ -81,7 +81,7 @@ class MatchSummaryNavigationDeviceTest {
         compose.runOnIdle { right() }
         compose.onNodeWithText(labels.last()).assertIsSelected()
         compose.runOnIdle { left() }; compose.waitForIdle()
-        compose.onNodeWithText("OPEN EXPORTED MATCH").assertIsDisplayed().assertIsSelected()
+        compose.onNodeWithText("OPEN IMPORTED MATCH").assertIsDisplayed().assertIsSelected()
     }
 
     @Test fun summaryRefreshesWhenCanonicalArchiveArrives() {

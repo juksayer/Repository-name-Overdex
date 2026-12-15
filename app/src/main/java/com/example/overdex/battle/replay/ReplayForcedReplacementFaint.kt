@@ -89,11 +89,49 @@ internal object ReplayForcedReplacementFaint {
     private fun promptCrops(rows: List<ArchivedRealityArticle>, t: Transition) =
         rows.filter { it.monotonicTimeNanos!! in t.latestPrompt && crop(it) != null }
 
-    internal fun candidates(archive: MatchArchive): List<List<ArchivedRealityArticle>> {
-        val rows = battle(archive)
+    private fun candidateEpisodes(rows: List<ArchivedRealityArticle>): List<Pair<Transition, List<ArchivedRealityArticle>>> {
         val witnessed = validPrompts(rows)
         return transitions(rows).filterNot { t -> witnessed.any { it.monotonicTimeNanos!! in t.latestPrompt } }
-            .distinctBy { it.cry.articleId }.take(3).map { promptCrops(rows, it).take(8) }.filter { it.isNotEmpty() }
+            .distinctBy { it.cry.articleId }.take(3)
+            .mapNotNull { t -> promptCrops(rows, t).take(8).takeIf { it.isNotEmpty() }?.let { t to it } }
+    }
+
+    internal fun candidates(archive: MatchArchive): List<List<ArchivedRealityArticle>> =
+        candidateEpisodes(battle(archive)).map { it.second }
+
+    /** An unavailable prompt is optional only when every affected appearance already has a named count-backed loss. */
+    internal fun countCoversCandidateEpisodes(archive: MatchArchive): Boolean {
+        val rows = battle(archive)
+        val episodes = candidateEpisodes(rows)
+        if (episodes.isEmpty()) return false
+        val nativeCounts = rows.filter { row -> row.sourceId == "PLAYER_POKE_BALLS_WITNESS" &&
+            (row.payload as? ArchivedPlayerPokeBallCountMeasured)?.maximumCount == 3 }
+            .associateBy { it.articleId }
+        val losses = ReplayTeamLossProjection(archive).playerCountResolutions
+        val claimedLosses = hashSetOf<String>()
+        return episodes.all { (transition, _) ->
+            val cryAt = transition.cry.monotonicTimeNanos!!
+            val entryAt = transition.entry.monotonicTimeNanos!!
+            val ownerAt = transition.owner.monotonicTimeNanos!!
+            val owner = transition.owner.payload as ArchivedActivePokemonSpeciesWitnessed
+            val loss = losses.singleOrNull { loss ->
+                val resolved = loss.resolved ?: return@singleOrNull false
+                val count = nativeCounts[loss.lossId] ?: return@singleOrNull false
+                loss.beforeCount - loss.afterCount == 1 &&
+                    loss.sourceAtNanos in cryAt until entryAt &&
+                    resolved.speciesId == owner.speciesId && resolved.appearanceAtNanos <= ownerAt &&
+                    loss.evidenceReferences.any { id ->
+                        val before = nativeCounts[id] ?: return@any false
+                        before.monotonicTimeNanos?.let { it < count.monotonicTimeNanos!! } == true &&
+                            (before.payload as ArchivedPlayerPokeBallCountMeasured).visibleCount == loss.beforeCount
+                    } && rows.none { row ->
+                        val witness = row.payload as? ArchivedActivePokemonSpeciesWitnessed ?: return@none false
+                        row.monotonicTimeNanos!! in resolved.appearanceAtNanos..ownerAt &&
+                            witness.side == "PLAYER" && witness.speciesId != null && witness.speciesId != owner.speciesId
+                    }
+            }
+            loss != null && claimedLosses.add(loss.lossId)
+        }
     }
 
     private fun validPrompts(rows: List<ArchivedRealityArticle>): List<ArchivedRealityArticle> {

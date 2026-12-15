@@ -5,6 +5,9 @@ import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
@@ -32,6 +35,7 @@ import com.example.overdex.battle.replay.ReplayVideoReview
 import com.example.overdex.battle.replay.ReplayVisibleShield
 import com.example.overdex.model.Move
 import com.example.overdex.model.PokemonType
+import com.example.overdex.ui.screens.observatory.ReplayArenaChoice
 import com.example.overdex.ui.screens.observatory.ReplayBattlefield
 import com.example.overdex.ui.screens.observatory.prepareReplaySpriteArt
 import java.io.File
@@ -52,6 +56,69 @@ class RecordedDec05MotionDeviceTest {
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
     private val frames get() = File(context.cacheDir, "charge-review")
+
+    @Test fun woodlandDragonPulseMovesFromFastPlayThroughReverseQteToTheRecordedBlock() {
+        val (model, review) = loadMatch()
+        val start = requireNotNull(model.matchStartNanos)
+        val charge = review.chargedMoveMotion.single()
+        val camera = requireNotNull(charge.camera)
+        val wideAt = review.at(camera.moveInVideoNanos - 450_000_000L, start)
+        val prepAt = review.at(camera.attackerFramedVideoNanos + 100_000_000L, start)
+        val impactAt = review.at(charge.blocked.visibleVideoNanos, start)
+        val cursor = mount(model, wideAt, ReplayArenaChoice.WOODLAND_COURT)
+        val arena = compose.onNodeWithTag("replay-arena-WOODLAND_COURT", useUnmergedTree = true)
+        val player = compose.onNodeWithContentDescription("Turtonator", useUnmergedTree = true)
+        val opponent = compose.onNodeWithContentDescription("Cramorant", useUnmergedTree = true)
+        val shield = compose.onNodeWithContentDescription("Opponent Protect Shield", useUnmergedTree = true)
+        fun expectView(phase: String) = arena.assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.StateDescription, phase,
+        ))
+
+        frame("woodland-fast-play", cursor, wideAt)
+        expectView("WIDE")
+        player.assertIsDisplayed()
+        opponent.assertIsDisplayed()
+        val wideOpponentX = opponent.fetchSemanticsNode().boundsInRoot.center.x
+        assertTrue(player.fetchSemanticsNode().boundsInRoot.center.x < wideOpponentX)
+        shield.assertDoesNotExist()
+
+        frame("woodland-reverse-qte", cursor, prepAt)
+        assertTrue(requireNotNull(model.sceneAt(prepAt).chargeCamera).sourceReviewed)
+        expectView("PREPARATION")
+        player.assertIsDisplayed()
+        val reversePlayer = player.fetchSemanticsNode().boundsInRoot
+        assertEquals(arena.fetchSemanticsNode().boundsInRoot.center.x, reversePlayer.center.x, 2f)
+        opponent.assertDoesNotExist()
+        shield.assertDoesNotExist()
+
+        frame("woodland-swing", cursor, review.at((camera.panVideoNanos + camera.recipientFramedVideoNanos) / 2, start))
+        expectView("FLIGHT")
+        frame("woodland-impact", cursor, impactAt)
+        expectView("IMPACT")
+        opponent.assertIsDisplayed()
+        player.assertDoesNotExist()
+        shield.assertIsDisplayed()
+        val receiver = opponent.fetchSemanticsNode().boundsInRoot
+        val barrier = shield.fetchSemanticsNode().boundsInRoot
+        assertTrue(barrier.center.x < receiver.center.x)
+        val field = arena.fetchSemanticsNode().boundsInRoot
+        assertTrue(barrier.left > field.left && barrier.right < field.right)
+        val hp = compose.onNodeWithContentDescription("Opponent Cramorant HP", useUnmergedTree = true)
+        hp.assertIsDisplayed()
+        assertEquals(receiver.center.x, hp.fetchSemanticsNode().boundsInRoot.center.x, 2f)
+        compose.onNodeWithTag("replay-blocked-opponent", useUnmergedTree = true).assertIsDisplayed()
+        assertNull(model.eventMarkers.single {
+            it.kind == ReplayEventMarkerKind.CHARGED_MOVE && charge.chargeArticleId in it.sourceArticleIds
+        }.finishingAttribution)
+
+        frame("woodland-return-wide", cursor, review.at(camera.wideVideoNanos, start) + 1)
+        expectView("WIDE")
+        frame("woodland-impact-rewound", cursor, impactAt)
+        assertEquals(receiver, opponent.fetchSemanticsNode().boundsInRoot)
+        assertEquals(barrier, shield.fetchSemanticsNode().boundsInRoot)
+        frame("woodland-reverse-rewound", cursor, prepAt)
+        assertEquals(reversePlayer, player.fetchSemanticsNode().boundsInRoot)
+    }
 
     @Test fun dragonPulseThrowsIntoTheShieldAndReturnsToControls() {
         val (model, review) = loadMatch()
@@ -1264,11 +1331,11 @@ class RecordedDec05MotionDeviceTest {
         }
     }
 
-    private fun mount(model: MatchReplayModel, at: Long) = mutableLongStateOf(at).also { cursor ->
+    private fun mount(model: MatchReplayModel, at: Long, arena: ReplayArenaChoice? = null) = mutableLongStateOf(at).also { cursor ->
         val art = runBlocking {
             prepareReplaySpriteArt(context, model.combatantAppearancesForSprites(), model.combatantAlternateFacingsForSprites())
         }
-        compose.setContent { ReplayBattlefield(model.sceneAt(cursor.longValue), cursor.longValue, context, preparedArt = art) }
+        compose.setContent { ReplayBattlefield(model.sceneAt(cursor.longValue), cursor.longValue, context, arena = arena, preparedArt = art) }
     }
 
     private fun frame(name: String, cursor: androidx.compose.runtime.MutableLongState, at: Long) {
