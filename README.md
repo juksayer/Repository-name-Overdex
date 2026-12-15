@@ -23,3 +23,8 @@ i didnt set out to accumulate all the data, and new features have been born from
 we keep our own win/loss record that keeps ties separate from losses. 
 
 open up Match Calibration, adjust some boxes, set up a team, try it.
+
+
+this is my first Android App, i dont have any experience coding outside of this project. as well as learning Android Studio, i have also learned how to use my first linux environment, i learned Github, and VsCode, then i had to actually learn github after some wild code grew legs, prompting several rollbacks and branch-swinging. it was a mess for a few months. that was like gits #80-140 or something. as of this writing 12/15, we're somewhere around 750 pushes to git. ive had a lot of fun, its been really frustrating, thankfully i have utilized some ai agent help, i couldnt write 250,000 lines of code. i might have personally only wrote 100 lines, and it was stuff like establishing values or colors... i started with help from the Gemini agent that was baked-in to android studio, but Jim was fired multiple times. then we started using chatgpt, various models. claude was used as a consultant every now and then. 
+
+thanks for looking!
