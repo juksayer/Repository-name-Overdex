@@ -52,7 +52,7 @@ internal class ProtectedAnnouncementFrames {
     fun select(now: Long): RealityArticle? {
         expire(now)
         if (pending.isEmpty()) return null
-        return pending.removeFirst().also { lastRead = it }.article
+        return pending.removeAt(0).also { lastRead = it }.article
     }
 
     @Synchronized

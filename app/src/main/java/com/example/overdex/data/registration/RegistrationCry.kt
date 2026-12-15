@@ -1,6 +1,8 @@
 package com.example.overdex.data.registration
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
@@ -24,6 +26,9 @@ data class RegistrationCryState(val busy: Boolean = false, val message: String =
 /** Explicit five-second import sample. No microphone fallback, file retention or battle witnesses. */
 object RegistrationCryCapture {
     suspend fun record(context: Context, projection: MediaProjection): Pcm16Audio {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw SecurityException("Allow microphone permission for Overdex to listen to game audio.")
+        }
         val sampleRate = 48_000
         val capture = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUid(context.packageManager.getApplicationInfo("com.nianticlabs.pokemongo", 0).uid)
