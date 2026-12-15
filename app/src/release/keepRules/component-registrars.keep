@@ -1,0 +1,4 @@
+# Component discovery invokes these constructors by reflection using manifest metadata.
+-keepclassmembers class * implements com.google.firebase.components.ComponentRegistrar {
+    public <init>();
+}
