@@ -81,11 +81,14 @@ object OverdextopCatalog {
     private val currentTeam = program("current_team", "current team", "Choose your battle team and edit its moves.", OverdextopIcon.TEAM, InstrumentCommand.OpenCurrentTeam)
     private val binders = program("binders", "binders", "Browse your owned Pokémon cards.", OverdextopIcon.BINDER, InstrumentCommand.OpenOwnedBinder(OwnedPokemonBinder.ALL))
     private val history = program("match_history", "match history", "Review saved battles, summaries, and replays.", OverdextopIcon.HISTORY, InstrumentCommand.OpenBattleHistory)
+    private val tournaments = program("tournaments", "Tournaments", "Prepare a lobby and organize a tournament.", OverdextopIcon.TOURNAMENT, InstrumentCommand.OpenTournament)
+    private val trainerComms = program("trainer_comms", "Trainer Comms", "Message trainers and share Replay Codes.", OverdextopIcon.PROFILE, InstrumentCommand.OpenChat)
     private val fieldNotes = program("field_notes", "field notes", "Read field notes and find the Pokémon in your collection.", OverdextopIcon.JOURNAL, InstrumentCommand.OpenFieldNotes)
     private val explorer = OverdextopEntry("explorer", "explorer", "Browse the complete directory tree.", OverdextopIcon.EXPLORER, OverdextopAction.OpenExplorer)
     private val settings = OverdextopEntry("settings", "settings", "Choose the home screen, shortcuts, and ODX-Fi colors.", OverdextopIcon.SETTINGS, OverdextopAction.OpenSettings)
     private val programsEntry = OverdextopEntry("programs", "programs", "Open your programs and settings.", OverdextopIcon.PROGRAMS, OverdextopAction.OpenPrograms)
     private val defaultDesktopIds = setOf("droidball", "pokedex", "current_team", "binders", "match_history", "explorer", "field_notes")
+    private val firstPrograms = listOf(droidball, tournaments, trainerComms)
 
     val desktop: List<OverdextopEntry> get() = desktopEntries(LauncherShortcutConfiguration())
     val programs: List<OverdextopEntry> get() = programEntries(LauncherShortcutConfiguration())
@@ -100,7 +103,7 @@ object OverdextopCatalog {
         program("match_replay", "match replay", "Watch a saved match.", OverdextopIcon.REPLAY, InstrumentCommand.OpenMatchReplay),
         program("records", "battle records", "Inspect your recorded battle statistics.", OverdextopIcon.RECORDS, InstrumentCommand.OpenBattleRecords),
         program("replay_editor", "replay editor", "Create clips and compilations from saved battles.", OverdextopIcon.REPLAY, InstrumentCommand.OpenReplayEditor),
-        program("tournaments", "tournaments", "Prepare a lobby and organize a tournament.", OverdextopIcon.TOURNAMENT, InstrumentCommand.OpenTournament),
+        tournaments, trainerComms,
         program("profile", "profile", "View and edit your trainer profile.", OverdextopIcon.PROFILE, InstrumentCommand.OpenProfile),
         program("intueor", "intueor", "Inspect battle signals and recording evidence.", OverdextopIcon.RESEARCH, InstrumentCommand.OpenSignalObservatory),
         program("match_calibration", "match calibration", "Position battle crops and manage device profiles.", OverdextopIcon.CALIBRATION, InstrumentCommand.OpenMatchCalibration),
@@ -124,7 +127,7 @@ object OverdextopCatalog {
         destinations.filter { configuration.visibility(it.id).desktop } + programsEntry
 
     fun programEntries(configuration: LauncherShortcutConfiguration): List<OverdextopEntry> =
-        destinations.filter { configuration.visibility(it.id).programs }
+        (firstPrograms + (destinations - firstPrograms)).filter { configuration.visibility(it.id).programs }
 
     fun entries(
         surface: OverdextopSurface,

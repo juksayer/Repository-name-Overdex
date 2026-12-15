@@ -194,6 +194,18 @@ fun TrainerProfileScreen(
         },
         onA = {
             nav.activate()
+        },
+        lcdContent = {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                TerminalButton(
+                    text = "Trainer Comms",
+                    onClick = onChat,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .bringIntoViewRequester(bringIntoViewRequesters.getValue(ProfileFocus.CHAT)),
+                    selected = currentFocus == ProfileFocus.CHAT,
+                )
+            }
         }
     ) { _ ->
         TerminalScreen {
@@ -324,14 +336,6 @@ fun TrainerProfileScreen(
                 
                 Spacer(modifier = Modifier.height(32.dp))
                 
-                TerminalButton(
-                    text = "Trainer Comms",
-                    selected = currentFocus == ProfileFocus.CHAT,
-                    modifier = Modifier.bringIntoViewRequester(bringIntoViewRequesters[ProfileFocus.CHAT]!!)
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
                 TerminalButton(
                     text = "back", 
                     selected = currentFocus == ProfileFocus.BACK,

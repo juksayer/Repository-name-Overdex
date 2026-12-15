@@ -46,7 +46,7 @@ Replay can show an event as inferred or leave its cause unresolved when the evid
 
 ## Run a tournament
 
-**Before you start**, each player signs into **Profile → Trainer Comms** and sets a trainer name and Pokémon GO trainer code. The host adds the other trainers as contacts. Battles take place in Pokémon GO. Overdex tracks the bracket, readiness, and agreed results.
+**Before you start**, each player signs into **Programs → Trainer Comms** and sets a trainer name and Pokémon GO trainer code. The host adds the other trainers as contacts. Battles take place in Pokémon GO. Overdex tracks the bracket, readiness, and agreed results.
 
 1. **Host.** Open **Programs → Tournaments → New Tournament**. Set the title, league, and wins needed, then choose **Create Room → Invite Trainers**. Select the contacts and choose **Send Invitations**.
 2. **Everyone.** Open the room. Invitees choose **Accept Invitation**, and everyone who is playing chooses **Check In**. If the host edits the rules after check-in, check in again. The host chooses **Start Tournament** when the trainers are ready.
@@ -70,6 +70,6 @@ If a screenshot or profile opens as **Read Only**, check the phone, image size, 
 
 ## Send a message or a Replay Code
 
-Open **Profile → Trainer Comms**, sign in, and set up your trainer name and code. Choose **New Chat**, add or select a trainer, then open the conversation. Use **Write** and **Send** to message them.
+Open **Programs → Trainer Comms**, sign in, and set up your trainer name and code. You can also tap **Trainer Comms** on the LCD in **Profile**. Choose **New Chat**, add or select a trainer, then open the conversation. Use **Write** and **Send** to message them.
 
 With that conversation open, choose **Copy Replay Code**, select the saved Replay, and send the generated code. On the other phone, open the message and use **Open Replay Code**. On a build with alerts configured, return to the main Trainer Comms screen and choose **Enable Message Alerts** on the receiving phone. Android can play the Droidball bumper and keep the alert in the notification shade.

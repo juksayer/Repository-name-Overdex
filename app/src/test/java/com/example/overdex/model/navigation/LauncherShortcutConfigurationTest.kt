@@ -4,11 +4,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LauncherShortcutConfigurationTest {
-    @Test fun `default placement preserves existing pins and adds field notes in both launchers`() {
+    @Test fun `default placement preserves desktop pins and puts tournaments and comms first in Programs`() {
         val controller = OverdextopController()
         assertEquals(listOf("droidball", "pokedex", "current_team", "binders", "match_history", "explorer", "field_notes", "programs"), controller.entries.map { it.id })
         controller.openPrograms()
-        assertEquals(OverdextopCatalog.destinations, controller.entries)
+        assertEquals(listOf("droidball", "tournaments", "trainer_comms"), controller.entries.take(3).map { it.id })
+        assertEquals(OverdextopCatalog.destinations.toSet(), controller.entries.toSet())
         assertEquals(OverdextopCatalog.destinations.size, controller.entries.map { it.id }.distinct().size)
     }
 
