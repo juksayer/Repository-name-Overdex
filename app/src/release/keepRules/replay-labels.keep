@@ -1,0 +1,3 @@
+# Timeline and Replay use payload class names for fallback labels.
+-keep,allowshrinking,allowoptimization class * implements com.example.overdex.battle.custody.TestimonyPayload
+-keep,allowshrinking,allowoptimization class * implements com.example.overdex.battle.archive.ArchivedTestimonyPayload
