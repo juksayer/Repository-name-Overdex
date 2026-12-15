@@ -1832,7 +1832,13 @@ class MatchReplayModel(
         }
         val onLastPokemon = lastCount?.let { nativeBallCount(victim, it) == 1 } == true
         if (knockout.basis != DepartureCryFaint.LAST && !onLastPokemon) return null
-        return lastWitnessedAttack(victim, knockout.appearanceAtNanos, by, knockout.appearanceAtNanos)
+        // A withdrawal rejects this occurrence, not the faint or every later attack.
+        // The last-attack display must not put the withdrawn move back on the faint.
+        val withdrawals = knockout.sourceArticleIds.mapNotNull(withdrawnFinisherByFaint::get)
+        val withdrawnMoves = withdrawals.mapTo(mutableSetOf()) { it.moveArticleId }
+        // Removing a candidate isn't evidence that an even earlier hit was the finisher.
+        val from = maxOf(knockout.appearanceAtNanos, withdrawals.maxOfOrNull { it.moveSourceAtNanos } ?: Long.MIN_VALUE)
+        return lastWitnessedAttack(victim, from, by, knockout.appearanceAtNanos, withdrawnMoves)
             ?: lastCount?.takeIf { onLastPokemon }?.let { terminalAppearanceOwner(knockout, it, by) }
     }
 
@@ -1884,6 +1890,7 @@ class MatchReplayModel(
 
     private fun lastWitnessedAttack(
         victim: String, fromEvidence: Long, by: Long, recipientAppearance: Long?,
+        withdrawnMoves: Set<String> = emptySet(),
     ): ReplayLastWitnessedAttack? {
         val winner = oppositeSide(victim)
         fun sameRecipient(at: Long) = recipientAppearance == null || appearanceAt(victim, at) == recipientAppearance
@@ -1909,8 +1916,8 @@ class MatchReplayModel(
             val p = row.payload as? ArchivedFastMoveUseObserved ?: return@mapNotNull null
             val at = row.monotonicTimeNanos ?: return@mapNotNull null
             val performer = p.attackerSpeciesName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            if (p.attackingSide != winner || p.damagedSide != victim || at !in from..by ||
-                !sameRecipient(at) ||
+            if (row.articleId in withdrawnMoves || p.attackingSide != winner || p.damagedSide != victim ||
+                at !in from..by || !sameRecipient(at) ||
                 fastMoveChargeWindows.any { at in it }) return@mapNotNull null
             val active = combatantFor(winner, at) ?: return@mapNotNull null
             if (normalizeSpeciesName(active.speciesName) != normalizeSpeciesName(performer)) return@mapNotNull null
@@ -1927,8 +1934,9 @@ class MatchReplayModel(
             ReplayLastWitnessedAttack(at, active.speciesName, identifiedMoveFor(winner, at), false, listOf(row.articleId))
         } + finishingChargeCandidates.mapNotNull { charge ->
             val at = charge.sourceAtNanos
-            if (charge.side != winner || !charge.completed || !charge.uniquelyOwned || charge.confirmedBlocked ||
-                at !in from..by || !sameRecipient(at) ||
+            if (charge.articleIds.any(withdrawnMoves::contains) || charge.side != winner ||
+                !charge.completed || !charge.uniquelyOwned || charge.confirmedBlocked || at !in from..by ||
+                !sameRecipient(at) ||
                 appearanceAt(winner, charge.preparationAtNanos) != appearanceAt(winner, at) ||
                 survived(charge.impactAtNanos)) return@mapNotNull null
             val evidence = charge.articleIds.filter { it in origin }.sorted().takeIf { it.isNotEmpty() }
@@ -2121,10 +2129,11 @@ class MatchReplayModel(
         }
     }
 
-    private val withdrawnFaintCredits by lazy {
+    private val withdrawnFinisherByFaint by lazy {
         finishingCreditRows.map { it.payload as ArchivedFinishingHitCredited }
-            .associateBy { it.faintArticleId }.filterValues { !it.valid }.keys
+            .associateBy { it.faintArticleId }.filterValues { !it.valid }
     }
+    private val withdrawnFaintCredits get() = withdrawnFinisherByFaint.keys
     private val recordedFaintOwners by lazy {
         ReplayRecordedFinishingCredits.readOwners(archive, finishingCreditRows)
     }
