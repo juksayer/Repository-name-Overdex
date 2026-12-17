@@ -505,7 +505,7 @@ internal class LiveActiveHpBarWitness(
                         "recipient=${request.side} fillColor=${sample.fillColor}"),
                     frame.capturedAtWallTimeMillis, null, request.cueArticleIds, frame.capturedAtMonotonicTimeNanos)
             }
-            recipientWatch.cameraMeasured(frame.capturedAtMonotonicTimeNanos)
+            recipientWatch.cameraMeasured(frame.capturedAtMonotonicTimeNanos, request.side, complete.anchor())
             publishMeasurement(match, frame, request.side, sample.measurement,
                 terminalWatch.snapshotGeneration(request.side), true, request.cueArticleIds, sample.fillColor)
         }
@@ -577,6 +577,8 @@ internal class LiveActiveHpBarWitness(
                 if (ended || earlyPreparationEpoch != preparationEpoch || activeMatch !== match || !isEnabled())
                     return@synchronized
                 val receivedAt = System.nanoTime()
+                if (cue.kind != AcceptedChargeCaptureCueKind.PLAYER_QTE_PROGRESS)
+                    recipientWatch.prepare(cue.capturedAtNanos)
                 val result = when (cue.kind) {
                     AcceptedChargeCaptureCueKind.GET_READY -> chargedImpactWatch.prepare(
                         ActivePokemonSide.OPPONENT, cue.capturedAtNanos, cue.cropArticleId)
@@ -827,7 +829,8 @@ internal class LiveActiveHpBarWitness(
                                 onDepartureCheck(side, frame.capturedAtMonotonicTimeNanos)
                             }
                         }
-                        val measurements = located.measurements
+                        val returned = probeChargeCameraReturn(match, frame, ownership, located.measurements)
+                        val measurements = located.measurements + returned.mapValues { it.value.anchor() }
                         if (recipientWatch.observe(frame.bitmap.width, frame.bitmap.height,
                             frame.capturedAtMonotonicTimeNanos, measurements)) {
                             onBattlefieldReturn(frame.capturedAtMonotonicTimeNanos)
@@ -836,9 +839,9 @@ internal class LiveActiveHpBarWitness(
                             measurements.keys.containsAll(ActivePokemonSide.entries))
                         val path = if (located.timings?.stages?.containsKey(HpBarLocatorStage.RECOVERY_SEARCH) == true)
                             HpOrdinaryReadPath.RECOVERY else HpOrdinaryReadPath.LOCAL
-                        publishOrdinary(match, frame, ownership, measurements, path)
+                        publishOrdinary(match, frame, ownership, measurements, path, returned)
                         liveLocation?.recovery?.let { request ->
-                            recoveryFrames?.trySend(RecoveryFrame(frame, request, ownership))
+                            if (returned.isEmpty()) recoveryFrames?.trySend(RecoveryFrame(frame, request, ownership))
                         }
                     }
                 } finally {
@@ -849,13 +852,48 @@ internal class LiveActiveHpBarWitness(
         }
     }
 
+    private fun probeChargeCameraReturn(
+        match: Match, frame: CapturedVisualFrame, ownership: ReadingOwnership,
+        normal: Map<ActivePokemonSide, ActiveHpBarMeasurement>,
+    ): Map<ActivePokemonSide, CompleteHpBarSample> {
+        val b = frame.bitmap
+        val at = frame.capturedAtMonotonicTimeNanos
+        val pairIsNormal = normal[ActivePokemonSide.PLAYER]?.centerX?.let { it < b.width * .4f } == true &&
+            normal[ActivePokemonSide.OPPONENT]?.centerX?.let { it > b.width * .6f } == true
+        val request = recipientWatch.returnProbe(b.width, b.height, at, pairIsNormal) ?: return emptyMap()
+        // Search a bounded strip of the ordinary camera, not the full frame or a cached bitmap.
+        val band = BattleCropBounds(0, b.height * 30 / 100, b.width, b.height * 53 / 100)
+        if (band.bottom <= band.top) return emptyMap()
+        val pixels = IntArray(b.width * (band.bottom - band.top))
+        b.getPixels(pixels, 0, b.width, 0, band.top, b.width, band.bottom - band.top)
+        val samples = ChargeCameraReturnHpReader.read(b.width, b.height, at, band, request.cameraAnchor,
+            { bounds -> frame.canObserve(bounds) && SpeciesCaptureVisibility.canRead(AnchorRegion(
+                bounds.left.toFloat() / b.width, bounds.top.toFloat() / b.height,
+                (bounds.right - bounds.left).toFloat() / b.width,
+                (bounds.bottom - bounds.top).toFloat() / b.height), frame.overlayRegion) },
+            pixels) { x, y -> pixels[(y - band.top) * b.width + x] }
+        return synchronized(stateLock) {
+            if (ended || activeMatch !== match || !isEnabled() ||
+                ActivePokemonSide.entries.any { side ->
+                    completeTrack.generation(side) != ownership.complete.getValue(side) ||
+                        !terminalWatch.isCurrentGeneration(side, ownership.terminal.getValue(side)) ||
+                        lastAppearanceAt[side]?.let { it >= at } != false ||
+                        lastPublishedAt[side]?.let { it > at } == true
+                } || !recipientWatch.acceptReturnProbe(request, samples)) return@synchronized emptyMap()
+            samples.forEach { (side, sample) -> tracker.acceptCameraReturn(side, sample.anchor(), at) }
+            chargedImpactWatch.markNormalReturn()
+            samples.filterValues { it.verifiedSettledPercent() != null }
+        }
+    }
+
     private fun publishOrdinary(
         match: Match, frame: CapturedVisualFrame, ownership: ReadingOwnership,
         measurements: Map<ActivePokemonSide, ActiveHpBarMeasurement>, path: HpOrdinaryReadPath,
+        measuredReturn: Map<ActivePokemonSide, CompleteHpBarSample> = emptyMap(),
     ) {
         measurements.forEach { (side, measurement) ->
             val completeBounds = TrackedTerminalHpBarMeasurer.searchBounds(frame.bitmap.width, frame.bitmap.height, measurement)
-            val complete = if (completeBounds != null && frame.canObserve(completeBounds))
+            val complete = measuredReturn[side] ?: if (completeBounds != null && frame.canObserve(completeBounds))
                 measureCompleteFrame(frame, measurement) else null
             if (complete != null) recordComplete(match, frame, side, complete, ownership.complete.getValue(side),
                 chargedImpactWatch.cameraCueIds(side, measurement, frame.capturedAtMonotonicTimeNanos).orEmpty())

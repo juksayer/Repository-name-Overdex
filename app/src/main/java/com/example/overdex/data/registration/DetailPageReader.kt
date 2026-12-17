@@ -1,5 +1,6 @@
 package com.example.overdex.data.registration
 
+import com.example.overdex.model.Move
 import com.example.overdex.model.Pokemon
 import com.example.overdex.model.PokemonType
 import java.util.Locale
@@ -41,9 +42,14 @@ internal fun registrationMoveName(line: DetailTextLine, names: Map<String, Strin
 /** Reference identities and moves, including the undirected candy/evolution family. */
 class RegistrationCatalogue(val species: List<Pokemon>) {
     val byName = species.associateBy { textKey(it.name) }
-    val fastMoves = species.flatMap { it.fastMoves }.map { it.name }.associateBy(::textKey)
-    val chargedMoves = species.flatMap { it.chargedMoves }.map { it.name }.associateBy(::textKey)
+    val fastMoves = moveLabels(Pokemon::fastMoves)
+    val chargedMoves = moveLabels(Pokemon::chargedMoves)
     private val links = mutableMapOf<String, MutableSet<String>>()
+
+    // Preserve the first spelling per species for OCR without dropping same-name definitions.
+    private fun moveLabels(pool: (Pokemon) -> List<Move>) = species.flatMap { pokemon ->
+        pool(pokemon).map { it.name }.distinctBy(::textKey)
+    }.associateBy(::textKey)
 
     init {
         species.forEach { pokemon ->

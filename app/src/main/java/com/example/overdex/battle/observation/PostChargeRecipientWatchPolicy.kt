@@ -17,6 +17,12 @@ internal class PostChargeRecipientWatchPolicy {
     private var latestFrame = Long.MIN_VALUE
     private var size: Pair<Int, Int>? = null
     private var generation = 0L
+    data class ReturnProbe(val generation: Long, val at: Long, val cameraAnchor: CameraAnchor?)
+    data class CameraAnchor(val side: ActivePokemonSide, val bar: ActiveHpBarMeasurement)
+    private var lastProbeAt: Long? = null
+    private var previousProbe: Pair<Long, Map<ActivePokemonSide, CompleteHpBarSample>>? = null
+    private var cameraAnchor: CameraAnchor? = null
+    private var probeComplete = false
     private val anchors = mutableMapOf<ActivePokemonSide, ActiveHpBarMeasurement>()
 
     @Synchronized fun prepare(at: Long) {
@@ -39,6 +45,53 @@ internal class PostChargeRecipientWatchPolicy {
     @Synchronized fun cameraMeasured(at: Long) {
         if (at >= preparedAt && at <= pendingUntil) cameraSeen = true
     }
+
+    @Synchronized fun cameraMeasured(at: Long, side: ActivePokemonSide, bar: ActiveHpBarMeasurement) {
+        if (at in preparedAt..pendingUntil) {
+            cameraSeen = true
+            cameraAnchor = CameraAnchor(side, bar)
+        }
+    }
+
+    /** A bounded same-frame search, even if the charge reader never got a starting reference. */
+    @Synchronized fun returnProbe(width: Int, height: Int, at: Long, locallyComplete: Boolean): ReturnProbe? {
+        val currentSize = width to height
+        if (size != null && size != currentSize) { clear(); preparedAt = at }
+        size = currentSize
+        if (preparedAt == Long.MIN_VALUE || at >= returnProbeDeadline() || at <= latestFrame || probeComplete ||
+            until != Long.MIN_VALUE) return null
+        if (locallyComplete) { previousProbe = null; return null }
+        val open = impactAt?.let { it + IMPACT_GUARD_NANOS } ?: (preparedAt + NO_IMPACT_RETURN_DELAY_NANOS)
+        if (at < open || lastProbeAt?.let { at - it < PROBE_INTERVAL_NANOS } == true) return null
+        lastProbeAt = at
+        return ReturnProbe(generation, at, cameraAnchor)
+    }
+
+    /** Distinct stable pairs only; a centered bar, a partial reading, or a miss cannot advance the handoff. */
+    @Synchronized fun acceptReturnProbe(request: ReturnProbe,
+        samples: Map<ActivePokemonSide, CompleteHpBarSample>): Boolean {
+        if (request.generation != generation || request.at != lastProbeAt || probeComplete ||
+            request.at >= returnProbeDeadline() || request.at <= latestFrame) return false
+        if (samples.size != ActivePokemonSide.entries.size) { previousProbe = null; return false }
+        val old = previousProbe
+        previousProbe = request.at to samples
+        if (old == null || request.at - old.first !in MIN_PAIR_INTERVAL_NANOS..MAX_PAIR_GAP_NANOS) return false
+        val stable = samples.all { (side, sample) ->
+            val now = sample.anchor()
+            val prior = old.second.getValue(side).anchor()
+            kotlin.math.abs(now.centerX - prior.centerX) <= now.width * .25f &&
+                kotlin.math.abs(now.top - prior.top) <= now.width * .50f &&
+                ActiveHpBarGeometry.matchesSize(now.width, now.bottom - now.top, prior.width, prior.bottom - prior.top)
+        }
+        if (!stable) return false
+        probeComplete = true
+        return true
+    }
+
+    // Extra time is for ordinary geometry only; the impact watch is never extended.
+    private fun returnProbeDeadline(): Long = impactAt?.let {
+        minOf(preparedAt + MAX_PHASE_NANOS, it + WINDOW_NANOS + RETURN_SCAN_TAIL_NANOS)
+    } ?: pendingUntil
 
     /** Returns true once for a new, independently measured two-bar return. */
     @Synchronized fun observe(width: Int, height: Int, at: Long,
@@ -89,10 +142,14 @@ internal class PostChargeRecipientWatchPolicy {
         generation++
         impactAt = null; cameraSeen = false; pendingUntil = Long.MIN_VALUE
         firstPairAt = null; until = Long.MIN_VALUE; anchors.clear()
+        lastProbeAt = null; previousProbe = null; cameraAnchor = null; probeComplete = false
     }
 
     companion object {
         const val WINDOW_NANOS = 3_000_000_000L
+        private const val NO_IMPACT_RETURN_DELAY_NANOS = 5_000_000_000L
+        private const val RETURN_SCAN_TAIL_NANOS = 1_250_000_000L
+        private const val PROBE_INTERVAL_NANOS = 200_000_000L
         private const val MAX_PHASE_NANOS = 15_000_000_000L
         private const val IMPACT_GUARD_NANOS = 750_000_000L
         private const val MIN_PAIR_INTERVAL_NANOS = 80_000_000L

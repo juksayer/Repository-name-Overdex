@@ -9,6 +9,7 @@ import com.example.overdex.model.EvolutionImport
 import com.example.overdex.model.Move
 import com.example.overdex.model.Pokemon
 import com.example.overdex.model.PokemonType
+import com.example.overdex.model.toDomainMove
 import kotlinx.serialization.json.Json
 
 class PokemonRepository(
@@ -63,14 +64,7 @@ class PokemonRepository(
         fun type(value: String) = runCatching { PokemonType.valueOf(value.uppercase()) }.getOrNull()
         fun move(id: String, fast: Boolean): Move? = gameMasterLoader?.getMove(id)?.let { source ->
             val moveType = type(source.type) ?: return@let null
-            Move(
-                name = source.name,
-                type = moveType,
-                damage = source.power,
-                energy = if (fast) source.energyGain else kotlin.math.abs(source.energy),
-                isFast = fast,
-                turns = if (fast) source.turns else null
-            )
+            source.toDomainMove(moveType, fast, chargedCost = kotlin.math.abs(source.energy))
         }
         return Pokemon(
             id = dex,

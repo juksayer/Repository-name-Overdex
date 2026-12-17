@@ -292,6 +292,8 @@ internal class ChargedImpactHpWatchPolicy {
 
     enum class FastMoveDisposition { EXCLUDED, BASELINE_ONLY, EVIDENCE }
 
+    @Synchronized fun markNormalReturn() { resetHubOnReturn += ActivePokemonSide.entries }
+
     /** Camera pixels are excluded; the first normal sample only establishes a baseline. */
     @Synchronized fun fastMoveDisposition(side: ActivePokemonSide, bar: ActiveHpBarMeasurement, at: Long): FastMoveDisposition {
         if (cameraCueIds(side, bar, at) != null) {

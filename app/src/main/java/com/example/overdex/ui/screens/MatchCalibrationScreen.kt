@@ -171,20 +171,18 @@ fun MatchCalibrationScreen(
     var screenshotFilter by remember { mutableStateOf<CalibrationScreenshotFilter>(CalibrationScreenshotFilter.ThisScreen) }
     var showLibraryDialog by remember { mutableStateOf(false) }
     var showImagePicker by remember { mutableStateOf(false) }
-    val references = library.orEmpty().map { it.reference }
+    val matchRegions = matchCalibrationRegions
+    val orderedLibrary = remember(library) { orderCalibrationReferences(library.orEmpty()) }
+    val references = orderedLibrary.map { it.reference }
     val visibleIds = CalibrationScreenshotLibrary.filter(
         references, screenshotFilter, detectedScreenWidth, detectedScreenHeight
     ).map { it.id }.toSet()
-    val samples = library.orEmpty().filter { it.reference.id in visibleIds }
+    val samples = orderedLibrary.filter { it.reference.id in visibleIds }
     var selectedReferenceId by remember { mutableStateOf<String?>(null) }
     val selectedSample = library.orEmpty().firstOrNull { it.reference.id == selectedReferenceId }
         ?: samples.firstOrNull()
     val suggestions = remember(samples, selectedRegion, detectedDeviceModel, detectedScreenWidth, detectedScreenHeight) {
         calibrationSuggestions(samples, selectedRegion, detectedDeviceModel, detectedScreenWidth, detectedScreenHeight)
-    }
-    val allPickerSamples = remember(library, suggestions) {
-        val suggestedIds = suggestions.map { it.reference.id }.toSet()
-        suggestions + library.orEmpty().filterNot { it.reference.id in suggestedIds }
     }
     // A chosen folder owns quick cycling; bundled/device references remain
     // available through the visual chooser and act as the fallback library.
@@ -235,63 +233,6 @@ fun MatchCalibrationScreen(
         }
     }
 
-    val matchRegions = remember {
-        listOf(
-            CalibrationRegion.COUNTDOWN,
-            CalibrationRegion.TEAM_SELECT_LEAGUE_BADGE,
-            CalibrationRegion.TEAM_SELECT_LEAGUE_TEXT,
-            CalibrationRegion.TEAM_SELECT_RESTRICTIONS,
-            CalibrationRegion.TEAM_SELECT_USE_THIS_PARTY,
-            CalibrationRegion.TEAM_SELECT_ROSTER_1,
-            CalibrationRegion.TEAM_SELECT_ROSTER_2,
-            CalibrationRegion.TEAM_SELECT_ROSTER_3,
-            CalibrationRegion.TEAM_SELECT_ROSTER_NAME_1,
-            CalibrationRegion.TEAM_SELECT_ROSTER_NAME_2,
-            CalibrationRegion.TEAM_SELECT_ROSTER_NAME_3,
-            CalibrationRegion.VS_SCREEN,
-            CalibrationRegion.ANNOUNCEMENT,
-            CalibrationRegion.TRAINER_TEAM_INFO,
-            CalibrationRegion.OPPONENT_TEAM_INFO,
-            CalibrationRegion.PLAYER_SPECIES_NAME,
-            CalibrationRegion.OPPONENT_SPECIES_NAME,
-            CalibrationRegion.PLAYER_SHIELDS,
-            CalibrationRegion.OPPONENT_SHIELDS,
-            CalibrationRegion.PLAYER_POKE_BALLS,
-            CalibrationRegion.OPPONENT_POKE_BALLS,
-            CalibrationRegion.TRAINER_ACTIVE_TYPE,
-            CalibrationRegion.OPPONENT_ACTIVE_TYPE,
-            CalibrationRegion.TRAINER_HP,
-            CalibrationRegion.OPPONENT_HP,
-            CalibrationRegion.CHARGE_MOVE_EXECUTION,
-            CalibrationRegion.QTE_PROGRESS_TEXT,
-            CalibrationRegion.QTE_TYPE_ICONS,
-            CalibrationRegion.QTE_GLYPH_LEFT,
-            CalibrationRegion.QTE_GLYPH_MIDDLE,
-            CalibrationRegion.QTE_GLYPH_RIGHT,
-            CalibrationRegion.QTE_GLYPH_LOW_CENTER,
-            CalibrationRegion.EXIT_ICON,
-            CalibrationRegion.TRAINER_CHARGE_MOVE_CONTROLS,
-            CalibrationRegion.POINTER_COORDINATES,
-            CalibrationRegion.DECISION_TIMER,
-            CalibrationRegion.PLAYER_CHARGE_MOVE_NAME_LEFT,
-            CalibrationRegion.PLAYER_CHARGE_MOVE_EFFECTIVENESS_LEFT,
-            CalibrationRegion.PLAYER_CHARGE_MOVE_NAME_RIGHT,
-            CalibrationRegion.PLAYER_CHARGE_MOVE_EFFECTIVENESS_RIGHT,
-
-            CalibrationRegion.TRAINER_INACTIVE_POKEMON,
-            CalibrationRegion.MATCH_OUTCOME,
-            CalibrationRegion.ROCKET_VICTORY_SUMMARY,
-            CalibrationRegion.BATTLE_HUD,
-            CalibrationRegion.OPPONENT_TRAINER_HAND,
-            CalibrationRegion.CHARGED_IMPACT_HP,
-            CalibrationRegion.FORCED_REPLACEMENT_MESSAGE,
-            CalibrationRegion.PLAYER_TERMINAL_VISUAL,
-            CalibrationRegion.OPPONENT_TERMINAL_VISUAL,
-            CalibrationRegion.PLAYER_APPEARANCE,
-            CalibrationRegion.APPEARANCE_COLOR_REFERENCE,
-            CalibrationRegion.APPEARANCE_BACKGROUND
-        )
-    }
 
     fun getReadableName(region: CalibrationRegion): String {
         return when (region) {
@@ -1029,7 +970,7 @@ fun MatchCalibrationScreen(
     if (showImagePicker) {
         CalibrationScreenshotPicker(
             samples = if (screenshotFilter == CalibrationScreenshotFilter.ThisScreen) suggestions.ifEmpty { samples } else samples,
-            allSamples = allPickerSamples,
+            allSamples = orderedLibrary,
             showSuggestedLabel = screenshotFilter == CalibrationScreenshotFilter.ThisScreen && suggestions.isNotEmpty(),
             selectedId = selectedSample?.reference?.id,
             screenWidth = detectedScreenWidth,
@@ -1173,7 +1114,8 @@ internal fun loadCalibrationSamples(
         .map { name ->
             val label = bundledLabels.getValue(name)
             CalibrationSample(name, CalibrationScreenshotReference("asset:$name", label.name, 0, 0,
-                label.deviceLabel), "BUNDLED REFERENCE", label.tags)
+                label.deviceLabel),
+                if ("countdown_overlay" in label.tags) "CALIBRATION OVERLAY" else "BUNDLED REFERENCE", label.tags)
         }
     // Keep device-specific reference packs reachable even when a custom folder is selected.
     val samples = listOfNotNull(captured) + userLibrary + bundledLibrary

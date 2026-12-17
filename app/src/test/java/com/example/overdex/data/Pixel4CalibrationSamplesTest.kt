@@ -19,7 +19,7 @@ class Pixel4CalibrationSamplesTest {
             .map { it.jsonObject }.filter { it["deviceLabel"]?.jsonPrimitive?.content == "Google Pixel 4" }
         val labels = BundledCalibrationSampleCatalog.labels(catalog).filterValues { it.deviceLabel == "Google Pixel 4" }
         assertEquals(34, entries.size) // 33 supplied, plus the extra gallery screenshot discovered in the folder.
-        assertEquals(32, labels.size)
+        assertEquals(27, labels.size)
         assertFalse(labels.keys.any { "152222" in it || "153001" in it })
         for (entry in entries.filter { it["calibrationEligible"]?.jsonPrimitive?.content == "true" }) {
             val name = entry.getValue("assetFile").jsonPrimitive.content
@@ -31,7 +31,7 @@ class Pixel4CalibrationSamplesTest {
             assertNotNull(name, image)
             assertEquals(name, 1080, image.width)
             assertEquals(name, 2280, image.height)
-            assertEquals("Google Pixel 4", labels.getValue(name).deviceLabel)
+            assertEquals(entry["showInPicker"]?.jsonPrimitive?.content != "false", name in labels)
         }
         val tags = entries.flatMap { it.getValue("tags").jsonArray.map { tag -> tag.jsonPrimitive.content } }.toSet()
         assertTrue(tags.containsAll(setOf("team_select", "versus", "go", "qte_progress", "shield_choice",
@@ -45,7 +45,7 @@ class Pixel4CalibrationSamplesTest {
                 val image = ImageIO.read(File(assets, "battle_samples/$file"))
                 CalibrationScreenshotReference("asset:$file", label.name, image.width, image.height, label.deviceLabel)
             }
-        assertEquals(32, CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.ThisScreen, 1080, 2280).size)
+        assertEquals(27, CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.ThisScreen, 1080, 2280).size)
         assertTrue(CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.ThisScreen, 1080, 2400).isEmpty())
         assertEquals(references, CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.Device("Google Pixel 4"), 1080, 2400))
     }

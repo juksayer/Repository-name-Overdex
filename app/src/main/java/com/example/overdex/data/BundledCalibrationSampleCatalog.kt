@@ -22,9 +22,11 @@ object BundledCalibrationSampleCatalog {
         val root = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return emptyMap()
         if ((root["schemaVersion"] as? JsonPrimitive)?.intOrNull != 1) return emptyMap()
         val entries = root["entries"] as? JsonArray ?: return emptyMap()
-        return entries.mapNotNull { element ->
+        val derived = root["derivedReferences"] as? JsonArray
+        return (entries + derived.orEmpty()).mapNotNull { element ->
             val entry = element as? JsonObject ?: return@mapNotNull null
             if ((entry["calibrationEligible"] as? JsonPrimitive)?.booleanOrNull != true) return@mapNotNull null
+            if ((entry["showInPicker"] as? JsonPrimitive)?.booleanOrNull == false) return@mapNotNull null
             val file = (entry["assetFile"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
             if (!FILE_NAME.matches(file)) return@mapNotNull null
             val name = (entry["name"] as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) ?: return@mapNotNull null

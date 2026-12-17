@@ -112,7 +112,8 @@
         "player_entry"
       ],
       "assetSha256": "bbfaea38b51a9419e2d487e0685ad5d1d5491c78c02951e46c1d3dcf6fb96768",
-      "assetBytes": 432236
+      "assetBytes": 432236,
+      "showInPicker": false
     },
     {
       "sourceFile": "Screenshot_20261108_151936.png",
@@ -129,7 +130,8 @@
         "trainer_throw"
       ],
       "assetSha256": "c6ce6fa9c9892a017273f8c2b8185ddf0c63a7278b307b8a9f62ca7f07a557bd",
-      "assetBytes": 495274
+      "assetBytes": 495274,
+      "showInPicker": false
     },
     {
       "sourceFile": "Screenshot_20261108_151956.png",
@@ -146,7 +148,8 @@
         "opponent_entry"
       ],
       "assetSha256": "c4de8956e255e91ac3c97069f7f18e9a717bd87064fdf96d1fce9fe7047fdc02",
-      "assetBytes": 387080
+      "assetBytes": 387080,
+      "showInPicker": false
     },
     {
       "sourceFile": "Screenshot_20261108_152009.png",
@@ -164,7 +167,8 @@
         "two_charged_moves"
       ],
       "assetSha256": "5cee3777de62443454d58c4cefb4f1c9dd62770820686d56b2972429c6299546",
-      "assetBytes": 489931
+      "assetBytes": 489931,
+      "showInPicker": false
     },
     {
       "sourceFile": "Screenshot_20261108_152027.png",
@@ -412,7 +416,8 @@
         "decision_timer"
       ],
       "assetSha256": "6716ee5dd75e0443485f3a7d0210491a477038ad3ac461671f2507e405e0e079",
-      "assetBytes": 473479
+      "assetBytes": 473479,
+      "showInPicker": false
     },
     {
       "sourceFile": "Screenshot_20261108_153001.png",
@@ -602,7 +607,8 @@
         "win"
       ],
       "assetSha256": "d3389f113fe04796c96b3fea740b146088c39af5e15a5de19feabdfec34534b5",
-      "assetBytes": 464298
+      "assetBytes": 464298,
+      "showInPicker": false
     },
     {
       "sourceFile": "Screenshot_20261108_153541.png",
@@ -714,7 +720,8 @@
       ],
       "assetSha256": "8288b15d6275944e6270ba9942c07c2c9a27bbe3c4ab510ff1d45d6f7b5fd18b",
       "assetBytes": 410092,
-      "reviewNotes": "Clear opening 3 with player Go Turtonator toast. Initial send-out camera hides small inactive cards; combine with GO for their initial shading."
+      "reviewNotes": "Clear opening 3 with player Go Turtonator toast. Initial send-out camera hides small inactive cards; combine with GO for their initial shading.",
+      "showInPicker": false
     },
     {
       "collectionId": "moondrop-2026-11-10",
@@ -732,7 +739,8 @@
       ],
       "assetSha256": "15f6ad22eed713c39ba89e085a946cd2ab90f5853f64b9e94725ec52f146b83a",
       "assetBytes": 488381,
-      "reviewNotes": "Complete wide GO glyph. Transitioning/faded badges and shaded controls/cards are not positive normal-badge OCR examples."
+      "reviewNotes": "Complete wide GO glyph. Transitioning/faded badges and shaded controls/cards are not positive normal-badge OCR examples.",
+      "showInPicker": false
     },
     {
       "collectionId": "moondrop-2026-11-10",
@@ -1037,6 +1045,114 @@
       "assetSha256": "bec01c31b7e0355b4bb1394f686c2a69ce024c12d9e827f2d3a41f545da9498c",
       "assetBytes": 552023,
       "reviewNotes": "Ordinary battlefield with SUPER EFFECTIVE! above the opponent Sneasel HP bar; yellow remaining fill and a small orange damage trail. Team badges, both HP bars, inactive cards and charged controls are visible. The still establishes text placement, not the source attack, timing or cause."
+    }
+  ],
+  "derivedReferences": [
+    {
+      "calibrationEligible": true,
+      "assetFile": "pixel4-countdown-overlay.jpg",
+      "name": "Countdown overlay · 3 / 2 / 1 / GO",
+      "deviceLabel": "Google Pixel 4",
+      "tags": [
+        "countdown_overlay"
+      ],
+      "width": 1080,
+      "height": 2280,
+      "inputs": [
+        {
+          "glyph": "GO",
+          "assetFile": "pixel4-20261108-152009-go.jpg",
+          "assetSha256": "5cee3777de62443454d58c4cefb4f1c9dd62770820686d56b2972429c6299546"
+        },
+        {
+          "glyph": "3",
+          "digitBounds": [
+            383,
+            928,
+            691,
+            1388
+          ],
+          "assetFile": "pixel4-20261108-151920-countdown-3.jpg",
+          "assetSha256": "bbfaea38b51a9419e2d487e0685ad5d1d5491c78c02951e46c1d3dcf6fb96768"
+        },
+        {
+          "glyph": "2",
+          "digitBounds": [
+            374,
+            915,
+            700,
+            1396
+          ],
+          "assetFile": "pixel4-20261108-151936-countdown-2.jpg",
+          "assetSha256": "c6ce6fa9c9892a017273f8c2b8185ddf0c63a7278b307b8a9f62ca7f07a557bd"
+        },
+        {
+          "glyph": "1",
+          "digitBounds": [
+            396,
+            918,
+            689,
+            1396
+          ],
+          "assetFile": "pixel4-20261108-151956-countdown-1.jpg",
+          "assetSha256": "c4de8956e255e91ac3c97069f7f18e9a717bd87064fdf96d1fce9fe7047fdc02"
+        }
+      ],
+      "assetSha256": "80acd242781569bc0993afafdd0c6974fbb3a6440e53f90cdcf6a01ec7101cde",
+      "assetBytes": 587024
+    },
+    {
+      "calibrationEligible": true,
+      "assetFile": "moondrop-countdown-overlay.jpg",
+      "name": "Countdown overlay · 3 / 2 / 1 / GO",
+      "deviceLabel": "MOONDROP MD-PH-001",
+      "tags": [
+        "countdown_overlay"
+      ],
+      "width": 1080,
+      "height": 2400,
+      "inputs": [
+        {
+          "glyph": "GO",
+          "assetFile": "moondrop-20261110-05-countdownglyphgo.jpg",
+          "assetSha256": "15f6ad22eed713c39ba89e085a946cd2ab90f5853f64b9e94725ec52f146b83a"
+        },
+        {
+          "glyph": "3",
+          "digitBounds": [
+            373,
+            975,
+            698,
+            1460
+          ],
+          "assetFile": "moondrop-20261110-04-countdownglyph3.jpg",
+          "assetSha256": "8288b15d6275944e6270ba9942c07c2c9a27bbe3c4ab510ff1d45d6f7b5fd18b"
+        },
+        {
+          "glyph": "2",
+          "digitBounds": [
+            373,
+            973,
+            698,
+            1454
+          ],
+          "sourceFile": "CountdownGlyph2.png",
+          "sourceSha256": "90593911542bf1441acbdcb296d196d28a6613a386704a0ab33934897ff1ac16"
+        },
+        {
+          "glyph": "1",
+          "digitBounds": [
+            396,
+            978,
+            688,
+            1455
+          ],
+          "sourceFile": "CountdownGlyph1.png",
+          "sourceSha256": "4ba04ebcf4b868e9c41163592e650314e2bb6c6e436eb8e5a5be5c0c4a9dd376"
+        }
+      ],
+      "assetSha256": "4ff0259476c80efdc7340ab5f4ba81438277f24ad5a9c0e271ab19e10c3caaba",
+      "assetBytes": 578005
     }
   ]
 }

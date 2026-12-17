@@ -20,10 +20,31 @@ data class Move(
     val energy: Int, // For Fast: Energy Gain. For Charged: Energy Cost.
     val isFast: Boolean,
     val turns: Int? = null, // PvP turns (1 turn = 0.5s). Only for Fast moves.
+    /** Original definition, including both energy fields and any charged-move timing.
+     * Older records and moves without a catalogue source have no reference. */
+    val reference: GameMasterMove? = null,
 ) {
+    /** The source is the only authority for this ID. Display names can be shared. */
+    val moveId: String? get() = reference?.moveId
+
     /**
      * Damage Per Energy (DPE) ratio. Only applicable for charged moves.
      */
     val dpe: Double? // Damage Per Energy
         get() = if (!isFast && energy > 0) damage.toDouble() / energy else null
 }
+
+/** Keep the existing caller-specific type and cost policies while retaining the source. */
+internal fun GameMasterMove.toDomainMove(
+    resolvedType: PokemonType,
+    isFast: Boolean,
+    chargedCost: Int = energy,
+): Move = Move(
+    name = name,
+    type = resolvedType,
+    damage = power,
+    energy = if (isFast) energyGain else chargedCost,
+    isFast = isFast,
+    turns = if (isFast) turns else null,
+    reference = this,
+)

@@ -1,5 +1,6 @@
 package com.example.overdex.model
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /**
@@ -11,7 +12,18 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class GameMaster(
     val pokemon: List<GameMasterPokemon>,
-    val moves: List<GameMasterMove>
+    val moves: List<GameMasterMove>,
+    val timestamp: String? = null,
+)
+
+/** Identifies the source catalogue, including all forms and distinct move entries. */
+data class GameMasterIdentity(
+    /** Verbatim source metadata, absent when the catalogue supplies no timestamp. */
+    val sourceTimestamp: String?,
+    /** Lowercase SHA-256 of the original file bytes, including formatting and ignored fields. */
+    val sha256: String,
+    val pokemonEntryCount: Int,
+    val moveEntryCount: Int,
 )
 
 /**
@@ -47,7 +59,8 @@ data class GameMasterFamily(
 )
 
 /**
- * Raw move data entry in the GameMaster.
+ * One source definition. Stat vectors contain signed [attack, defense] stage changes.
+ * Keep the general and side-specific vectors separate even when their values overlap.
  */
 @Serializable
 data class GameMasterMove(
@@ -57,5 +70,21 @@ data class GameMasterMove(
     val power: Int,
     val energy: Int,
     val energyGain: Int,
-    val turns: Int = 1
-)
+    @SerialName("turns") val sourceTurns: Int? = null,
+    val cooldown: Int? = null,
+    val buffs: List<Int>? = null,
+    val buffTarget: String? = null,
+    val buffApplyChance: String? = null,
+    val buffsSelf: List<Int>? = null,
+    val buffsOpponent: List<Int>? = null,
+    val abbreviation: String? = null,
+    val archetype: String? = null,
+    val unlisted: Boolean? = null,
+) {
+    /** Existing duration calculations use one turn when the source omits it. */
+    val turns: Int get() = sourceTurns ?: 1
+
+    /** Retain the original decimal text (for example ".125") alongside this numeric view. */
+    val statChangeProbability: Double?
+        get() = buffApplyChance?.toDoubleOrNull()?.takeIf { it in 0.0..1.0 }
+}

@@ -50,6 +50,7 @@ internal class LiveBattlefieldHpTracker(
     private var cached = HpBarFrameDiagnostics(emptyMap(), emptyMap())
     private var recoveryEpoch = 0L
     private var recoveryInFlight = false
+    private val returnAnchors = mutableMapOf<ActivePokemonSide, Pair<Long, ActiveHpBarMeasurement>>()
 
     internal class RecoveryRequest(
         val at: Long,
@@ -68,6 +69,25 @@ internal class LiveBattlefieldHpTracker(
     @Synchronized fun invalidateRecovery() {
         recoveryEpoch++
         lastWideScanAt = null
+        returnAnchors.clear()
+    }
+
+    /** Only called for two independently remeasured normal-camera outlines. */
+    @Synchronized fun acceptCameraReturn(side: ActivePokemonSide, bar: ActiveHpBarMeasurement, at: Long): Boolean {
+        if (at <= (appearanceBoundaries[side] ?: Long.MIN_VALUE) || latestFrameAt?.let { at < it } == true) return false
+        if (!tracker.acceptRecovery(side, bar, at)) return false
+        returnAnchors[side] = at to bar
+        return true
+    }
+
+    /** Only the freshly verified return outline can extend the ordinary band temporarily. */
+    private fun returnTerritory(side: ActivePokemonSide, normal: BattleCropBounds,
+        height: Int, at: Long): BattleCropBounds {
+        val (anchorAt, bar) = returnAnchors[side] ?: return normal
+        if (at - anchorAt !in 1..1_000_000_000L) return normal
+        val padding = (bar.width * .30f).toInt()
+        return normal.copy(top = minOf(normal.top, (bar.top - padding).coerceAtLeast(0)),
+            bottom = maxOf(normal.bottom, (bar.bottom + padding).coerceAtMost(height)))
     }
 
     /** Capture-space territory for the receiving side; no pixels or cached measurement. */
@@ -127,7 +147,9 @@ internal class LiveBattlefieldHpTracker(
             at = frame.capturedAtMonotonicTimeNanos,
             resolveRegions = {
                 ActivePokemonSide.entries.mapNotNull { side ->
-                    hpTerritory(side, bitmap.width, bitmap.height)?.let { side to it }
+                    hpTerritory(side, bitmap.width, bitmap.height)?.let {
+                        side to returnTerritory(side, it, bitmap.height, frame.capturedAtMonotonicTimeNanos)
+                    }
                 }.toMap()
             },
             scan = { scanFrame(frame, it, timing) },

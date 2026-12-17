@@ -2362,42 +2362,17 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     Log.d("OVERDEX", "Move EnergyGain = ${bubble?.energyGain}")
                 }
 
-                val fastMoves = gameMasterPokemon?.fastMoves
-                    ?.mapNotNull { moveId ->
-                        gameMasterLoader.getMove(moveId)?.let { move ->
-                            Move(
-                                name = move.name,
-                                type = try {
-                                    PokemonType.valueOf(move.type.uppercase())
-                                } catch (e: Exception) {
-                                    PokemonType.NORMAL
-                                },
-                                damage = move.power,
-                                energy = move.energyGain,
-                                isFast = true,
-                                turns = move.turns
-                            )
-                        }
+                fun importedMoves(ids: List<String>?, fast: Boolean) = ids.orEmpty().mapNotNull { moveId ->
+                    val move = gameMasterLoader.getMove(moveId) ?: return@mapNotNull null
+                    val type = try {
+                        PokemonType.valueOf(move.type.uppercase())
+                    } catch (e: Exception) {
+                        PokemonType.NORMAL
                     }
-                    ?: emptyList()
-
-                val chargedMoves = gameMasterPokemon?.chargedMoves
-                    ?.mapNotNull { moveId ->
-                        gameMasterLoader.getMove(moveId)?.let { move ->
-                            Move(
-                                name = move.name,
-                                type = try {
-                                    PokemonType.valueOf(move.type.uppercase())
-                                } catch (e: Exception) {
-                                    PokemonType.NORMAL
-                                },
-                                damage = move.power,
-                                energy = move.energy,
-                                isFast = false
-                            )
-                        }
-                    }
-                    ?: emptyList()
+                    move.toDomainMove(type, isFast = fast)
+                }
+                val fastMoves = importedMoves(gameMasterPokemon?.fastMoves, fast = true)
+                val chargedMoves = importedMoves(gameMasterPokemon?.chargedMoves, fast = false)
                 pokemonEntities.add(
                     PokemonEntity(
                         id = id,

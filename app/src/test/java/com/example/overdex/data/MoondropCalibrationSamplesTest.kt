@@ -20,7 +20,7 @@ class MoondropCalibrationSamplesTest {
             .map { it.jsonObject }.filter { it["collectionId"]?.jsonPrimitive?.content == "moondrop-2026-11-10" }
         val labels = BundledCalibrationSampleCatalog.labels(catalog).filterValues { it.deviceLabel == device }
         assertEquals(21, entries.size)
-        assertEquals(21, labels.size)
+        assertEquals(20, labels.size)
         assertEquals(21, entries.map { it.getValue("sourceSha256").jsonPrimitive.content }.toSet().size)
         assertFalse(entries.any { it.getValue("sourceFile").jsonPrimitive.content == "YouWinAndCheckmark.png" })
         for (entry in entries) {
@@ -32,7 +32,7 @@ class MoondropCalibrationSamplesTest {
             val image = requireNotNull(ImageIO.read(file)) { name }
             assertEquals(name, 1080, image.width)
             assertEquals(name, 2400, image.height)
-            assertEquals(device, labels.getValue(name).deviceLabel)
+            assertEquals(entry["showInPicker"]?.jsonPrimitive?.content != "false", name in labels)
             assertTrue(name, entry.getValue("sourceSha256").jsonPrimitive.content.matches(Regex("[0-9a-f]{64}")))
         }
         val tags = entries.flatMap { it.getValue("tags").jsonArray.map { tag -> tag.jsonPrimitive.content } }.toSet()
@@ -55,12 +55,12 @@ class MoondropCalibrationSamplesTest {
             CalibrationScreenshotReference("asset:$name", label.name, image.width, image.height, label.deviceLabel)
         }
         val moondrop = CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.ThisScreen, 1080, 2400)
-        assertEquals(21, moondrop.size)
+        assertEquals(20, moondrop.size)
         assertTrue(moondrop.all { it.deviceLabel == device })
         assertEquals(moondrop, CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.Device(device), 1080, 2280))
         val pixel = CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.ThisScreen, 1080, 2280)
-        assertEquals(32, pixel.size)
+        assertEquals(27, pixel.size)
         assertTrue(pixel.all { it.deviceLabel == "Google Pixel 4" })
-        assertEquals(53, CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.All, 1080, 2400).size)
+        assertEquals(47, CalibrationScreenshotLibrary.filter(references, CalibrationScreenshotFilter.All, 1080, 2400).size)
     }
 }
