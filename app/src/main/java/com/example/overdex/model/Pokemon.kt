@@ -27,6 +27,8 @@ data class Pokemon(
     val baseAttack: Int = 0,
     val baseDefense: Int = 0,
     val baseStamina: Int = 0,
+    /** Current reference lookup only. Stored cards and their selected move labels are separate. */
+    val movePool: PokemonMovePool? = null,
 ) {
     /** The Pokédex ID formatted with a leading hash and padding (e.g., #006). */
     val formattedId: String get() = "#${id.toString().padStart(3, '0')}"

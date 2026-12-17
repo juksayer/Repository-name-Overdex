@@ -43,6 +43,9 @@ class GameMasterLoader private constructor(source: Lazy<ByteArray>) {
 
     fun allMoves(): List<GameMasterMove> = gameMaster.moves
 
+    /** Repository and registration share the same resolver and the same asset snapshot. */
+    internal val pokemonMoves by lazy { PokemonMoveCatalogue(this) }
+
     /** Includes Pokémon GO's visible base name as an alias for form-specific entries. */
     fun allPokemonNames(): Set<String> = gameMaster.pokemon
         .flatMap { listOf(it.speciesName, it.speciesName.substringBefore(" (")) }

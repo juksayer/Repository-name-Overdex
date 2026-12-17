@@ -28,8 +28,6 @@ class TeamImportStore(context: Context, private val game: GameMasterLoader, priv
     val forms = _forms.asStateFlow()
     internal val repeatHeader = MutableStateFlow(false)
     val binder = dao.getAllOwnedPokemonWithSpecies()
-    private val references by lazy { game.allPokemon().groupBy { it.dex } }
-    private val moveNames by lazy { game.allMoves().associate { it.moveId to it.name } }
 
     internal fun restore(catalogue: RegistrationCatalogue) {
         val value = try { file.openRead().use { teamImportJson.decodeFromString<TeamImport>(it.readBytes().decodeToString()) } }
@@ -46,35 +44,43 @@ class TeamImportStore(context: Context, private val game: GameMasterLoader, priv
     }
 
     private fun publish(value: TeamImport, catalogue: RegistrationCatalogue) {
-        val r = value.draft.resolve(catalogue, forTeamReview = true)
-        _resolution.value = r
-        // Use the actual equipped moves and typing to narrow regional forms.
-        // Shadow is stored on the owned card independently of the form name.
-        val types = value.draft.evidence.filter { it.read.field == "TYPE" }.map { it.read.value.lowercase() }.toSet()
-        _forms.value = if (!r.ready) emptyList() else references[r.species?.id].orEmpty()
-            .filter { form ->
-                (types.isEmpty() || form.types.filterNot { it == "none" }.containsAll(types)) &&
-                    form.fastMoves.any { moveNames[it] == r.fastMove } &&
-                    r.chargedMoves.all { move -> form.chargedMoves.any { moveNames[it] == move } }
-            }.map { it.speciesName.removeSuffix(" (Shadow)") }.distinct()
+        // Detached OCR label catalogues cannot authorize a card. The ordinary path already
+        // shares this loader with the repository, including its form and ID resolution.
+        val current = if (catalogue.current === game.pokemonMoves) catalogue
+            else buildRegistrationCatalogue(catalogue.species, game)
+        val r = value.draft.resolve(current, forTeamReview = true)
+        // The stored card separates the Shadow flag from the regional/form label.
+        val candidates = r.species?.movePool?.forms.orEmpty()
+        val shadow = value.draft.observed("STATUS").singleOrNull()?.let { it == "shadow" }
+            ?: value.draft.observed("SHADOW").isNotEmpty()
+        val choices = candidates.groupBy { it.speciesName.removeSuffix(" (Shadow)") }
+            .filterValues { forms -> forms.any { it.speciesName.endsWith(" (Shadow)") == shadow } }
+        _forms.value = if (!r.ready) emptyList() else choices.keys.toList()
+        _resolution.value = if (value.selectedForm == null || !r.ready) r else
+            r.forForms(game.pokemonMoves, choices[value.selectedForm].orEmpty())
         _session.value = value
     }
 
     internal val readyToKeep: Boolean get() {
         val choices = forms.value
-        return resolution.value?.ready == true && (choices.size == 1 || session.value?.selectedForm in choices)
+        return resolution.value?.ready == true && chosenForm(choices) != null
+    }
+
+    private fun chosenForm(choices: List<String>): String? {
+        val selected = session.value?.selectedForm ?: return choices.singleOrNull()
+        return selected.takeIf { it in choices }
     }
 
     internal fun needsFormChoice(id: String): Boolean = session.value?.let {
         it.draft.cardId == id && resolution.value?.ready == true &&
-            forms.value.size > 1 && it.selectedForm !in forms.value
+            forms.value.isNotEmpty() && chosenForm(forms.value) == null
     } == true
 
     internal fun currentCard(): OwnedPokemon? {
         val s = session.value ?: return null
         val r = resolution.value ?: return null
         val card = s.draft.card(r) ?: return null
-        val form = s.selectedForm?.takeIf { it in forms.value } ?: forms.value.singleOrNull() ?: return null
+        val form = chosenForm(forms.value) ?: return null
         val status = s.draft.observed("STATUS").singleOrNull()
         return card.copy(
             speciesName = form,

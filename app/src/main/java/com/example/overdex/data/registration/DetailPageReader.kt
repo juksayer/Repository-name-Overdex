@@ -1,6 +1,6 @@
 package com.example.overdex.data.registration
 
-import com.example.overdex.model.Move
+import com.example.overdex.data.PokemonMoveCatalogue
 import com.example.overdex.model.Pokemon
 import com.example.overdex.model.PokemonType
 import java.util.Locale
@@ -40,16 +40,29 @@ internal fun registrationMoveName(line: DetailTextLine, names: Map<String, Strin
 }
 
 /** Reference identities and moves, including the undirected candy/evolution family. */
-class RegistrationCatalogue(val species: List<Pokemon>) {
-    val byName = species.associateBy { textKey(it.name) }
-    val fastMoves = moveLabels(Pokemon::fastMoves)
-    val chargedMoves = moveLabels(Pokemon::chargedMoves)
+class RegistrationCatalogue internal constructor(
+    val species: List<Pokemon>,
+    private val spellings: Map<Int, RegistrationLabels>,
+    internal val current: PokemonMoveCatalogue? = null,
+) {
+    constructor(species: List<Pokemon>) : this(species, emptyMap())
+
+    val byName = species.groupBy { textKey(it.name) }.mapNotNull { (name, matches) ->
+        matches.singleOrNull()?.let { name to it }
+    }.toMap()
+    val fastMoves = moveLabels(fast = true)
+    val chargedMoves = moveLabels(fast = false)
     private val links = mutableMapOf<String, MutableSet<String>>()
 
     // Preserve the first spelling per species for OCR without dropping same-name definitions.
-    private fun moveLabels(pool: (Pokemon) -> List<Move>) = species.flatMap { pokemon ->
-        pool(pokemon).map { it.name }.distinctBy(::textKey)
+    private fun moveLabels(fast: Boolean) = species.flatMap { pokemon ->
+        val labels = spellings[pokemon.id]
+        val names = if (fast) labels?.fast.orEmpty() + pokemon.fastMoves.map { it.name }
+            else labels?.charged.orEmpty() + pokemon.chargedMoves.map { it.name }
+        names.distinctBy(::textKey)
     }.associateBy(::textKey)
+
+    internal val labelsOnly: Boolean get() = current == null && spellings.isNotEmpty()
 
     init {
         species.forEach { pokemon ->

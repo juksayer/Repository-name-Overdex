@@ -26,7 +26,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
@@ -185,12 +184,47 @@ internal object BattleHudOverlayGeometry {
         return if (clear.height >= readableHeight && clear.height > dock.height) clear else dock
     }
 
+    /**
+     * Keep a roomy dock when there is one; otherwise reserve a right-hand lane
+     * for the complete list. A fallback is presentation-only, never a saved drag.
+     */
+    fun readableRightPanelBox(displayWidth: Int, displayHeight: Int, preferred: PanelBox,
+                              calibration: BattleCalibration, density: Float): PanelBox {
+        // Tall enough for the roster, a full-size list, and a wrapped switch hint.
+        val wanted = (304 * density).roundToInt()
+        if (preferred.left >= displayWidth / 2 && preferred.height - preferred.badgeJointPx >= wanted) {
+            return preferred
+        }
+        val end = ((calibration.opponentTeamInfoRegion.x + calibration.opponentTeamInfoRegion.width) *
+            displayWidth).roundToInt().coerceIn(displayWidth / 2 + 1, displayWidth)
+        val middle = displayWidth / 2 + 1 // allow the final one-pixel left trim
+        val wide = (184 * density).roundToInt().coerceIn(1, end - middle + 1)
+        val bench = calibration.trainerInactivePokemonRegion
+        val beforeBench = kotlin.math.floor(bench.x * displayWidth).toInt() - 1
+        val additional = with(calibration) {
+            listOf(trainerInactivePokemonRegion, trainerChargeMoveControlsRegion,
+                forcedReplacementMessageRegion, decisionTimerRegion)
+        }
+        val choices = listOf(end, beforeBench, displayWidth).distinct().filter { it > middle }.mapNotNull { right ->
+            val left = (right - wide).coerceAtLeast(middle)
+            val width = right - left
+            // A rail needs enough width for labels plus icons.
+            if (width < (96 * density).roundToInt()) return@mapNotNull null
+            panelBox(displayWidth, displayHeight, left, preferred.top, width, wanted,
+                calibration, density, preferFullHeight = true, additionalProtected = additional)
+        }
+        return choices.maxWithOrNull(compareBy<PanelBox> { it.height - it.badgeJointPx }
+            .thenBy { it.width }.thenBy { it.left })
+            ?.takeIf { it.height >= (82 * density).roundToInt() } ?: preferred
+    }
+
     /** Fit the entire calibrated box in a clear band, independently of which rows are showing. */
     fun panelBox(displayWidth: Int, displayHeight: Int, left: Int, top: Int, width: Int, height: Int,
-                 calibration: BattleCalibration, density: Float, preferFullHeight: Boolean = false): PanelBox {
+                 calibration: BattleCalibration, density: Float, preferFullHeight: Boolean = false,
+                 additionalProtected: List<com.example.overdex.model.AnchorRegion> = emptyList()): PanelBox {
         // Team badges and their resource crops can be calibrated separately. Protect
         // both sides so a saved window or a manual drag cannot cover the native counts.
-        val protected = protectedRegions(calibration)
+        val protected = protectedRegions(calibration) + additionalProtected
         val w = width.coerceIn(1, displayWidth)
         val x = left.coerceIn(0, displayWidth - w)
         // A box placed at the opponent seam can interlock with its lower corners.
@@ -229,7 +263,7 @@ internal object BattleHudOverlayGeometry {
         var clear = listOf(0 until displayHeight)
         for (region in protected) {
             if (x + w <= kotlin.math.floor(region.x * displayWidth) ||
-                x >= kotlin.math.ceil((region.x + region.width) * displayWidth)) continue
+                (x - 1).coerceAtLeast(0) >= kotlin.math.ceil((region.x + region.width) * displayWidth)) continue
             val above = kotlin.math.floor(region.y * displayHeight).toInt() - 2
             val below = kotlin.math.ceil((region.y + region.height) * displayHeight).toInt() + 1
             clear = clear.flatMap { band ->
@@ -480,14 +514,12 @@ private fun OverlayPanel(
     val available = with(density) { maxBattlePanelHeightPx?.toDp() }
     val attachedBelowBadge = available != null && !overlapsNativeBadge
     val topPadding = if (attachedBelowBadge) badgeJointPx.toFloat() else naturalTop
-    val moveCount = (opponentMoves?.fastMoves?.size ?: 0) + (opponentMoves?.chargedMoves?.size ?: 0)
-    val roomyMoveBudget = (if (moveCount > 4) 56 else 49).dp
     val dockBody = available?.minus(with(density) { topPadding.toDp() })
-    val tightDock = badgeJointPx > 0 && dockBody != null && dockBody < 110.dp
-    val compact = tightDock || available != null && available < with(density) { topPadding.toDp() } + roomyMoveBudget
-    val rosterTop = if (compact && !attachedBelowBadge) 0f else topPadding
-    val rosterHeight = if (tightDock) 16.dp else if (compact) (requireNotNull(available) - with(density) { rosterTop.toDp() } - (if (moveCount > 4) 39 else 27).dp)
-        .coerceIn(14.dp, 30.dp) else 36.dp
+    val tightDock = dockBody != null && dockBody < 72.dp
+    val rosterTop = if (tightDock && !attachedBelowBadge) 0f else topPadding
+    val rosterHeight = if (tightDock) {
+        (requireNotNull(dockBody) - 18.dp).coerceIn(22.dp, 42.dp)
+    } else 46.dp
     Column(
         modifier = Modifier.width(teamInfoWidth).then(
             if (available == null) Modifier else Modifier.heightIn(max = available)
@@ -516,9 +548,9 @@ private fun OverlayPanel(
             // inactive cards share their edges so every available pixel can
             // belong to the sprites.
             Column(Modifier.fillMaxWidth()
-                .then(if (badgeJointPx > 0 || !compact && !attachedBelowBadge) Modifier.battleHudBadgeBackground()
+                .then(if (badgeJointPx > 0 || !tightDock && !attachedBelowBadge) Modifier.battleHudBadgeBackground()
                     else Modifier.background(BattleHudBadgeStyle.background, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)))
-                .padding(start = 8.dp, end = 8.dp, top = with(density) { rosterTop.toDp() }, bottom = if (compact) 0.dp else with(density) { rosterBottom.toDp() })) {
+                .padding(start = 8.dp, end = 8.dp, top = with(density) { rosterTop.toDp() }, bottom = if (tightDock) 0.dp else with(density) { rosterBottom.toDp() })) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     repeat(3) { index ->
                         val observed = opponentSpecies.getOrNull(index)
@@ -567,6 +599,7 @@ private fun OverlayPanel(
                     val unsubscribe = prefs.observeHud { appearance = it }
                     onDispose { unsubscribe() }
                 }
+                val readableAppearance = appearance.copy(fontSp = appearance.fontSp.coerceAtLeast(11))
                 val moves = opponentMoves?.let { pool ->
                     pool.fastMoves.map { HudMoveRow(it, true) } +
                         pool.chargedMoves.map { HudMoveRow(it, false) }
@@ -577,7 +610,7 @@ private fun OverlayPanel(
                 val moveColumn: @Composable (List<HudMoveRow>) -> Unit = { rows ->
                     Column(Modifier.fillMaxWidth()) {
                         rows.forEach { (move, isFast) ->
-                            MovePossibilityLine(listOf(move), moveLabels, appearance,
+                            MovePossibilityLine(listOf(move), moveLabels, readableAppearance,
                                 assumedMove = estimate?.takeUnless { !isFast || it.moveIdentified }?.assumedMoveName,
                                 energy = estimate?.energy?.takeUnless { isFast },
                                 fastGain = fastGain.takeUnless { isFast }, compactIcons = tightDock)
@@ -593,7 +626,7 @@ private fun OverlayPanel(
                         Box(Modifier.padding(end = 2.dp)) { OpponentHudStatus(estimate) }
                     }
                 } else {
-                    FitBattleHudMoves(moveModifier, moves, appearance, moveColumn, tightDock) { OpponentHudStatus(estimate) }
+                    FitBattleHudMoves(moveModifier, moves, readableAppearance, moveColumn) { OpponentHudStatus(estimate) }
                 }
             }
             // Once explicitly selected, keep the experiment reachable after
@@ -607,30 +640,23 @@ private fun OverlayPanel(
 
 private data class HudMoveRow(val move: OverlayMovePossibility, val isFast: Boolean)
 
-/**
- * Keep every candidate inside the existing protected band. Use columns for
- * crowded docks, then fit the actual content if names wrap or text is enlarged.
- * Scaling changes presentation only; no row or evidence status is dropped.
- */
+/** Use the available height without shrinking, scrolling, or showing a partial list. */
 @Composable
 private fun FitBattleHudMoves(
     modifier: Modifier,
     rows: List<HudMoveRow>,
     appearance: HudMoveAppearance,
     moves: @Composable (List<HudMoveRow>) -> Unit,
-    tightDock: Boolean,
     status: @Composable () -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val rowHeight = maxOf((if (tightDock) 11 else 13).dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
+        val rowHeight = maxOf(13.dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
             appearance.rowPaddingDp.dp.roundToPx()
         val moveCount = rows.size
-        val twoColumns = width >= 100.dp.roundToPx() && moveCount > 2 &&
-            height < moveCount * rowHeight + 12.dp.roundToPx()
-        // Compose the chosen layout only. Hidden probe rows still appear in
-        // Compose's semantics tree and would expose duplicate moves.
+        val twoColumns = width >= 174.dp.roundToPx() && moveCount > 2 &&
+            height < moveCount * rowHeight + 16.dp.roundToPx()
         val content = subcompose("moves") {
             Column(Modifier.fillMaxWidth().padding(start = if (twoColumns) 4.dp else 8.dp, bottom = 2.dp)) {
                 if (twoColumns) {
@@ -640,17 +666,27 @@ private fun FitBattleHudMoves(
                         Box(Modifier.weight(1f)) { moves(rows.drop(split)) }
                     }
                 } else moves(rows)
-                status()
             }
         }.single().measure(Constraints.fixedWidth(width))
-        val fittedHeight = content.height.coerceIn(constraints.minHeight, height)
-        val scale = if (content.height > fittedHeight) fittedHeight.toFloat() / content.height else 1f
-        layout(width, fittedHeight) {
-            if (fittedHeight > 0) content.placeWithLayer(0, 0) {
-                transformOrigin = TransformOrigin(1f, 0f)
-                scaleX = scale
-                scaleY = scale
+        if (content.height <= height) {
+            val statusRow = subcompose("status") {
+                Box(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp)) { status() }
+            }.single().measure(Constraints.fixedWidth(width))
+            val fitsStatus = statusRow.height <= height - content.height
+            val usedHeight = content.height + if (fitsStatus) statusRow.height else 0
+            layout(width, usedHeight.coerceAtLeast(constraints.minHeight)) {
+                content.placeRelative(0, 0)
+                if (fitsStatus) statusRow.placeRelative(0, content.height)
             }
+        } else {
+            // A user-edited crop or unusually large font can leave no safe band.
+            // Prefer a visible warning over unreadable text or painting into a crop.
+            val warning = subcompose("no-room") {
+                Text("No clear space for all moves", color = Color.White, fontSize = 11.sp,
+                    modifier = Modifier.testTag("battle-hud-moves-no-room")
+                        .background(Color(0xDC141918)).padding(horizontal = 3.dp))
+            }.single().measure(constraints)
+            layout(width, warning.height) { warning.placeRelative(0, 0) }
         }
     }
 }
@@ -673,7 +709,7 @@ private fun RowScope.OpponentSpeciesCell(
         }
     }
     Box(
-        modifier = Modifier.weight(1f).height(height)
+        modifier = Modifier.weight(1f).height(height).testTag("opponent-hud-card")
             .clickable(enabled = species != null && !species.isFainted, role = Role.Button, onClick = onClick)
             .background(Color(0x18005E5B), RoundedCornerShape(6.dp))
             .border(1.dp, Color(0x55005E5B), RoundedCornerShape(6.dp)),
@@ -686,7 +722,7 @@ private fun RowScope.OpponentSpeciesCell(
             AsyncImage(
                 model = spriteRequest,
                 contentDescription = "${BattleSpeciesDisplay.name(species.speciesName)} sprite",
-                modifier = Modifier.size(minOf(33.dp, height)).alpha(if (species.isFainted || trainerReminder) 0.35f else 1f)
+                modifier = Modifier.size(minOf(40.dp, height)).alpha(if (species.isFainted || trainerReminder) 0.35f else 1f)
                     .semantics { stateDescription = when { species.isFainted -> "Fainted"; trainerReminder -> "Trainer marked fainted; tap to undo"; else -> "Not fainted; tap to mark" } },
                 contentScale = ContentScale.Fit,
                 colorFilter = if (species.isFainted || trainerReminder) {

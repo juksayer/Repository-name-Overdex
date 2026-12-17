@@ -45,6 +45,26 @@ class BattleHudOverlayGeometryTest {
         }
     }
 
+    @Test fun `readable right rail reserves room without covering text or battle controls`() {
+        val calibration = BattleCalibration()
+        val geometry = BattleHudOverlayGeometry
+        for ((width, height, density) in listOf(Triple(1080, 2280, 2.75f),
+            Triple(1080, 2400, 3f), Triple(1200, 1920, 1.5f))) {
+            val dock = geometry.defaultPanelBox(width, height, height / 6, calibration, density)
+            val measured = geometry.readableRightPanelBox(width, height, dock, calibration, density)
+            val box = geometry.fieldWindowBox(measured, 0)
+            assertTrue("panel must stay on the right: $box", box.left >= width / 2)
+            assertTrue("room for cards and a full-size list: $box", box.height >= 200 * density)
+            for (region in listOf(calibration.announcementRegion, calibration.qteProgressTextRegion,
+                calibration.trainerInactivePokemonRegion, calibration.trainerChargeMoveControlsRegion,
+                calibration.forcedReplacementMessageRegion)) {
+                assertTrue("panel $box intersects protected crop $region",
+                    box.left >= (region.x + region.width) * width || box.left + box.width <= region.x * width ||
+                    box.top >= (region.y + region.height) * height || box.top + box.height <= region.y * height)
+            }
+        }
+    }
+
     @Test fun `saved Moondrop dock keeps badge joint and clears protected text`() {
         val calibration = BattleCalibration(
             playerTeamInfoRegion = AnchorRegion(.017857144f, .05760215f, .38934523f, .055234425f),

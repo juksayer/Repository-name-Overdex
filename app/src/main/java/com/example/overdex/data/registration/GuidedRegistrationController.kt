@@ -255,9 +255,9 @@ class GuidedRegistrationController(
         scope.launch(Dispatchers.IO) {
             mutex.withLock {
                 try {
-                    val entries = knowledge.getRegistrationCatalogue()
-                    check(entries.isNotEmpty()) { "The Pokédex is still loading. Reopen registration shortly." }
-                    catalogue = buildRegistrationCatalogue(entries, gameMaster.allPokemon(), gameMaster::getMove)
+                    val entries = knowledge.registrationCatalogue(gameMaster)
+                    check(entries.species.isNotEmpty()) { "The Pokédex is still loading. Reopen registration shortly." }
+                    catalogue = entries
                     val draft = if (draftFile.baseFile.exists()) json.decodeFromString<RegistrationDraft>(draftFile.readFully().toString(Charsets.UTF_8)).restoreConfirmedFields() else null
                     teamImport.restore(requireNotNull(catalogue))
                     bulkImport.restore(requireNotNull(catalogue))

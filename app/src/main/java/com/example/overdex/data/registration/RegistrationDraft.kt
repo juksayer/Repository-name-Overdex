@@ -1,5 +1,9 @@
 package com.example.overdex.data.registration
 
+import com.example.overdex.data.PokemonMoveCatalogue
+import com.example.overdex.model.GameMasterPokemon
+import com.example.overdex.model.MoveCategory
+import com.example.overdex.model.MoveReferenceResolution
 import com.example.overdex.model.OwnedPokemon
 import com.example.overdex.model.Pokemon
 import java.util.UUID
@@ -131,38 +135,50 @@ data class RegistrationDraft(
         val fast = readings("FAST")
         val (charged, chargedConflict) = if (forTeamReview) teamChargedMoves()
             else readings("CHARGED").let { it to (it.size > 2) }
+        val shadow = readings("STATUS").singleOrNull()?.let { it == "shadow" }
+            ?: true.takeIf { readings("SHADOW").isNotEmpty() }
+        val moves = RegistrationMoveFilter(catalogue, fast, charged, types, shadow, partialTypes = forTeamReview)
         val family = candies.map(catalogue::family).reduceOrNull { a, b -> a.intersect(b) }
         var candidates = catalogue.species.filter { family == null || textKey(it.name) in family }
-        if (!forTeamReview && types.isNotEmpty()) candidates = candidates.filter { pokemon -> pokemon.types.map { it.name }.toSet() == types }
         if (readings("CAN_EVOLVE").isNotEmpty()) candidates = candidates.filter { it.nextEvolutions.isNotEmpty() }
         val targets = readings("EVOLUTION").map(::textKey)
         if (targets.isNotEmpty()) candidates = candidates.filter { p -> targets.all { t -> p.nextEvolutions.any { textKey(it.name) == t } } }
-        if (fast.isNotEmpty()) candidates = candidates.filter { p -> fast.all { move -> p.fastMoves.any { textKey(it.name) == textKey(move) } } }
-        if (charged.isNotEmpty()) candidates = candidates.filter { p -> charged.all { move -> p.chargedMoves.any { textKey(it.name) == textKey(move) } } }
         val named = title?.let { catalogue.byName[textKey(it)] }
-        val manual = confirmedSpeciesId?.let { id -> catalogue.species.find { it.id == id } }
-        val identified = manual ?: named?.takeIf { it in candidates } ?: candidates.singleOrNull()?.takeIf { family != null }
+        // Without candy only a named or manually selected species can be identified.
+        if (family == null) candidates = candidates.filter { it === named }
+        candidates = candidates.filter { moves.check(it).status != RegistrationMoveFilter.Status.INELIGIBLE }
+        val manual = confirmedSpeciesId?.let { id -> catalogue.species.singleOrNull { it.id == id } }
+        val identified = when {
+            confirmedSpeciesId != null -> manual
+            family == null || (named != null && named in candidates) -> named
+            else -> candidates.singleOrNull()
+        }
+        val match = identified?.let(moves::check)
         val conflicts = when {
             forTeamReview && ((trainerCp == null && readings("CP").size > 1) || titleConflict) -> "Name or CP disagrees. Tap the field to recheck it."
             !forTeamReview && boundaryConflict -> "The name or CP changed. Start a new scan for another Pokémon."
             manual == null && named != null && family != null && textKey(named.name) !in family ->
                 "The name and candy belong to different Pokémon families. Re-read the name, start the next Pokémon, or choose the species if this is a nickname."
             fast.size > 1 || chargedConflict -> "Conflicting move readings. Restart this scan."
-            identified != null && (fast.any { m -> identified.fastMoves.none { textKey(it.name) == textKey(m) } } ||
-                charged.any { m -> identified.chargedMoves.none { textKey(it.name) == textKey(m) } }) -> "These moves do not match the selected species."
+            match?.status == RegistrationMoveFilter.Status.INELIGIBLE -> "These moves do not match the selected species."
             family != null && candidates.isEmpty() && manual == null -> "The candy, type or moves disagree. Choose the species."
             else -> null
         }
         val missing = buildList {
             if (identified == null) add("species")
+            if (match?.status == RegistrationMoveFilter.Status.UNKNOWN) add("current move reference")
+            if (shadow == null && match != null && match.forms.isNotEmpty() && match.forms.all { it.speciesName.endsWith(" (Shadow)") })
+                add("Shadow status")
             if (trainerCp == null && readings("CP").singleOrNull() == null) add("CP at the top")
             if (candies.isEmpty() && manual == null && !(forTeamReview && identified != null && named == identified)) add("candy family")
             if (fast.isEmpty()) add("fast move")
             if (charged.isEmpty()) add("charged move")
             if (charged.size < 2 && readings("MOVES_END").isEmpty()) add("bottom of the move list")
         }
-        return RegistrationResolution(identified, candidates.takeIf { family != null }.orEmpty(), title,
+        val result = RegistrationResolution(identified, candidates.takeIf { family != null }.orEmpty(), title,
             if (trainerCp != null) trainerCp.value else readings("CP").singleOrNull()?.toIntOrNull(), fast.singleOrNull(), charged, candies, missing, conflicts)
+        if (catalogue.current == null || match == null) return result
+        return result.forForms(catalogue.current, match.forms)
     }
 
     private fun teamChargedMoves(): Pair<List<String>, Boolean> {
@@ -195,10 +211,12 @@ data class RegistrationDraft(
 
     fun card(resolution: RegistrationResolution): OwnedPokemon? {
         if (!resolution.ready) return null
+        val species = requireNotNull(resolution.species)
+        val form = species.movePool?.forms?.map { it.speciesName.removeSuffix(" (Shadow)") }?.distinct()?.singleOrNull()
         return OwnedPokemon(
-            id = cardId, speciesId = requireNotNull(resolution.species).id,
-            speciesName = resolution.species.name,
-            displayName = resolution.title?.takeUnless { textKey(it) == textKey(resolution.species.name) },
+            id = cardId, speciesId = species.id,
+            speciesName = form ?: species.name,
+            displayName = resolution.title?.takeUnless { textKey(it) == textKey(species.name) },
             cp = resolution.cp, fastMove = resolution.fastMove,
             chargedMove1 = resolution.chargedMoves.getOrNull(0), chargedMove2 = resolution.chargedMoves.getOrNull(1),
             isShadow = values("STATUS").singleOrNull()?.let { it == "shadow" } ?: values("SHADOW").isNotEmpty(),
@@ -228,4 +246,19 @@ data class RegistrationResolution(
     val species: Pokemon?, val candidates: List<Pokemon>, val title: String?, val cp: Int?,
     val fastMove: String?, val chargedMoves: List<String>, val candyFamilies: List<String>,
     val missing: List<String>, val conflict: String?,
-) { val ready: Boolean get() = missing.isEmpty() && conflict == null }
+    /** The original labels above remain intact even when their current definitions are ambiguous. */
+    val fastMoveReference: MoveReferenceResolution? = null,
+    val chargedMoveReferences: List<MoveReferenceResolution> = emptyList(),
+) {
+    val ready: Boolean get() = missing.isEmpty() && conflict == null
+
+    internal fun forForms(catalogue: PokemonMoveCatalogue, forms: List<GameMasterPokemon>): RegistrationResolution {
+        val pokemon = species ?: return this
+        val candidate = if (pokemon.movePool?.forms == forms) pokemon else catalogue.withMoves(pokemon, forms)
+        return copy(
+            species = candidate,
+            fastMoveReference = fastMove?.let { catalogue.resolveSelection(candidate, MoveCategory.FAST, displayName = it) },
+            chargedMoveReferences = chargedMoves.map { catalogue.resolveSelection(candidate, MoveCategory.CHARGED, displayName = it) },
+        )
+    }
+}

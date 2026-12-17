@@ -1,25 +1,86 @@
 package com.example.overdex.data
 
 import com.example.overdex.model.Move
+import com.example.overdex.model.MoveCategory
+import com.example.overdex.model.MoveReferenceResolution
 import com.example.overdex.model.Pokemon
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
+
+/** A complete pool can still contain several definitions with the same display name. */
+data class FormMoveCandidates(
+    val moves: List<Move>,
+    /** Original per-ID outcomes, including ambiguous definitions and unresolved references. */
+    val resolutions: Set<MoveReferenceResolution>,
+    val complete: Boolean,
+)
 
 /** Reference alternatives for an observed badge name; none claims that a form was witnessed. */
 data class PokemonFormCandidates(
     val names: List<String>,
     val pokemon: List<Pokemon?>,
 ) {
-    val complete: Boolean = pokemon.isNotEmpty() && pokemon.none { it == null }
+    /** Form coverage only. Each move category has its own completeness check. */
+    val complete: Boolean = pokemon.isNotEmpty() && names.size == pokemon.size &&
+        pokemon.all { it != null && (it.movePool == null || it.movePool.forms.isNotEmpty()) }
 
-    // Missing reference knowledge cannot make the available entries exhaustive.
-    val fastMoves: List<Move> = if (!complete) emptyList() else pokemon.filterNotNull()
-        .flatMap { it.fastMoves }.filter { it.isFast && it.turns != null }.distinctBy { moveKey(it.name) }
-    val chargedMoves: List<Move> = if (!complete) emptyList() else pokemon.filterNotNull()
-        .flatMap { it.chargedMoves }.distinctBy { moveKey(it.name) }
+    val fastMoveCandidates = candidates(MoveCategory.FAST)
+    val chargedMoveCandidates = candidates(MoveCategory.CHARGED)
 
-    private fun moveKey(value: String) = value.uppercase(Locale.ROOT).filter(Char::isLetterOrDigit)
+    // Existing readers treat these lists as exhaustive. Keep partial knowledge above.
+    val fastMoves: List<Move> = if (fastMoveCandidates.complete) fastMoveCandidates.moves else emptyList()
+    val chargedMoves: List<Move> = if (chargedMoveCandidates.complete) chargedMoveCandidates.moves else emptyList()
+
+    private fun candidates(category: MoveCategory): FormMoveCandidates {
+        val fast = category == MoveCategory.FAST
+        val byId = linkedMapOf<String, MutableSet<Move>>()
+        val unidentified = linkedSetOf<Move>()
+        val resolutions = linkedSetOf<MoveReferenceResolution>()
+        var exhaustive = complete
+
+        for (entry in pokemon.filterNotNull()) {
+            val moves = if (fast) entry.fastMoves else entry.chargedMoves
+            val pool = entry.movePool
+            // Only an explicit catalogue list can establish a known empty category.
+            if (pool == null && moves.isEmpty()) exhaustive = false
+            val ids = mutableSetOf<String>()
+            for (form in pool?.forms.orEmpty()) {
+                val listed = if (fast) form.sourceFastMoves else form.sourceChargedMoves
+                if (listed == null) exhaustive = false else ids.addAll(listed)
+            }
+            if (pool != null) ids.mapNotNullTo(resolutions) { pool.definitions[it] }
+
+            val covered = mutableSetOf<String>()
+            for (move in moves) {
+                if (move.isFast != fast) continue
+                val id = move.moveId
+                if (pool != null) {
+                    // Accept only the repository projection of this form's resolved definition.
+                    if (id == null || id !in ids) continue
+                    val outcome = pool.definitions[id] as? MoveReferenceResolution.Resolved ?: continue
+                    if (move.reference != outcome.move) continue
+                    covered.add(id)
+                }
+                if (fast && move.turns == null) exhaustive = false
+                if (id.isNullOrBlank()) {
+                    // Legacy entries have no common ID. Only identical values can coalesce.
+                    unidentified.add(move)
+                } else {
+                    byId.getOrPut(id) { linkedSetOf() }.add(move)
+                }
+            }
+            // Check each form separately so another form cannot mask a missing definition.
+            if (covered.size != ids.size) exhaustive = false
+        }
+
+        // Conflicting definitions for one ID must never be settled by the order of forms.
+        return FormMoveCandidates(
+            moves = byId.values.flatten() + unidentified,
+            resolutions = resolutions,
+            complete = exhaustive && byId.values.all { it.size == 1 },
+        )
+    }
 }
 
 /**

@@ -1644,8 +1644,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val region = activeHudRegion
         val usesDefaultRegion = region == com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION
         if (usesDefaultRegion && layout.windowX == null && layout.windowY == null) {
-            return BattleHudOverlayGeometry.defaultFullListBox(width, height, (region.height * height).roundToInt(),
-                badgeCalibration, resources.displayMetrics.density)
+            val density = resources.displayMetrics.density
+            val dock = BattleHudOverlayGeometry.defaultFullListBox(width, height, (region.height * height).roundToInt(),
+                badgeCalibration, density)
+            return BattleHudOverlayGeometry.readableRightPanelBox(width, height, dock, badgeCalibration, density)
         }
         val useWindowAnchor = layout === draggedBattleHudLayout || usesDefaultRegion
         val left = if (useWindowAnchor) layout.windowX else null
@@ -1665,8 +1667,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 ?: BattleHudOverlayGeometry.panelBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
                     badgeCalibration, density)
         } else {
-            BattleHudOverlayGeometry.savedFullListBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
+            val dock = BattleHudOverlayGeometry.savedFullListBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
                 badgeCalibration, density)
+            BattleHudOverlayGeometry.readableRightPanelBox(width, height, dock, badgeCalibration, density)
         }
     }
 

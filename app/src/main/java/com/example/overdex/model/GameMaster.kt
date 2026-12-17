@@ -45,11 +45,16 @@ data class GameMasterPokemon(
     val speciesId: String,
     val speciesName: String,
     val types: List<String> = emptyList(),
-    val fastMoves: List<String> = emptyList(),
-    val chargedMoves: List<String> = emptyList(),
+    @SerialName("fastMoves") val sourceFastMoves: List<String>? = null,
+    @SerialName("chargedMoves") val sourceChargedMoves: List<String>? = null,
     val baseStats: BaseStats? = null,
     val family: GameMasterFamily? = null,
-)
+) {
+    // Existing readers iterate an empty list when absent. Eligibility needs the distinction
+    // between an omitted list and a catalogue explicitly listing no moves in that category.
+    val fastMoves: List<String> get() = sourceFastMoves.orEmpty()
+    val chargedMoves: List<String> get() = sourceChargedMoves.orEmpty()
+}
 
 @Serializable
 data class GameMasterFamily(
