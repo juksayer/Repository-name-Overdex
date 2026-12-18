@@ -7,10 +7,12 @@ import com.example.overdex.battle.custody.FastMoveEnergyDerived
 import com.example.overdex.battle.custody.FastMoveIdentified
 import com.example.overdex.battle.custody.FastMoveUseObserved
 import com.example.overdex.battle.custody.SpeciesCheckMeasured
+import com.example.overdex.battle.observation.TeamRosterSpeciesAttributor
 import com.example.overdex.battle.reality.ArticleId
 import com.example.overdex.battle.reality.RealityArticle
-import com.example.overdex.data.PokemonKnowledge
 import com.example.overdex.data.PokemonFormKnowledge
+import com.example.overdex.data.PokemonKnowledge
+import com.example.overdex.model.Move
 import java.util.EnumMap
 
 data class FastMoveEnergyDerivation(
@@ -27,7 +29,7 @@ data class FastMoveEnergyDerivation(
  * describing one hit cannot generate duplicate energy.
  */
 class FastMoveEnergyInference(
-    private val pokemonKnowledge: PokemonKnowledge,
+    pokemonKnowledge: PokemonKnowledge,
     private val opponentFormReferences: PokemonFormKnowledge = PokemonFormKnowledge(pokemonKnowledge),
     private val onRebuild: ((String, Int) -> Unit)? = null,
     private val faintHistoryCache: FaintHistoryCache? = null,
@@ -35,7 +37,8 @@ class FastMoveEnergyInference(
     private data class Identity(
         val article: RealityArticle,
         val payload: FastMoveIdentified,
-        val energyPerUse: Int,
+        val definition: Move,
+        val appearanceStart: Long?,
         val referenceDurationNanos: Long,
     )
 
@@ -48,21 +51,31 @@ class FastMoveEnergyInference(
     private val timingRejectedUseIds = mutableSetOf<String>()
     private val timing = FastMoveEnergyTiming()
     private val appearanceStarts = EnumMap<ActivePokemonSide, Long>(ActivePokemonSide::class.java)
-    private val learnedIdentities = mutableMapOf<Pair<ActivePokemonSide, String>, Identity>()
+    // A returning Pokémon must establish its own identity. Keep prior definitions
+    // available only for late uses from their original appearance.
+    private val learnedIdentities = mutableMapOf<Pair<ActivePokemonSide, Long?>, Identity>()
     private val playerAppearances = java.util.TreeMap<Long, ActivePokemonSpeciesWitnessed>()
     private val speciesHistory = EnumMap<ActivePokemonSide, java.util.TreeMap<Long, String>>(ActivePokemonSide::class.java)
 
-    suspend fun accept(article: RealityArticle): List<FastMoveEnergyDerivation> {
+    suspend fun accept(article: RealityArticle): List<FastMoveEnergyDerivation> = accept(article, null)
+
+    internal suspend fun accept(
+        article: RealityArticle,
+        cadence: FastMoveCadenceDerivation?,
+    ): List<FastMoveEnergyDerivation> {
         val recoveredIdentities = fainted.observe(article)
         timing.reconcileHpFaints(fainted.hpFaintTimes())
         val recovered = recoveredIdentities.flatMap { acceptEvidence(it) }
         val faint = article.payload as? ActivePokemonFaintedWitnessed
         if (faint != null && !fainted.supports(faint, article.monotonicTimeNanos ?: Long.MIN_VALUE))
             return recovered
-        return recovered + acceptEvidence(article)
+        return recovered + acceptEvidence(article, cadence)
     }
 
-    private suspend fun acceptEvidence(article: RealityArticle): List<FastMoveEnergyDerivation> {
+    private suspend fun acceptEvidence(
+        article: RealityArticle,
+        cadence: FastMoveCadenceDerivation? = null,
+    ): List<FastMoveEnergyDerivation> {
         timing.observe(article)
         when (val payload = article.payload) {
             is com.example.overdex.battle.custody.PlayerTeamRosterConfirmation -> {
@@ -131,9 +144,8 @@ class FastMoveEnergyInference(
                 if (activeSpecies[payload.side]?.let(::normalize) != normalize(payload.speciesName) ||
                     (payload.appearanceStartedAtNanos != null && payload.appearanceStartedAtNanos != appearanceStarts[payload.side])) {
                     val at = article.monotonicTimeNanos ?: Long.MIN_VALUE
-                    if (at < (appearanceStarts[payload.side] ?: Long.MIN_VALUE))
+                    if ((payload.appearanceStartedAtNanos ?: at) < (appearanceStarts[payload.side] ?: Long.MIN_VALUE))
                         return if (appearanceBoundaryRecorded) retryPendingUses() else emptyList()
-                    identities.remove(payload.side)
                     if (activeSpecies.containsKey(payload.side) || payload.appearanceStartedAtNanos != null ||
                         appearanceStarts.containsKey(payload.side)) {
                         val boundary = payload.appearanceStartedAtNanos ?: at
@@ -142,11 +154,14 @@ class FastMoveEnergyInference(
                         appearanceBoundaryRecorded = true
                     }
                     activeSpecies[payload.side] = payload.speciesName
-                    learnedIdentities[payload.side to normalize(payload.speciesName)]?.let {
-                        identities[payload.side] = it
-                    }
-                    speciesHistory.getOrPut(payload.side) { java.util.TreeMap() }[
-                        payload.appearanceStartedAtNanos ?: at] = payload.speciesName
+                    val start = payload.appearanceStartedAtNanos ?: at
+                    speciesHistory.getOrPut(payload.side) { java.util.TreeMap() }[start] = payload.speciesName
+                    // Reconfirming the initial badge with its explicit start must
+                    // not clear a move established for that very same appearance.
+                    val current = identities[payload.side]
+                    if (current != null && (current.appearanceStart != start ||
+                            normalize(current.payload.speciesName) != normalize(payload.speciesName)))
+                        identities.remove(payload.side)
                 }
                 // A replacement closes the vacancy for both attackers. Retry
                 // only already-witnessed uses, at their original source times.
@@ -154,31 +169,33 @@ class FastMoveEnergyInference(
             }
 
             is FastMoveIdentified -> {
-                if (payload.side == ActivePokemonSide.PLAYER && playerRosterConfirmedAt?.let {
-                        (article.monotonicTimeNanos ?: Long.MIN_VALUE) <= it } == true) return emptyList()
+                val at = article.monotonicTimeNanos ?: return emptyList()
+                if (payload.side == ActivePokemonSide.PLAYER && playerRosterConfirmedAt?.let { at <= it } == true)
+                    return emptyList()
+                val appearance = appearanceAt(payload.side, at)
+                if (appearance != null && normalize(appearance.value) != normalize(payload.speciesName))
+                    return emptyList()
+                val key = payload.side to appearance?.key
                 // A single cadence source (and especially a higher-energy tie
                 // break) is useful as a live HUD hypothesis, not yet an exact
                 // energy identity. Preserve it on the Timeline and wait for a
                 // second source, unique reference pool, configured player move,
                 // or uniquely resolving effectiveness text.
-                if (!fastMoveIdentitySupportsEnergy(payload.basis)) {
-                    identities.remove(payload.side)
+                val move = if (fastMoveIdentitySupportsEnergy(payload.basis))
+                    resolveDefinition(payload, cadence) else null
+                val turns = move?.turns
+                if (move == null || !move.isFast || move.energy <= 0 || turns == null || turns <= 0) {
+                    learnedIdentities.remove(key)
+                    if (identities[payload.side]?.appearanceStart == appearance?.key)
+                        identities.remove(payload.side)
                     return emptyList()
                 }
-                val possibleMoves = if (payload.side == ActivePokemonSide.OPPONENT)
-                    opponentFormReferences.forObservedName(payload.speciesName).fastMoves
-                else pokemonKnowledge.getPokemonByName(payload.speciesName)?.fastMoves.orEmpty()
-                val move = possibleMoves.firstOrNull {
-                    normalize(it.name) == normalize(payload.moveName)
-                } ?: return emptyList()
-                val turns = move.turns?.takeIf { it > 0 } ?: return emptyList()
-                if (!move.isFast || move.energy <= 0) return emptyList()
-                val identity = Identity(article, payload, move.energy, turns.toLong() * 500_000_000L)
-                learnedIdentities[payload.side to normalize(payload.speciesName)] = identity
+                val identity = Identity(article, payload, move, appearance?.key, turns.toLong() * 500_000_000L)
+                learnedIdentities[key] = identity
                 val active = activeSpecies[payload.side]
-                if (!fainted.contains(payload.side, payload.speciesName) && ((active == null && (article.monotonicTimeNanos ?: Long.MIN_VALUE) >=
-                        (appearanceStarts[payload.side] ?: Long.MIN_VALUE)) ||
-                    (active != null && normalize(active) == normalize(payload.speciesName)))) {
+                if (!fainted.contains(payload.side, payload.speciesName) &&
+                    at >= (appearanceStarts[payload.side] ?: Long.MIN_VALUE) &&
+                    (active == null || normalize(active) == normalize(payload.speciesName))) {
                     identities[payload.side] = identity
                 }
                 val waiting = pendingUses[payload.side] ?: return emptyList()
@@ -218,15 +235,46 @@ class FastMoveEnergyInference(
         return emptyList()
     }
 
+    private suspend fun resolveDefinition(
+        payload: FastMoveIdentified,
+        cadence: FastMoveCadenceDerivation?,
+    ): Move? {
+        // Live cadence has already resolved the definition against the applicable
+        // pool and evidence. Never round-trip that decision through a display name.
+        if (cadence != null) return cadence.definition.takeIf {
+            cadence.payload == payload && it.name == payload.moveName
+        }
+
+        // Standalone label-only articles have no mechanical key. Both sides need
+        // a complete pool and a single definition across all compatible forms.
+        val name = normalize(payload.moveName)
+        if (name.isEmpty()) return null
+        val pool = opponentFormReferences.forObservedName(payload.speciesName).fastMoveCandidates
+        if (!pool.complete) return null
+        val unique = pool.moves.singleOrNull { normalize(it.name) == name } ?: return null
+        // The duration is historical evidence, not a reason to choose among
+        // same-name definitions. It can only veto an otherwise unique match.
+        return unique.takeIf { move ->
+            val turns = move.turns ?: return@takeIf false
+            turns > 0 && turns.toLong() * 500_000_000L == payload.moveDurationNanos
+        }
+    }
+
+    private fun appearanceAt(side: ActivePokemonSide, at: Long): Map.Entry<Long, String>? {
+        val history = speciesHistory[side] ?: return null
+        // The first readable badge can follow the first use. Only with no
+        // established boundary can it identify an earlier observation.
+        return history.floorEntry(at) ?: if (side !in appearanceStarts) history.firstEntry() else null
+    }
+
     private fun identityForUse(article: RealityArticle): Identity? {
         val use = article.payload as FastMoveUseObserved
         val historical = (article.monotonicTimeNanos ?: Long.MAX_VALUE) <
             (appearanceStarts[use.attackingSide] ?: Long.MIN_VALUE)
-        return if (historical) use.attackerSpeciesName?.let {
-            val resolved = if (use.attackingSide == ActivePokemonSide.PLAYER)
-                playerAppearances.floorEntry(article.monotonicTimeNanos ?: Long.MIN_VALUE)?.value else null
-            learnedIdentities[use.attackingSide to normalize(resolved?.speciesName ?: it)]
-        } else identities[use.attackingSide]
+        if (!historical) return identities[use.attackingSide]
+        if (use.attackerSpeciesName == null) return null
+        val start = speciesHistory[use.attackingSide]?.floorKey(article.monotonicTimeNanos ?: return null)
+        return learnedIdentities[use.attackingSide to start]
     }
 
     private fun retryPendingUses(): List<FastMoveEnergyDerivation> {
@@ -244,23 +292,23 @@ class FastMoveEnergyInference(
     private fun derive(useArticle: RealityArticle, identity: Identity): FastMoveEnergyDerivation? {
         val use = useArticle.payload as? FastMoveUseObserved ?: return null
         if (use.useId in timingRejectedUseIds) return null
-        if (fainted.at(use.attackingSide, identity.payload.speciesName,
-                useArticle.monotonicTimeNanos ?: return null)) return null
+        val observedAt = useArticle.monotonicTimeNanos ?: return null
+        if (fainted.at(use.attackingSide, identity.payload.speciesName, observedAt)) return null
         if (use.attackingSide != identity.payload.side) return null
+        val appearance = appearanceAt(use.attackingSide, observedAt)
+        if (appearance?.key != identity.appearanceStart) return null
+        if (appearance != null && normalize(appearance.value) != normalize(identity.payload.speciesName)) return null
         val resolvedPlayer = if (use.attackingSide == ActivePokemonSide.PLAYER)
-            playerAppearances.floorEntry(useArticle.monotonicTimeNanos ?: return null)?.value else null
+            playerAppearances.floorEntry(observedAt)?.value else null
         if (resolvedPlayer?.playerTeamSlot != null &&
             normalize(resolvedPlayer.speciesName) != normalize(identity.payload.speciesName)) return null
         if (use.attackerSpeciesName != null && normalize(use.attackerSpeciesName) != normalize(identity.payload.speciesName)) {
-            val resolved = resolvedPlayer
-            val sameResolvedAppearance = use.attackingSide == ActivePokemonSide.PLAYER && resolved?.playerTeamSlot != null &&
-                normalize(resolved.speciesName) == normalize(identity.payload.speciesName) &&
-                '(' !in use.attackerSpeciesName &&
-                com.example.overdex.battle.observation.TeamRosterSpeciesAttributor.speciesKey(use.attackerSpeciesName) ==
-                com.example.overdex.battle.observation.TeamRosterSpeciesAttributor.speciesKey(resolved.speciesName)
-            if (!sameResolvedAppearance) return null
+            // A form read can refine an earlier bare name within this appearance.
+            // It cannot replace an already-qualified name or cross a switch.
+            if (appearance == null || '(' in use.attackerSpeciesName || '(' !in appearance.value ||
+                TeamRosterSpeciesAttributor.speciesKey(use.attackerSpeciesName) !=
+                TeamRosterSpeciesAttributor.speciesKey(appearance.value)) return null
         }
-        val observedAt = useArticle.monotonicTimeNanos ?: return null
         when (timing.reserveDecision(use.attackingSide, observedAt, identity.referenceDurationNanos)) {
             FastMoveEnergyTiming.ReservationDecision.RESERVED -> Unit
             FastMoveEnergyTiming.ReservationDecision.DEFERRED_UNKNOWN_FAINT_END -> return null
@@ -274,8 +322,8 @@ class FastMoveEnergyInference(
                 side = use.attackingSide,
                 moveName = identity.payload.moveName,
                 observedCompletedUses = 1,
-                energyPerUse = identity.energyPerUse,
-                totalEnergyGenerated = identity.energyPerUse,
+                energyPerUse = identity.definition.energy,
+                totalEnergyGenerated = identity.definition.energy,
                 basis = "OBSERVED_FAST_MOVE_USE_TIMES_IDENTIFIED_MOVE_REFERENCE_ENERGY_DURATION_BOUNDED"
             ),
             predecessorIds = listOf(useArticle.id, identity.article.id),

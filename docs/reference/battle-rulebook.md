@@ -1409,6 +1409,21 @@ suppress an independently supported attack. The paired Pixel case retains three
 attacks; its first retained pulse still has delayed source timing. See the
 [repair verification](../verification/2026-11-14-hp-confirmation-repair.md).
 
+**MOVE-02 exact-energy clarification.** Live cadence may provide the resolved mechanical
+definition directly. An older name-only identity can support exact generated energy only
+if the applicable move pool is complete, the name has exactly one definition, and that
+definition agrees with the recorded reference duration. Duration can veto a unique
+lookup, not pick a definition from several. Keep the original hit even when exact energy
+cannot be awarded. A supported use is eligible only once and only within its own appearance.
+
+**MOVE-02 bounded estimate (proposed).** If a complete pool leaves multiple compatible
+definitions, preserve the discrete possible gains separately from exact energy. For
+example, two independently supported Psycho Cuts in one unchanged Aegislash form give
+either +12 or +18 generated energy while its form is unresolved, not +15. The display
+may summarize that as +12–18 but must not count audio as a use, treat the bounds as stored
+energy, or carry a form assumption across a switch. A later form read must be tied to
+the relevant source-time appearance and form interval before it can narrow the estimate.
+
 **MOVE-06 derived-evidence clarification — implemented November 14.** If the
 independent badge bracket explicitly corrects an entry to OPPONENT, a recorded
 PLAYER identity derived from that entry cannot reintroduce the rejected side in

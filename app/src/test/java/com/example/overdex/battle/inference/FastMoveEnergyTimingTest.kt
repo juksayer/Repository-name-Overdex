@@ -23,7 +23,7 @@ class FastMoveEnergyTimingTest {
     @Test fun `known GO requires a full reference cycle despite an incorrect measured duration`() = runBlocking {
         val engine = engine(incinerate)
         engine.accept(article("go", MatchStarted, 0.0))
-        engine.accept(identity(incinerate)) // Deliberately claims a 1 ns duration.
+        engine.accept(identity(incinerate)) // Measured cadence claims 1 ns; the reference cycle remains 2.5 s.
         assertTrue(engine.accept(use("too-early", .1)).isEmpty())
         assertTrue(engine.accept(use("still-early", 2.499)).isEmpty())
         val observed = use("complete", 2.5)
@@ -368,7 +368,7 @@ class FastMoveEnergyTimingTest {
 
     private fun identity(move: Move, at: Double = 0.0) = article("identity-${move.name}-$at",
         FastMoveIdentified(side, if (move.name == "Charm") "Gardevoir" else "Turtonator", move.name,
-            moveDurationNanos = 1L, observedMedianIntervalNanos = 1L, cadenceSampleCount = 10,
+            moveDurationNanos = (move.turns ?: 0) * 500_000_000L, observedMedianIntervalNanos = 1L, cadenceSampleCount = 10,
             basis = "CONFIGURED_PLAYER_TEAM_AND_ACTIVE_SPECIES"), at)
 
     private fun use(id: String, at: Double, species: String = "Turtonator") = article(id,

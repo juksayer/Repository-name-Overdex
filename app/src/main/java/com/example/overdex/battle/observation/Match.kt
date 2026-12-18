@@ -34,6 +34,7 @@ import com.example.overdex.battle.custody.VsScreenWitnessed
 import android.util.Log
 import com.example.overdex.battle.interpretation.BattleInterpreter
 import com.example.overdex.battle.inference.BattleStartEvidence
+import com.example.overdex.battle.inference.FastMoveCadenceDerivation
 import com.example.overdex.battle.inference.FastMoveCadenceInference
 import com.example.overdex.battle.inference.FastMoveCandidateSnapshot
 import com.example.overdex.battle.inference.FastMoveEnergyInference
@@ -1230,9 +1231,12 @@ class Match(
         }
     }
 
-    private suspend fun appendFastMoveEnergyDerivations(article: RealityArticle) {
+    private suspend fun appendFastMoveEnergyDerivations(
+        article: RealityArticle,
+        cadence: FastMoveCadenceDerivation? = null,
+    ) {
         if (isRawPlayerSpecies(article)) return
-        fastMoveEnergyInference.accept(playerIdentityInference.projectFaint(article)).forEach { derivation ->
+        fastMoveEnergyInference.accept(playerIdentityInference.projectFaint(article), cadence).forEach { derivation ->
             val derivedArticle = RealityArticle(
                 id = ArticleId(UUID.randomUUID().toString()),
                 perceivedAt = derivation.observedArticle.perceivedAt,
@@ -1391,7 +1395,8 @@ class Match(
             broadcastArticle(derivedArticle)
             battleMemory.timeline.record(derivedArticle)
             appendPlayerInformationChecks(derivedArticle)
-            appendFastMoveEnergyDerivations(derivedArticle)
+            // Keep the resolved definition in memory alongside its label-only article.
+            appendFastMoveEnergyDerivations(derivedArticle, derivation)
         }
     }
 

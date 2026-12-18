@@ -4,6 +4,8 @@ import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.custody.ActivePokemonSpeciesWitnessed
 import com.example.overdex.battle.custody.FastMoveEnergyDerived
 import com.example.overdex.battle.custody.FastMoveIdentified
+import com.example.overdex.battle.custody.FastMoveSoundCandidate
+import com.example.overdex.battle.custody.FastMoveSoundMeasured
 import com.example.overdex.battle.custody.FastMoveUseObserved
 import com.example.overdex.battle.custody.SourceId
 import com.example.overdex.battle.custody.SpeciesCheckMeasured
@@ -11,6 +13,7 @@ import com.example.overdex.battle.custody.TestimonyPayload
 import com.example.overdex.battle.reality.ArticleId
 import com.example.overdex.battle.reality.RealityArticle
 import com.example.overdex.data.PokemonKnowledge
+import com.example.overdex.model.GameMasterMove
 import com.example.overdex.model.Move
 import com.example.overdex.model.Pokemon
 import com.example.overdex.model.PokemonType
@@ -215,6 +218,112 @@ class FastMoveEnergyInferenceTest {
         assertEquals(3, confirmed.single().payload.totalEnergyGenerated)
     }
 
+    @Test fun `shared Psycho Cut audio and a late form read award only the original witnessed use`() = runBlocking {
+        for ((resolvedPokemon, expectedEnergy) in listOf(blade to 9, shield to 6)) {
+            val knowledge = Knowledge(shield, blade, golbat, sealeo)
+            val cadence = FastMoveCadenceInference(knowledge)
+            val energy = FastMoveEnergyInference(knowledge)
+            val side = ActivePokemonSide.OPPONENT
+            suspend fun feed(input: RealityArticle): List<FastMoveEnergyDerivation> =
+                energy.accept(input) + cadence.accept(input).flatMap { resolved ->
+                    energy.accept(resolved.observedArticle.copy(
+                        id = ArticleId("resolved-${input.id.value}"),
+                        payload = resolved.payload,
+                    ), resolved)
+                }
+
+            feed(article("go", com.example.overdex.battle.custody.MatchStarted, second))
+            feed(article("player", ActivePokemonSpeciesWitnessed(ActivePokemonSide.PLAYER, "Sealeo", 364), second))
+            feed(appearance("bare", "Aegislash", 681, 2, 2))
+            val hit = opponentHit("first-hit", "Aegislash", 4)
+            assertTrue(feed(hit).isEmpty())
+            assertTrue(feed(psychoCutSound("sound-1", 3)).isEmpty())
+            assertTrue(feed(psychoCutSound("sound-2", 5)).isEmpty())
+            val ambiguous = requireNotNull(cadence.candidateSnapshot(side))
+            assertEquals("Psycho Cut", ambiguous.audioNameEvidence?.moveName)
+            assertEquals(setOf("PSYCHO_CUT", "AEGISLASH_CHARGE_PSYCHO_CUT"),
+                ambiguous.remainingDefinitions.mapNotNull { it.moveId }.toSet())
+            assertEquals(null, ambiguous.identifiedDefinition)
+            assertTrue(energy.accept(identity("ambiguous-legacy", "Aegislash", "Psycho Cut", 5 * second)).isEmpty())
+
+            val resolved = feed(appearance("form", resolvedPokemon.name, 681, 6, 2)).single()
+            assertEquals(expectedEnergy, resolved.payload.energyPerUse)
+            assertEquals(hit.id, resolved.observedArticle.id)
+            assertEquals(hit.monotonicTimeNanos, resolved.observedArticle.monotonicTimeNanos)
+            assertTrue(feed(hit.copy(id = ArticleId("same-hit-new-article"))).isEmpty())
+
+            feed(appearance("switch", "Golbat", 42, 8, 8))
+            feed(appearance("return", resolvedPokemon.name, 681, 12, 12))
+            assertEquals(null, cadence.candidateSnapshot(side)?.audioNameEvidence)
+            assertEquals(null, cadence.candidateSnapshot(side)?.identifiedDefinition)
+            assertTrue(feed(opponentHit("return-hit", resolvedPokemon.name, 14)).isEmpty())
+            // Delayed proof can still reconcile the old appearance, not the new one.
+            val historical = identity("historical-proof", resolvedPokemon.name, "Psycho Cut", 7 * second)
+            val historicalHit = opponentHit("late-old-hit", "Aegislash", 7)
+            assertEquals(expectedEnergy, energy.accept(historicalHit).single().payload.energyPerUse)
+            assertTrue(energy.accept(historical).isEmpty())
+            assertTrue(feed(opponentHit("another-return-hit", resolvedPokemon.name, 16)).isEmpty())
+        }
+    }
+
+    @Test fun `a unique legacy name with contradictory duration cannot award energy`() = runBlocking {
+        val energy = FastMoveEnergyInference(Knowledge(golbat))
+        energy.accept(appearance("golbat", "Golbat", 42, 1, 1))
+        val hit = opponentHit("wing-impact", "Golbat", 4)
+        assertTrue(energy.accept(hit).isEmpty())
+        val matching = identity("correct", "Golbat", "Wing Attack", 3 * second)
+        val contradictory = matching.copy(id = ArticleId("wrong-duration"), payload =
+            (matching.payload as FastMoveIdentified).copy(moveDurationNanos = second / 2))
+        assertTrue(energy.accept(contradictory).isEmpty())
+        assertEquals(8, energy.accept(matching).single().payload.energyPerUse)
+    }
+
+    @Test fun `Golbat Wing Attack earns eight only for an independently witnessed hit once`() = runBlocking {
+        val energy = FastMoveEnergyInference(Knowledge(golbat))
+        energy.accept(appearance("golbat", "Golbat", 42, 1, 1))
+        assertTrue(energy.accept(identity("wing", "Golbat", "Wing Attack", 3 * second)).isEmpty())
+        val hit = opponentHit("wing-impact", "Golbat", 4)
+        val payload = hit.payload as FastMoveUseObserved
+        assertTrue(energy.accept(hit.copy(payload = payload.copy(evidenceKinds = listOf(FastMoveUseEvidence.MATCHED_AUDIO)))).isEmpty())
+        val result = energy.accept(hit).single()
+        assertEquals(8, result.payload.totalEnergyGenerated)
+        assertEquals(listOf(hit.id, ArticleId("wing")), result.predecessorIds)
+        assertTrue(energy.accept(hit.copy(id = ArticleId("second-witness-same-use"))).isEmpty())
+    }
+
+    private val second = 1_000_000_000L
+
+    private fun catalogueMove(id: String, name: String, type: PokemonType, power: Int, gain: Int, turns: Int = 2) =
+        Move(name, type, power, gain, true, turns,
+            GameMasterMove(id, name, type.name.lowercase(), power, 0, gain, turns))
+
+    private val golbat = Pokemon(42, "Golbat", listOf(PokemonType.POISON, PokemonType.FLYING), "",
+        fastMoves = listOf(catalogueMove("WING_ATTACK", "Wing Attack", PokemonType.FLYING, 5, 8)),
+        chargedMoves = emptyList())
+    private val blade = Pokemon(681, "Aegislash (Blade)", listOf(PokemonType.STEEL, PokemonType.GHOST), "",
+        fastMoves = listOf(catalogueMove("PSYCHO_CUT", "Psycho Cut", PokemonType.PSYCHIC, 4, 9),
+            catalogueMove("AIR_SLASH", "Air Slash", PokemonType.FLYING, 9, 9, turns = 3)), chargedMoves = emptyList())
+    private val shield = blade.copy(name = "Aegislash (Shield)",
+        fastMoves = listOf(catalogueMove("AEGISLASH_CHARGE_PSYCHO_CUT", "Psycho Cut", PokemonType.PSYCHIC, 0, 6),
+            catalogueMove("AEGISLASH_CHARGE_AIR_SLASH", "Air Slash", PokemonType.FLYING, 0, 6, turns = 3)))
+
+    private fun appearance(id: String, name: String, dex: Int, at: Int, start: Int) = article(id,
+        ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, name, dex, appearanceStartedAtNanos = start * second),
+        at * second)
+
+    private fun opponentHit(id: String, species: String, at: Int) = article(id,
+        FastMoveUseObserved(id, ActivePokemonSide.OPPONENT, ActivePokemonSide.PLAYER,
+            attackerSpeciesName = species, evidenceKinds = listOf("HP_BORDER_PULSE")), at * second)
+
+    private fun psychoCutSound(id: String, at: Int): RealityArticle {
+        val score = FastMoveSoundCandidate("Psycho Cut", "reference-hash", .98f, .94f, 100_000_000L, 0, 416_000_000L)
+        return article(id, FastMoveSoundMeasured(false, null, null, null, .3f,
+            cueAttackingSide = ActivePokemonSide.PLAYER,
+            analysisVersion = com.example.overdex.battle.audio.FastMoveReferenceMatcher.VERSION,
+            referenceMatchAccepted = true, referenceCandidates = listOf(score,
+                score.copy(moveName = "Air Slash", similarity = .8f, changingSimilarity = .7f))), at * second)
+    }
+
     private fun species(id: String, name: String, at: Long = 1L) = article(
         id, ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, name, 364), at
     )
@@ -229,7 +338,11 @@ class FastMoveEnergyInferenceTest {
         id,
         FastMoveIdentified(
             ActivePokemonSide.OPPONENT, species, move,
-            moveDurationNanos = if (move == "Water Gun") 500_000_000L else 1_000_000_000L,
+            moveDurationNanos = when (move) {
+                "Water Gun" -> 500_000_000L
+                "Volt Switch" -> 2_000_000_000L
+                else -> 1_000_000_000L
+            },
             observedMedianIntervalNanos = null,
             cadenceSampleCount = 0,
             basis = basis

@@ -30,6 +30,7 @@ import com.example.overdex.data.PokemonKnowledge
 import com.example.overdex.data.PokemonFormReference
 import com.example.overdex.data.PokemonFormKnowledge
 import com.example.overdex.data.PokemonFormCandidates
+import com.example.overdex.data.FormMoveCandidates
 import com.example.overdex.battle.custody.PlayerTeamRosterSlotWitnessed
 import com.example.overdex.model.Move
 import com.example.overdex.model.PokemonType
@@ -43,7 +44,17 @@ data class FastMoveCadenceDerivation(
     val predecessorIds: List<ArticleId>,
     val confidence: Float,
     /** The observed cadence interval that this derivation describes. */
-    val observedArticle: RealityArticle
+    val observedArticle: RealityArticle,
+    /** Retain the exact definition locally even though the testimony format carries a label. */
+    val definition: Move,
+)
+
+/** Repeated, side-attributed reference audio establishes a label independently of mechanics. */
+data class FastMoveAudioNameEvidence(
+    val moveName: String,
+    val predecessorIds: List<ArticleId>,
+    val observedArticle: RealityArticle,
+    val supportedByImpact: Boolean,
 )
 
 /**
@@ -62,13 +73,13 @@ data class FastMoveCandidateSnapshot(
     val evidenceKinds: List<String>,
     val identifiedMoveName: String?,
     val audioPreference: FastMoveAudioPreference? = null,
+    val audioNameEvidence: FastMoveAudioNameEvidence? = null,
+    val referencePool: FormMoveCandidates,
+    val remainingDefinitions: List<Move>,
+    val identifiedDefinition: Move?,
 )
 
-/**
- * Resolves measured cadence against the active species' possible fast moves.
- * It labels energy as derived and records when equal-duration resolution used
- * the explicit higher-energy assumption.
- */
+/** Resolves measured cadence only when the evidence distinguishes one definition. */
 class FastMoveCadenceInference(
     private val pokemonKnowledge: PokemonKnowledge,
     private val opponentFormReferences: PokemonFormKnowledge = PokemonFormKnowledge(pokemonKnowledge),
@@ -103,6 +114,7 @@ class FastMoveCadenceInference(
         val effectiveness: FastMoveEffectiveness,
         val defenderTypeOptions: List<List<PokemonType>>,
         val defenderArticleId: ArticleId,
+        val defenderAppearance: List<ArticleId>,
     )
 
     private data class ObservedUseEndpoint(
@@ -121,7 +133,9 @@ class FastMoveCadenceInference(
         // Each inner list describes one compatible form. Combining the lists
         // would invent a Ground/Electric/Steel Stunfisk instead of alternatives.
         val typeOptions: List<List<PokemonType>>,
-        val possibleMoves: List<Move>,
+        val referencePool: FormMoveCandidates,
+        val sharedConfiguration: ConfiguredPlayerMove? = null,
+        var audioNameEvidence: FastMoveAudioNameEvidence? = null,
         val playerTeamSlot: Int? = null,
         val audioActiveSinceNanos: Long = activeSinceNanos,
         val appearanceEvidence: List<ArticleId> = emptyList(),
@@ -129,7 +143,6 @@ class FastMoveCadenceInference(
         val effectivenessEvidence: MutableList<EffectivenessEvidence> = mutableListOf(),
         var identifiedMove: Move? = null,
         var selectedBasis: CadenceBasis? = null,
-        var assumedHigherEnergyTieBreak: Boolean = false,
         var identificationEvidence: List<ArticleId> = emptyList(),
         val lastDirectUseArticles: MutableMap<String, ObservedUseEndpoint> = mutableMapOf(),
         var lastSoundOnsetNanos: Long? = null,
@@ -140,7 +153,10 @@ class FastMoveCadenceInference(
         // Established measurement families survive a QTE's interval reset.
         var identityCadenceFamilies: Set<EvidenceFamily> = emptySet(),
         val referenceSounds: MutableList<ReferenceSoundEvidence> = mutableListOf(),
-    )
+    ) {
+        // Partial pools remain inspectable but cannot exclude alternatives or prove ownership.
+        val possibleMoves: List<Move> get() = if (referencePool.complete) referencePool.moves else emptyList()
+    }
 
     private val SideState.hasConfiguredMove: Boolean
         get() = side == ActivePokemonSide.PLAYER && identifiedMove != null &&
@@ -150,7 +166,7 @@ class FastMoveCadenceInference(
     // check it can still be the wrong saved card. Once corroborated, this
     // appearance only needs occurrence witnesses.
     private val SideState.confirmedConfiguredMove: Boolean
-        get() = hasConfiguredMove && selectedBasis != null && !assumedHigherEnergyTieBreak
+        get() = hasConfiguredMove && selectedBasis != null
 
     private data class ReferenceSoundEvidence(
         val article: RealityArticle, val moveName: String, val alignedStartNanos: Long,
@@ -319,21 +335,26 @@ class FastMoveCadenceInference(
             if (active.playerTeamSlot != null && active.playerTeamSlot != configured.slot) return emptyList()
             val selected = configuredMoveFor(name, active.playerTeamSlot)
             val pokemon = pokemonKnowledge.getPokemonByName(configured.speciesName)
-            val moves = pokemon?.fastMoves.orEmpty().filter {
-                it.isFast && it.turns != null
-            }.distinctBy { normalize(it.name) }
+            val references = PokemonFormCandidates(listOf(configured.speciesName), listOf(pokemon))
+            val matching = selected?.let { matchingDefinitions(references.fastMoves, it.moveName) }.orEmpty()
+            val identified = matching.singleOrNull()
             val updated = active.copy(
                 typeOptions = listOf(pokemon?.types.orEmpty()),
-                possibleMoves = moves, identifiedMove = selected?.let { card ->
-                    moves.singleOrNull { normalize(it.name) == normalize(card.moveName) }
-                },
+                referencePool = references.fastMoveCandidates,
+                sharedConfiguration = selected?.takeIf { matching.size > 1 },
+                identifiedMove = identified,
                 cadenceEvidence = mutableListOf(), selectedBasis = null,
                 lastDirectUseArticles = mutableMapOf(),
-                identificationEvidence = listOf(active.speciesArticleId, article.id),
-                identityBasis = "CONFIGURED_PLAYER_TEAM_AND_ACTIVE_SPECIES",
-                identityConfidence = article.confidence ?: 1f,
+                audioNameEvidence = active.audioNameEvidence?.takeIf { audio ->
+                    matching.any { normalize(it.name) == normalize(audio.moveName) }
+                },
+                referenceSounds = mutableListOf(),
+                lastSoundArticle = null, lastSoundOnsetNanos = null,
+                corroborationSignature = "",
+                identificationEvidence = if (identified != null) listOf(active.speciesArticleId, article.id) else emptyList(),
+                identityBasis = if (identified != null) "CONFIGURED_PLAYER_TEAM_AND_ACTIVE_SPECIES" else "",
+                identityConfidence = if (identified != null) article.confidence ?: 1f else 0f,
                 identityCadenceFamilies = emptySet(),
-                assumedHigherEnergyTieBreak = false,
             )
             states[ActivePokemonSide.PLAYER] = updated
             combatants[ActivePokemonSide.PLAYER to normalize(active.speciesName)] = updated
@@ -427,15 +448,26 @@ class FastMoveCadenceInference(
                     ?: species.speciesId?.takeIf { '(' !in name }?.let { pokemonKnowledge.getPokemonById(it) }
             }
             val typeOptions = referencePokemon.map { it?.types.orEmpty() }.distinct()
-            val possibleMoves = (opponentReferences ?: PokemonFormCandidates(referenceNames, referencePokemon)).fastMoves
+            val references = opponentReferences ?: PokemonFormCandidates(referenceNames, referencePokemon)
             val configuredMove = if (species.side == ActivePokemonSide.PLAYER && referenceName != null) {
                 configuredMoveFor(normalize(referenceName), species.playerTeamSlot)
             } else null
-            val candidateMoves = possibleMoves
-            val configuredIdentity = configuredMove?.let { configuredKnowledge ->
-                candidateMoves.singleOrNull { normalize(it.name) == normalize(configuredKnowledge.moveName) }
+            val candidateMoves = references.fastMoves
+            val configuredMatches = configuredMove?.let { matchingDefinitions(candidateMoves, it.moveName) }.orEmpty()
+            val configuredIdentity = configuredMatches.singleOrNull()
+            val referenceIdentity = if (configuredMove != null) configuredIdentity else candidateMoves.singleOrNull()
+            // A qualified badge can refine a bare one. Require explicit continuity before
+            // carrying audio forward, even if the incoming Pokémon has the same species.
+            val formAudio = priorState?.takeIf { prior ->
+                species.appearanceStartedAtNanos == prior.activeSinceNanos && entryCue == null &&
+                    '(' !in prior.speciesName && '(' in species.speciesName &&
+                    normalize(species.speciesName.substringBefore(" (")) == normalize(prior.speciesName) &&
+                    (prior.playerTeamSlot == null || species.playerTeamSlot == null ||
+                        prior.playerTeamSlot == species.playerTeamSlot)
+            }?.audioNameEvidence?.takeIf { audio ->
+                matchingDefinitions(candidateMoves, audio.moveName).isNotEmpty() &&
+                    (configuredMove == null || normalize(configuredMove.moveName) == normalize(audio.moveName))
             }
-            val referenceIdentity = configuredIdentity ?: candidateMoves.singleOrNull()
             val combatantKey = species.side to normalize(species.speciesName)
             // Shadow/cosmetic alternatives with identical typing and Fast Move
             // pools must not erase a learned move whenever that combatant returns.
@@ -443,7 +475,11 @@ class FastMoveCadenceInference(
                 referencePokemon.filterNotNull().map { it.types.toSet() to it.fastMoves.toSet() }.distinct().size == 1
             val remembered = combatants[combatantKey].takeIf { oneBattleReference }
             val retainedMove = remembered?.identifiedMove?.takeIf {
-                it in candidateMoves && !remembered.hasConfiguredMove
+                // Only formAudio above can carry a sound across a badge change.
+                // A return to a familiar form starts a new audio assignment.
+                formAudio == null && remembered.audioNameEvidence == null && !remembered.hasConfiguredMove &&
+                    matchingDefinitions(candidateMoves, it.name).singleOrNull() == it &&
+                    (configuredMove == null || it in configuredMatches)
             }
             val state = SideState(
                 side = species.side,
@@ -453,7 +489,9 @@ class FastMoveCadenceInference(
                 appearanceBoundaryNanos = species.appearanceStartedAtNanos ?:
                     if (priorState != null) activeSince else explicitAppearanceStart,
                 typeOptions = typeOptions,
-                possibleMoves = candidateMoves,
+                referencePool = references.fastMoveCandidates,
+                sharedConfiguration = configuredMove?.takeIf { configuredMatches.size > 1 },
+                audioNameEvidence = formAudio,
                 playerTeamSlot = species.playerTeamSlot,
                 audioActiveSinceNanos = entryCue?.let { maxOf(it.first, explicitAppearanceStart ?: Long.MIN_VALUE) }
                     ?: activeSince,
@@ -474,10 +512,14 @@ class FastMoveCadenceInference(
                 },
                 identityConfidence = if (referenceIdentity != null) {
                     ((article.confidence ?: 1f) * (configuredMove?.confidence ?: 1f)).coerceIn(0f, 1f)
-                } else remembered?.identityConfidence ?: 0f,
-                assumedHigherEnergyTieBreak = retainedMove != null && remembered.assumedHigherEnergyTieBreak,
+                } else if (retainedMove != null) remembered.identityConfidence else 0f,
                 identityCadenceFamilies = if (retainedMove != null) remembered.identityCadenceFamilies else emptySet(),
             )
+            if (formAudio != null && state.identifiedMove == null) {
+                matchingDefinitions(candidateMoves, formAudio.moveName).singleOrNull()?.let { move ->
+                    state.identifyByAudio(move, formAudio, article)
+                }
+            }
             states[species.side] = state
             combatants[combatantKey] = state
             val early = pending.remove(species.side).orEmpty()
@@ -492,7 +534,9 @@ class FastMoveCadenceInference(
             val effectiveness = if (states.size == ActivePokemonSide.entries.size) {
                 pendingEffectiveness.toList().also { pendingEffectiveness.clear() }
             } else emptyList()
-            val referenceResult = referenceIdentity(state, species.side, article)
+            val referenceResult = referenceIdentity(state, species.side,
+                if (formAudio != null && state.identityBasis.startsWith("AUDIO_REFERENCE"))
+                    laterOf(article, formAudio.observedArticle) else article)
             val earlySounds = if (states.size == 2) pendingReferenceSounds.toList().also { pendingReferenceSounds.clear() }
                 else emptyList()
             val recoveredResults = (effectiveness + early + earlyUses + earlySounds)
@@ -500,7 +544,7 @@ class FastMoveCadenceInference(
                 .sortedBy { it.monotonicTimeNanos }
                 .flatMap { accept(it) }
             return if (configuredIdentity == null &&
-                recoveredResults.any { it.payload is FastMoveIdentified }
+                recoveredResults.any { (it.payload as? FastMoveIdentified)?.side == species.side }
             ) {
                 recoveredResults
             } else {
@@ -599,6 +643,11 @@ class FastMoveCadenceInference(
         return configuredPlayerSlots.values.singleOrNull { it.first == speciesKey }?.second
     }
 
+    private fun matchingDefinitions(moves: List<Move>, name: String): List<Move> {
+        val key = normalize(name)
+        return if (key.isEmpty()) emptyList() else moves.filter { normalize(it.name) == key }
+    }
+
     private fun referenceIdentity(state: SideState, side: ActivePokemonSide, article: RealityArticle): List<FastMoveCadenceDerivation> {
         val move = state.identifiedMove ?: return emptyList()
         return listOf(FastMoveCadenceDerivation(
@@ -606,6 +655,7 @@ class FastMoveCadenceInference(
                 moveDurationNanos = move.turns!! * TURN_NANOS, observedMedianIntervalNanos = null,
                 cadenceSampleCount = 0, basis = state.identityBasis),
             predecessorIds = state.identificationEvidence, confidence = state.identityConfidence, observedArticle = article,
+            definition = move,
         ))
     }
 
@@ -657,12 +707,17 @@ class FastMoveCadenceInference(
             val segmentAt = clipAt + candidate.matchingOffsetNanos
             val alignedStart = segmentAt - candidate.referenceOffsetNanos
             val state = states.getValue(choice.side)
-            val move = state.possibleMoves.single { normalize(it.name) == normalize(candidate.moveName) }
-            if (state.hasConfiguredMove) return@flatMap emptyList()
+            val matches = matchingDefinitions(state.possibleMoves, candidate.moveName)
+            if (matches.isEmpty()) return@flatMap retainUnassigned()
             val history = state.referenceSounds
             history.removeAll { segmentAt - it.segmentStartNanos > 12_000_000_000L }
-            val minimumDistinctStart = maxOf(300_000_000L, move.turns!! * TURN_NANOS * 85 / 100)
-            if (history.any { normalize(it.moveName) == normalize(move.name) &&
+            // Merge overlapping windows only when too close for every compatible duration.
+            // This spacing check neither selects a definition nor records an attack.
+            val minimumDistinctStart = matches.minOf { move ->
+                val turns = move.turns ?: return@flatMap retainUnassigned()
+                maxOf(MIN_USE_INTERVAL_NANOS, turns * TURN_NANOS * 85 / 100)
+            }
+            if (history.any { normalize(it.moveName) == normalize(candidate.moveName) &&
                     (abs(it.alignedStartNanos - alignedStart) < minimumDistinctStart ||
                         abs(it.segmentStartNanos - segmentAt) < 400_000_000L ||
                         (!choice.legacyGlobalMatch && abs(clipAt - (it.article.monotonicTimeNanos ?: clipAt)) < 1_200_000_000L)) }) {
@@ -671,28 +726,70 @@ class FastMoveCadenceInference(
             val impact = if (choice.requiresImpactSupport) audioImpactSupport(choice.side, segmentAt,
                 candidate.matchedDurationNanos, history) else null
             if (choice.requiresImpactSupport && impact == null) return@flatMap retainUnassigned()
-            history += ReferenceSoundEvidence(article, move.name, alignedStart, segmentAt,
+            history += ReferenceSoundEvidence(article, candidate.moveName, alignedStart, segmentAt,
                 supportingContext + listOfNotNull(impact?.id), impact?.monotonicTimeNanos)
             history.sortBy { it.segmentStartNanos }
             if (history.size > 16) history.removeAt(0)
             val agreeing = history.takeLast(2).takeIf { it.size == 2 && it.all { evidence ->
-                normalize(evidence.moveName) == normalize(move.name)
+                normalize(evidence.moveName) == normalize(candidate.moveName)
             } } ?: return@flatMap emptyList()
+            val latest = agreeing.maxBy { maxOf(it.segmentStartNanos, it.impactSupportAtNanos ?: Long.MIN_VALUE) }
+            val conclusionAt = maxOf(latest.segmentStartNanos, latest.impactSupportAtNanos ?: Long.MIN_VALUE)
+            val sourceAt = latest.article.monotonicTimeNanos ?: return@flatMap retainUnassigned()
+            val audio = FastMoveAudioNameEvidence(
+                candidate.moveName,
+                agreeing.flatMap { it.predecessors + it.article.id }.distinct(),
+                latest.article.copy(
+                    perceivedAt = latest.article.perceivedAt + (conclusionAt - sourceAt) / 1_000_000L,
+                    monotonicTimeNanos = conclusionAt,
+                ),
+                supportedByImpact = agreeing.any { it.impactSupportAtNanos != null },
+            )
+            state.audioNameEvidence = audio
+            if (state.hasConfiguredMove) return@flatMap emptyList()
+            val move = matches.singleOrNull()
+            if (move == null) {
+                // Revisit independent evidence in either arrival order. A shared audio
+                // label alone supplies no duration, confidence or mechanical identity.
+                if (matches.none { it == state.identifiedMove }) state.clearIdentification()
+                val effective = candidateMovesFromEffectiveness(state).singleOrNull()
+                if (effective != null && effective != state.identifiedMove) {
+                    return@flatMap identifyFromEffectiveness(state, effective, audio.observedArticle)
+                }
+                return@flatMap publishCadenceIdentity(audio.observedArticle, state)
+            }
             if (state.identifiedMove == move && state.identityBasis.startsWith("AUDIO_REFERENCE")) return@flatMap emptyList()
-            state.identifiedMove = move
-            state.selectedBasis = null
-            state.corroborationSignature = ""
-            state.assumedHigherEnergyTieBreak = false
-            state.identificationEvidence = agreeing.flatMap { it.predecessors + it.article.id }.distinct()
-            state.identityBasis = "AUDIO_REFERENCE_REPEATED_UNIQUE_LEGAL_SIDE" +
-                if (agreeing.any { it.impactSupportAtNanos != null }) "_SUPPORTED_BY_SIDE_IMPACT" else ""
-            state.identityConfidence = .90f // Derived confidence, never a spectral-score probability.
-            val conclusionAt = agreeing.maxOf { maxOf(it.segmentStartNanos, it.impactSupportAtNanos ?: Long.MIN_VALUE) }
-            referenceIdentity(state, choice.side, article.copy(
-                perceivedAt = article.perceivedAt + (conclusionAt - clipAt) / 1_000_000L,
-                monotonicTimeNanos = conclusionAt,
-            ))
+            state.identifyByAudio(move, audio)
+            referenceIdentity(state, choice.side, audio.observedArticle)
         }
+    }
+
+    private fun laterOf(a: RealityArticle, b: RealityArticle): RealityArticle =
+        if ((a.monotonicTimeNanos ?: Long.MIN_VALUE) >= (b.monotonicTimeNanos ?: Long.MIN_VALUE)) a else b
+
+    private fun SideState.identifyByAudio(move: Move, audio: FastMoveAudioNameEvidence, form: RealityArticle? = null) {
+        if (identifiedMove != move) clearIdentification()
+        identifiedMove = move
+        selectedBasis = null
+        corroborationSignature = ""
+        identificationEvidence = (audio.predecessorIds + appearanceEvidence + speciesArticleId).distinct()
+        identityBasis = buildString {
+            append("AUDIO_REFERENCE_REPEATED_UNIQUE_LEGAL_SIDE")
+            if (audio.supportedByImpact) append("_SUPPORTED_BY_SIDE_IMPACT")
+            if (form != null) append("_WITH_CONFIRMED_FORM")
+        }
+        // The existing audio confidence applies only to a unique definition.
+        identityConfidence = minOf(.90f, form?.confidence ?: .90f)
+    }
+
+    private fun SideState.clearIdentification() {
+        identifiedMove = null
+        selectedBasis = null
+        identityBasis = ""
+        identityConfidence = 0f
+        identificationEvidence = emptyList()
+        identityCadenceFamilies = emptySet()
+        corroborationSignature = ""
     }
 
     /** Raw recipient-side impact only: audio-derived uses and forecasts cannot corroborate themselves. */
@@ -857,89 +954,71 @@ class FastMoveCadenceInference(
     ): List<FastMoveCadenceDerivation> {
         val attackingSide = state.side
         if (state.confirmedConfiguredMove) return emptyList()
-        val resolved = resolveCombinedCadence(state)
-        val corroboration = resolved?.let { corroborationFor(state, it) }
+        val resolved = resolveCombinedCadence(state) ?: return emptyList()
+        val move = resolved.move
+        val selectedBasis = resolved.basis
+        val corroboration = corroborationFor(state, resolved)
+        val sameMove = state.identifiedMove == move
         val previousLabels = state.corroborationSignature.split('+').filter { it.isNotBlank() }.toSet()
-        val currentLabels = corroboration?.labels.orEmpty().toSet()
-        // Silence from a corroborating witness is not a contradiction. Keep the
-        // established proof instead of downgrading energy whenever one lane pauses.
-        if (resolved != null && state.identifiedMove == resolved.move.move &&
-            state.selectedBasis != null && previousLabels.containsAll(currentLabels) &&
-            state.assumedHigherEnergyTieBreak == resolved.move.assumedHigherEnergyTieBreak
-        ) return emptyList()
-        val corroborationSignature = (if (state.identifiedMove == resolved?.move?.move) {
-            previousLabels + currentLabels
-        } else currentLabels).sorted().joinToString("+")
-        val newlyIdentified = resolved != null && (
-            state.identifiedMove != resolved.move.move ||
-                state.selectedBasis != resolved.basis ||
-                state.assumedHigherEnergyTieBreak != resolved.move.assumedHigherEnergyTieBreak ||
-                state.corroborationSignature != corroborationSignature
-            )
-        val priorEvidence = if (state.identifiedMove == resolved?.move?.move) state.identificationEvidence else emptyList()
-        if (newlyIdentified) {
-            val sameMove = state.identifiedMove == resolved!!.move.move
-            if (!sameMove) state.identityBasis = "" // Do not attach the old configuration to contradictory evidence.
-            state.identityCadenceFamilies =
-                (if (sameMove) state.identityCadenceFamilies else emptySet()) + resolved.evidence.map(::family)
-            state.identifiedMove = resolved.move.move
-            state.selectedBasis = resolved.basis
-            state.assumedHigherEnergyTieBreak = resolved.move.assumedHigherEnergyTieBreak
-            state.corroborationSignature = corroborationSignature
-            state.identificationEvidence = buildList {
-                add(state.speciesArticleId)
-                addAll(state.appearanceEvidence)
-                addAll(priorEvidence)
-                addAll(resolved.evidence.flatMap { it.predecessorIds })
-                addAll(corroboration?.predecessorIds.orEmpty())
-            }.distinct()
-        }
-        val move = state.identifiedMove ?: return emptyList()
-        val selectedBasis = state.selectedBasis ?: return emptyList()
-        val selectedCadence = resolved?.evidence.orEmpty().filter { intervalMatchesMove(it.intervalNanos, move) }
-        if (selectedCadence.isEmpty()) return emptyList()
-        val intervals = selectedCadence.map { it.intervalNanos }
+        val currentLabels = corroboration.labels.toSet()
+        // Silence from a corroborating witness does not undo established proof.
+        if (sameMove && state.selectedBasis != null && previousLabels.containsAll(currentLabels)) return emptyList()
+        val intervals = resolved.evidence.map { it.intervalNanos }.filter { intervalMatchesMove(it, move) }
+        if (intervals.isEmpty()) return emptyList()
+        if (!sameMove) state.clearIdentification()
+        val corroborationSignature = (if (sameMove) previousLabels + currentLabels else currentLabels)
+            .sorted().joinToString("+")
+        state.identityCadenceFamilies = state.identityCadenceFamilies + resolved.evidence.map(::family)
+        state.identifiedMove = move
+        state.selectedBasis = selectedBasis
+        state.corroborationSignature = corroborationSignature
+        state.identificationEvidence = buildList {
+            add(state.speciesArticleId)
+            addAll(state.appearanceEvidence)
+            addAll(state.identificationEvidence)
+            addAll(state.nameEvidenceIds())
+            addAll(resolved.evidence.flatMap { it.predecessorIds })
+            addAll(corroboration.predecessorIds)
+        }.distinct()
         val median = median(intervals)
         val predecessors = state.identificationEvidence
         val timingError = abs(median - move.turns!! * TURN_NANOS)
         val timingConfidence = ((1f - timingError.toFloat() / max(move.turns * TURN_NANOS, 1L)) +
             0.06f * corroborationSignature.split('+').count { it.isNotBlank() })
-            .coerceIn(0f, 0.99f) * if (state.assumedHigherEnergyTieBreak) 0.7f else 1f
-        val output = mutableListOf<FastMoveCadenceDerivation>()
-        if (newlyIdentified) {
-            output += FastMoveCadenceDerivation(
-                payload = FastMoveIdentified(
-                    side = attackingSide,
-                    speciesName = state.speciesName,
-                    moveName = move.name,
-                    moveDurationNanos = move.turns * TURN_NANOS,
-                    observedMedianIntervalNanos = median,
-                    cadenceSampleCount = intervals.size,
-                    basis = buildString {
-                        val authoritative = state.identityBasis.takeIf {
-                            it.startsWith("CONFIGURED_PLAYER_TEAM") || it.contains("EFFECTIVENESS_TEXT") ||
-                                it.startsWith("ACTIVE_SPECIES_UNIQUE_FAST_MOVE")
-                                || it.startsWith("AUDIO_REFERENCE")
-                        }
-                        if (authoritative != null) append(authoritative.substringBefore("_SUPPORTED_BY_") + "_SUPPORTED_BY_")
-                        append("${selectedBasis.name}_CADENCE_AND_REFERENCE_KNOWLEDGE")
-                        if (selectedBasis == CadenceBasis.OBSERVED_USES &&
-                            resolved.evidence.any { it.useEvidenceKind in IMPACT_USE_EVIDENCE_KINDS }) {
-                            append("_CONSISTENT_IMPACT_STREAM")
-                        }
-                        if (state.assumedHigherEnergyTieBreak) append("_HIGHER_ENERGY_TIE_BREAK_ASSUMPTION")
-                        if (corroborationSignature.isNotBlank()) append("_CORROBORATED_BY_$corroborationSignature")
-                    }.also { state.identityBasis = it }
-                ),
-                predecessorIds = predecessors,
-                confidence = timingConfidence.also { state.identityConfidence = it },
-                // Late impact testimony must not date the conclusion before
-                // a later motion sample that was needed to resolve it.
-                observedArticle = (resolved.evidence.flatMap { listOf(it.article) + it.supportingArticles } + article)
-                    .maxBy { it.monotonicTimeNanos ?: Long.MIN_VALUE }
-            )
-        }
-        return output
+            .coerceIn(0f, 0.99f)
+        return listOf(FastMoveCadenceDerivation(
+            definition = move,
+            payload = FastMoveIdentified(
+                side = attackingSide,
+                speciesName = state.speciesName,
+                moveName = move.name,
+                moveDurationNanos = move.turns * TURN_NANOS,
+                observedMedianIntervalNanos = median,
+                cadenceSampleCount = intervals.size,
+                basis = buildString {
+                    val authoritative = state.identityBasis.takeIf {
+                        it.startsWith("CONFIGURED_PLAYER_TEAM") || it.contains("EFFECTIVENESS_TEXT") ||
+                            it.startsWith("ACTIVE_SPECIES_UNIQUE_FAST_MOVE")
+                            || it.startsWith("AUDIO_REFERENCE")
+                    }
+                    if (authoritative != null) append(authoritative.substringBefore("_SUPPORTED_BY_") + "_SUPPORTED_BY_")
+                    append("${selectedBasis.name}_CADENCE_AND_REFERENCE_KNOWLEDGE")
+                    if (selectedBasis == CadenceBasis.OBSERVED_USES &&
+                        resolved.evidence.any { it.useEvidenceKind in IMPACT_USE_EVIDENCE_KINDS }) {
+                        append("_CONSISTENT_IMPACT_STREAM")
+                    }
+                    append(state.nameEvidenceSuffix())
+                    if (corroborationSignature.isNotBlank()) append("_CORROBORATED_BY_$corroborationSignature")
+                }.also { state.identityBasis = it }
+            ),
+            predecessorIds = predecessors,
+            confidence = timingConfidence.also { state.identityConfidence = it },
+            // Late impact testimony must not date the conclusion before
+            // a later motion sample that was needed to resolve it.
+            observedArticle = (resolved.evidence.flatMap { listOf(it.article) + it.supportingArticles } +
+                listOfNotNull(article, state.audioNameEvidence?.observedArticle))
+                .maxBy { it.monotonicTimeNanos ?: Long.MIN_VALUE }
+        ))
     }
 
     private fun acceptEffectiveness(
@@ -952,6 +1031,9 @@ class FastMoveCadenceInference(
             ?: alignedUses(article, witnessed)
                 .map { (it.payload as FastMoveUseObserved).attackingSide }
                 .distinct()
+        // A missing legal pool cannot rule out the other side of an unsided message.
+        if (witnessed.damagedSide == null && attackingSides.any { states[it]?.referencePool?.complete != true })
+            return emptyList()
         val attributableSides = attackingSides.filter { side ->
             val attacker = states[side] ?: return@filter false
             val defender = states[side.opposite()] ?: return@filter false
@@ -986,6 +1068,7 @@ class FastMoveCadenceInference(
                     effectiveness = witnessed.effectiveness,
                     defenderTypeOptions = defender.typeOptions,
                     defenderArticleId = defender.speciesArticleId,
+                    defenderAppearance = defender.appearanceEvidence,
                 )
                 if (attacker.effectivenessEvidence.size > MAX_EFFECTIVENESS_HISTORY) {
                     attacker.effectivenessEvidence.removeAt(0)
@@ -993,46 +1076,42 @@ class FastMoveCadenceInference(
             }
             candidateMovesFromEffectiveness(attacker)
                 .filter { move -> effectivenessCompatible(move.type, defender.typeOptions, witnessed.effectiveness) }
-                .map { move -> EffectivenessMoveCandidate(attackingSide, move, attacker, defender) }
+                .map { move -> attacker to move }
         }
-        val candidate = candidates.singleOrNull() ?: return emptyList()
-        if (candidate.attacker.identifiedMove == candidate.move &&
-            !candidate.attacker.assumedHigherEnergyTieBreak &&
-            (candidate.attacker.identityBasis.contains("EFFECTIVENESS_TEXT") ||
-                candidate.attacker.identityBasis.startsWith("CONFIGURED_PLAYER_TEAM"))
-        ) return emptyList()
+        val (attacker, move) = candidates.singleOrNull() ?: return emptyList()
+        return identifyFromEffectiveness(attacker, move, article)
+    }
 
-        candidate.attacker.identifiedMove = candidate.move
-        candidate.attacker.selectedBasis = null
-        candidate.attacker.assumedHigherEnergyTieBreak = false
-        candidate.attacker.identificationEvidence = (listOf(
-            candidate.attacker.speciesArticleId, candidate.defender.speciesArticleId,
-        ) + candidate.attacker.appearanceEvidence + candidate.defender.appearanceEvidence +
-            candidate.attacker.effectivenessEvidence.flatMap { listOf(it.article.id, it.defenderArticleId) }).distinct()
-        candidate.attacker.identityBasis = if (witnessed.damagedSide != null) {
+    private fun identifyFromEffectiveness(
+        attacker: SideState,
+        move: Move,
+        article: RealityArticle,
+    ): List<FastMoveCadenceDerivation> {
+        if (attacker.identifiedMove == move && (attacker.identityBasis.contains("EFFECTIVENESS_TEXT") ||
+                attacker.hasConfiguredMove)) return emptyList()
+        // The audio name can arrive after the independent type evidence. Keep both
+        // source times and cite the defender that was present for the original read.
+        val support = attacker.effectivenessEvidence.filter {
+            effectivenessCompatible(move.type, it.defenderTypeOptions, it.effectiveness)
+        }
+        val latest = support.maxByOrNull { it.article.monotonicTimeNanos ?: Long.MIN_VALUE } ?: return emptyList()
+        val witnessed = latest.article.payload as FastMoveEffectivenessWitnessed
+        if (attacker.identifiedMove != move) attacker.clearIdentification()
+        attacker.identifiedMove = move
+        attacker.selectedBasis = null
+        attacker.identificationEvidence = (listOf(attacker.speciesArticleId, latest.defenderArticleId) +
+            attacker.appearanceEvidence + latest.defenderAppearance + attacker.nameEvidenceIds() +
+            support.flatMap { listOf(it.article.id, it.defenderArticleId) }).distinct()
+        attacker.identityBasis = (if (witnessed.damagedSide != null) {
             "SIDE_LOCATED_EFFECTIVENESS_TEXT_AND_ACTIVE_SPECIES_REFERENCE_KNOWLEDGE"
         } else {
             "EFFECTIVENESS_TEXT_AND_ACTIVE_SPECIES_REFERENCE_KNOWLEDGE_UNIQUE_DIRECTION"
-        }
-        candidate.attacker.identityConfidence = ((article.confidence ?: 0.85f) *
+        }) + attacker.nameEvidenceSuffix()
+        attacker.identityConfidence = ((latest.article.confidence ?: 0.85f) *
             if (witnessed.damagedSide == null) 0.9f else 1f).coerceIn(0f, 1f)
-
-        return listOf(
-            FastMoveCadenceDerivation(
-                payload = FastMoveIdentified(
-                    side = candidate.attackingSide,
-                    speciesName = candidate.attacker.speciesName,
-                    moveName = candidate.move.name,
-                    moveDurationNanos = candidate.move.turns!! * TURN_NANOS,
-                    observedMedianIntervalNanos = null,
-                    cadenceSampleCount = 0,
-                    basis = candidate.attacker.identityBasis,
-                ),
-                predecessorIds = candidate.attacker.identificationEvidence,
-                confidence = candidate.attacker.identityConfidence,
-                observedArticle = article
-            )
-        )
+        val observed = listOfNotNull(article, latest.article, attacker.audioNameEvidence?.observedArticle)
+            .maxBy { it.monotonicTimeNanos ?: Long.MIN_VALUE }
+        return referenceIdentity(attacker, attacker.side, observed)
     }
 
     /**
@@ -1050,7 +1129,7 @@ class FastMoveCadenceInference(
         // otherwise irrelevant to move candidates. Do not key the expensive
         // cadence/effectiveness ranking by that advancing clock.
         val preference = if (state.possibleMoves.isNotEmpty() &&
-            (identified == null || state.assumedHigherEnergyTieBreak) &&
+            identified == null &&
             audioEntryCues.isEmpty() && audioIdentityGate.allows(latestEvidenceAtNanos)) {
             audioPreferences.preference(side, audioPreferenceContext(), latestEvidenceAtNanos)
                 ?.takeIf { normalize(it.moveName) in presentation.remainingMoveKeys }
@@ -1071,28 +1150,30 @@ class FastMoveCadenceInference(
             eliminatedMoveNames = emptyList(),
             evidenceKinds = emptyList(),
             identifiedMoveName = null,
+            referencePool = state.referencePool,
+            remainingDefinitions = state.referencePool.moves,
+            identifiedDefinition = null,
         ))
         val identified = state.identifiedMove
-        // An energy tie-break must not hide equally compatible moves or suppress
-        // their audio preference. It still remains a forecast hypothesis.
-        val remaining = if (identified != null && !state.assumedHigherEnergyTieBreak) {
-            listOf(identified)
-        } else {
-            candidateMovesFromEvidence(state)
-        }
+        val remaining = identified?.let { listOf(it) } ?: candidateMovesFromEvidence(state)
+        // Names are a display projection. An eliminated definition need not eliminate its label.
         val remainingKeys = remaining.map { normalize(it.name) }.toSet()
         return CandidatePresentation(remainingKeys, FastMoveCandidateSnapshot(
             side = state.side,
             speciesName = state.speciesName,
-            remainingMoveNames = remaining.map { it.name },
-            eliminatedMoveNames = allMoves.filterNot { normalize(it.name) in remainingKeys }.map { it.name },
+            remainingMoveNames = remaining.map { it.name }.distinct(),
+            eliminatedMoveNames = allMoves.filterNot { normalize(it.name) in remainingKeys }.map { it.name }.distinct(),
             evidenceKinds = buildList {
                 if (state.cadenceEvidence.isNotEmpty()) add("CADENCE")
                 if (state.cadenceEvidence.any { it.basis == CadenceBasis.AUDIO_PROFILE } ||
-                    state.identityBasis.startsWith("AUDIO_REFERENCE")) add("AUDIO")
+                    state.audioNameEvidence != null || state.identityBasis.startsWith("AUDIO_REFERENCE")) add("AUDIO")
                 if (state.effectivenessEvidence.isNotEmpty()) add("EFFECTIVENESS")
             },
             identifiedMoveName = identified?.name,
+            referencePool = state.referencePool,
+            remainingDefinitions = remaining,
+            identifiedDefinition = identified,
+            audioNameEvidence = state.audioNameEvidence,
         ))
     }
 
@@ -1208,7 +1289,7 @@ class FastMoveCadenceInference(
 
     /** Each measurement family gets one vote, even when a fused use repeats it. */
     private fun cadenceVotes(state: SideState): List<CadenceVote> {
-        val eligible = candidateMovesForCadence(state)
+        val eligible = candidateMovesFromEffectiveness(state)
         val latestAt = state.cadenceEvidence.maxOfOrNull { it.article.monotonicTimeNanos ?: 0L } ?: 0L
         val impacts = motionImpactEndpoints(state)
         val votes = state.cadenceEvidence.filter {
@@ -1226,7 +1307,7 @@ class FastMoveCadenceInference(
             val matching = eligible.filter { move -> recent.all { intervalMatchesMove(it.intervalNanos, move) } }
             val supporting = when {
                 matching.isNotEmpty() -> recent
-                else -> resolveMove(eligible, intervals)?.supportingIndices?.map(evidence::get)
+                else -> resolveDuration(eligible, intervals)?.supportingIndices?.map(evidence::get)
                     ?: listOf(evidence.last())
             }
             val directCandidates = eligible.filter { move -> supporting.all { intervalMatchesMove(it.intervalNanos, move) } }
@@ -1245,8 +1326,9 @@ class FastMoveCadenceInference(
     }
 
     private fun rankedCadenceCandidates(state: SideState, votes: List<CadenceVote>): List<Move> {
-        if (votes.isEmpty()) return candidateMovesForCadence(state)
-        val scores = candidateMovesForCadence(state).associateWith { move ->
+        val eligible = candidateMovesFromEffectiveness(state)
+        if (votes.isEmpty()) return eligible
+        val scores = eligible.associateWith { move ->
             val families = votes.filter { move in it.candidates }.groupBy { it.family }
             // Counting the number of samples, then the independent families,
             // lets two different one-interval measurements resolve together.
@@ -1260,8 +1342,7 @@ class FastMoveCadenceInference(
     private fun resolveCombinedCadence(state: SideState): ResolvedCadence? {
         val votes = cadenceVotes(state)
         val candidates = rankedCadenceCandidates(state, votes)
-        // Different durations with equal support remain unresolved. An energy
-        // preference is only allowed within one measured duration.
+        // Equal timing can establish a duration without identifying a definition.
         if (candidates.map { it.turns }.distinct().size != 1) return null
         // Compatible gaps keep a move in contention, but do not testify to its
         // duration or create independent support for an energy award.
@@ -1274,9 +1355,8 @@ class FastMoveCadenceInference(
         val configuredCandidate = state.identifiedMove?.takeIf {
             state.identityBasis.startsWith("CONFIGURED_PLAYER_TEAM") && it in candidates
         }
-        val chosen = configuredCandidate?.let { MoveResolution(it, false, emptySet()) }
-            ?: chooseMove(candidates, emptySet()) ?: return null
-        val supporting = matchingVotes.filter { chosen.move in it.directCandidates }
+        val chosen = configuredCandidate ?: candidates.singleOrNull() ?: return null
+        val supporting = matchingVotes.filter { chosen in it.directCandidates }
             .groupBy { it.family }.values.map { group ->
                 group.maxWith(compareBy<CadenceVote> { it.evidence.size }.thenBy { -it.basis.ordinal })
             }
@@ -1286,13 +1366,13 @@ class FastMoveCadenceInference(
         // Keep that raw rhythm and its provisional candidates, never certify it
         // as a move identity or a contradiction of the player's saved moveset.
         if (supporting.all { it.family == EvidenceFamily.VISUAL }) return null
-        if (state.identifiedMove != chosen.move && state.identityBasis.startsWith("CONFIGURED_PLAYER_TEAM") &&
+        if (state.identifiedMove != chosen && state.identityBasis.startsWith("CONFIGURED_PLAYER_TEAM") &&
             supporting.none { it.family == EvidenceFamily.IMPACT && it.evidence.size >= REQUIRED_INTERVALS } &&
             supporting.count { it.family != EvidenceFamily.VISUAL } < 2
         ) return null
         val establishedTurns = state.identifiedMove?.turns
-        val proposedTurns = chosen.move.turns
-        if (state.identifiedMove != chosen.move && !state.assumedHigherEnergyTieBreak &&
+        val proposedTurns = chosen.turns
+        if (state.identifiedMove != chosen &&
             EvidenceFamily.IMPACT in state.identityCadenceFamilies &&
             supporting.none { it.family == EvidenceFamily.IMPACT && it.evidence.size >= REQUIRED_INTERVALS } &&
             supporting.count { it.family != EvidenceFamily.VISUAL } < 2
@@ -1303,7 +1383,7 @@ class FastMoveCadenceInference(
             // to replace an identity established from actual hit intervals.
             return null
         }
-        if (!state.assumedHigherEnergyTieBreak && establishedTurns != null && establishedTurns > 0 &&
+        if (establishedTurns != null && establishedTurns > 0 &&
             proposedTurns != null && proposedTurns > establishedTurns && proposedTurns % establishedTurns == 0
         ) {
             // Missing every other Water Gun hit produces Powder Snow's spacing.
@@ -1328,11 +1408,21 @@ class FastMoveCadenceInference(
     private fun candidateMovesFromEvidence(state: SideState): List<Move> =
         rankedCadenceCandidates(state, cadenceVotes(state))
 
-    /** Fragmented HP ticks cannot restore Tackle after repeated Spark spectra established identity. */
-    private fun candidateMovesForCadence(state: SideState): List<Move> {
-        val eligible = candidateMovesFromEffectiveness(state)
-        return if (state.identityBasis.startsWith("AUDIO_REFERENCE")) eligible.filter { it == state.identifiedMove }
-            else eligible
+    private fun SideState.nameEvidenceIds(): List<ArticleId> =
+        audioNameEvidence?.predecessorIds ?: listOfNotNull(sharedConfiguration?.articleId)
+
+    private fun SideState.nameEvidenceSuffix(): String = when {
+        audioNameEvidence != null && !identityBasis.startsWith("AUDIO_REFERENCE") -> "_WITH_AUDIO_NAME"
+        sharedConfiguration != null && audioNameEvidence == null -> "_WITH_CONFIGURED_NAME"
+        else -> ""
+    }
+
+    /** A label narrows the pool. Only independent evidence can separate its definitions. */
+    private fun namedCandidates(state: SideState): List<Move> {
+        val name = state.audioNameEvidence?.moveName ?: state.sharedConfiguration?.moveName
+            ?: state.identifiedMove?.name?.takeIf { state.identityBasis.startsWith("AUDIO_REFERENCE") }
+            ?: return state.possibleMoves
+        return matchingDefinitions(state.possibleMoves, name)
     }
 
     /**
@@ -1341,10 +1431,11 @@ class FastMoveCadenceInference(
      * window before replacing the constraints; the Timeline retains both.
      */
     private fun candidateMovesFromEffectiveness(state: SideState): List<Move> {
-        var remaining = state.possibleMoves
+        val eligible = namedCandidates(state)
+        var remaining = eligible
         var conflicting: EffectivenessEvidence? = null
         state.effectivenessEvidence.forEach { evidence ->
-            val matches = state.possibleMoves.filter { move ->
+            val matches = eligible.filter { move ->
                 effectivenessCompatible(move.type, evidence.defenderTypeOptions, evidence.effectiveness)
             }
             if (matches.isEmpty()) return@forEach
@@ -1380,7 +1471,7 @@ class FastMoveCadenceInference(
             predecessors.addAll(it.predecessorIds)
         }
         state.effectivenessEvidence.filter { evidence ->
-            effectivenessCompatible(resolved.move.move.type, evidence.defenderTypeOptions, evidence.effectiveness)
+            effectivenessCompatible(resolved.move.type, evidence.defenderTypeOptions, evidence.effectiveness)
         }.forEach { evidence ->
             labels += "EFFECTIVENESS"
             predecessors += evidence.article.id
@@ -1427,9 +1518,9 @@ class FastMoveCadenceInference(
     }
 
     internal fun resolveUniqueMove(moves: List<Move>, observedIntervals: List<Long>): Move? =
-        resolveMove(moves, observedIntervals)?.move
+        resolveDuration(moves, observedIntervals)?.moves?.singleOrNull()
 
-    private fun resolveMove(moves: List<Move>, observedIntervals: List<Long>): MoveResolution? {
+    private fun resolveDuration(moves: List<Move>, observedIntervals: List<Long>): DurationCandidate? {
         if (observedIntervals.size < REQUIRED_INTERVALS) return null
         // Prefer a clean latest run so later evidence can promptly refute an
         // earlier assumption. Charge-control fill measurements can contain an
@@ -1455,28 +1546,19 @@ class FastMoveCadenceInference(
             }
         val strongestCount = durationGroups.maxOfOrNull { it.supportingIndices.size } ?: return null
         val strongest = durationGroups.filter { it.supportingIndices.size == strongestCount }
-        if (strongest.size != 1) return null
-        return chooseMove(strongest.single().moves, strongest.single().supportingIndices)
+        return strongest.singleOrNull()
     }
 
     private fun resolveDurationGroup(
         moves: List<Move>,
         indices: Set<Int>,
         observedIntervals: List<Long>
-    ): MoveResolution? {
+    ): DurationCandidate? {
         if (indices.size < REQUIRED_INTERVALS) return null
         val candidates = moves.filter { move ->
             indices.all { intervalMatchesMove(observedIntervals[it], move) }
         }
-        if (candidates.isEmpty()) return null
-        return chooseMove(candidates, indices)
-    }
-
-    private fun chooseMove(moves: List<Move>, supportingIndices: Set<Int>): MoveResolution? {
-        moves.singleOrNull()?.let { return MoveResolution(it, false, supportingIndices) }
-        val highestEnergy = moves.maxOfOrNull { it.energy } ?: return null
-        val preferred = moves.filter { it.energy == highestEnergy }.singleOrNull() ?: return null
-        return MoveResolution(preferred, true, supportingIndices)
+        return candidates.takeIf { it.isNotEmpty() }?.let { DurationCandidate(it, indices) }
     }
 
     private fun intervalMatchesMove(intervalNanos: Long, move: Move): Boolean {
@@ -1521,26 +1603,15 @@ class FastMoveCadenceInference(
         val useEvidenceKind: String? = null,
     )
 
-    private data class MoveResolution(
-        val move: Move,
-        val assumedHigherEnergyTieBreak: Boolean,
-        val supportingIndices: Set<Int>
-    )
     private data class DurationCandidate(val moves: List<Move>, val supportingIndices: Set<Int>)
     private data class ResolvedCadence(
-        val move: MoveResolution,
+        val move: Move,
         val basis: CadenceBasis,
         val evidence: List<CadenceEvidence>
     )
     private data class Corroboration(
         val labels: List<String>,
         val predecessorIds: List<ArticleId>,
-    )
-    private data class EffectivenessMoveCandidate(
-        val attackingSide: ActivePokemonSide,
-        val move: Move,
-        val attacker: SideState,
-        val defender: SideState
     )
 
     private companion object {
