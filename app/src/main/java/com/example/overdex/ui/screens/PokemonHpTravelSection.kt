@@ -25,7 +25,7 @@ internal fun PokemonHpTravelSection(
         TravelText(if (failed) "Could not read saved match evidence." else "Reading saved match evidence…")
         return
     }
-    TravelText("Centers in captured pixels (x, y from top left). Max travel is the largest vertical span within one appearance. These are observed limits, not search bounds.")
+    TravelText("Centers in captured pixels (x, y from top left). Each maximum measures travel during a single appearance. These observations do not limit live tracking.")
     if (lookup.unreadableArchives > 0) TravelText("${lookup.unreadableArchives} saved match file(s) could not be read.")
     listOf("PLAYER" to "Player side", "OPPONENT" to "Opponent side").forEach { (side, label) ->
         Text(label, color = TerminalGreen, style = MaterialTheme.typography.titleSmall)
@@ -49,7 +49,12 @@ internal fun PokemonHpTravelSection(
                         onClick = { onOpen(endpoint) }, modifier = focus(endpoint))
                 }
                 val travel = profile.greatestTravel?.let { "${pixels(it.distance2)} px" } ?: "Not observed"
-                TravelText("Max travel: $travel · ${profile.samples} reads in ${profile.matches} match(es)")
+                TravelText("Max vertical travel · $travel · ${profile.samples} reads in ${profile.matches} match(es)")
+                profile.horizontal?.let { x ->
+                    val span = x.greatestSpan2?.let { "${pixels(it)} px" } ?: "Not observed"
+                    TravelText("Max horizontal travel · $span · ${x.samples} reads")
+                    TravelText("Center X ${pixels(x.minCenterX2)}–${pixels(x.maxCenterX2)} · Full bar X ${x.minBarLeft}–${x.maxBarRight}")
+                }
             }
         }
     }

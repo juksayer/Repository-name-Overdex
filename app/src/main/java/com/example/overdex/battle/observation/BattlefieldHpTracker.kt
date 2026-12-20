@@ -39,7 +39,14 @@ internal class LiveBattlefieldHpTracker(
     private val calibration: BattleCalibration,
     private val elapsedTimeNanos: () -> Long = System::nanoTime,
     private val threadCpuTimeNanos: () -> Long? = ::hpLocatorThreadCpuTimeNanos,
+    private val acquisition: HpAcquisitionCalibration? = null,
 ) {
+    val learnsAcquisition get() = acquisition != null
+
+    @Synchronized fun observeOrdinaryPair(at: Long, player: CompleteHpBarSample, opponent: CompleteHpBarSample) {
+        acquisition?.observe(at, player, opponent)
+    }
+
     private val tracker = BattlefieldHpTracker()
     private val species = mutableMapOf<ActivePokemonSide, Pair<String, Long>>()
     private val appearanceBoundaries = mutableMapOf<ActivePokemonSide, Long>()
@@ -48,6 +55,8 @@ internal class LiveBattlefieldHpTracker(
     private var cachedAt: Long? = null
     private var cachedSize: Pair<Int, Int>? = null
     private var cachedSource: HpCropLookback.Source? = null
+    private var cachedProfile: String? = null
+    private var cachedRegions: Map<ActivePokemonSide, BattleCropBounds>? = null
     private var cached = HpBarFrameDiagnostics(emptyMap(), emptyMap())
     private var recoveryEpoch = 0L
     private var recoveryInFlight = false
@@ -68,6 +77,7 @@ internal class LiveBattlefieldHpTracker(
     internal data class LiveLocation(val local: HpBarFrameDiagnostics, val recovery: RecoveryRequest?)
 
     @Synchronized fun invalidateRecovery() {
+        acquisition?.boundary()
         recoveryEpoch++
         lastWideScanAt = null
         returnAnchors.clear()
@@ -155,6 +165,8 @@ internal class LiveBattlefieldHpTracker(
             canObserve = { observable(frame, it) },
             timing = timing,
             source = frame.geometry?.source,
+            profileId = frame.geometry?.layout?.profileId,
+            verification = HpOutlineVerification(frame),
             deferRecovery = deferRecovery,
         )
     }
@@ -180,7 +192,7 @@ internal class LiveBattlefieldHpTracker(
     }
 
     fun recoverLiveFrame(frame: CapturedVisualFrame, request: RecoveryRequest): HpBarFrameDiagnostics? =
-        recoverLiveFrame(request) { bounds, timing ->
+        recoverLiveFrame(request, HpOutlineVerification(frame)) { bounds, timing ->
             scanFrame(frame, bounds, timing).filter { observable(frame, it) }
         }
 
@@ -191,6 +203,7 @@ internal class LiveBattlefieldHpTracker(
      */
     internal fun recoverLiveFrame(
         request: RecoveryRequest,
+        verification: HpOutlineVerification? = null,
         scan: (BattleCropBounds, HpBarLocatorTimingProbe) -> List<ActiveHpBarMeasurement>,
     ): HpBarFrameDiagnostics? {
         val requestedAt = elapsedTimeNanos()
@@ -207,7 +220,7 @@ internal class LiveBattlefieldHpTracker(
             val bars = timing.measure(HpBarLocatorStage.RECOVERY_SEARCH) { scan(request.bounds, timing) }
             val measurements = timing.measure(HpBarLocatorStage.ASSIGNMENT) {
                 val assigned = request.assignment.assign(request.size.first, request.at, request.regions, bars,
-                    appearanceBoundaries = request.boundaries, commit = false)
+                    appearanceBoundaries = request.boundaries, commit = false, verification = verification)
                 synchronized(this) {
                     if (!isCurrent(request, elapsedTimeNanos())) emptyMap() else assigned.filter { (side, bar) ->
                         side in request.missing && tracker.acceptRecovery(side, bar, request.at)
@@ -223,14 +236,16 @@ internal class LiveBattlefieldHpTracker(
     }
 
     private fun isCurrent(request: RecoveryRequest, now: Long) =
-        recoveryEpoch == request.epoch && cachedSize == request.size &&
+        recoveryEpoch == request.epoch && cachedSize == request.size && cachedRegions == request.regions &&
             now - request.at in 0L..MAX_RECOVERY_AGE_NANOS
 
     private fun recoveryAllowed(at: Long) = lastWideScanAt?.let { at - it >= RECOVERY_INTERVAL_NANOS } ?: true
 
     private companion object {
         const val RECOVERY_INTERVAL_NANOS = 250_000_000L
-        const val MAX_RECOVERY_AGE_NANOS = 500_000_000L
+        // Includes delivery, local search and the one deferred scan. Do not
+        // extend lock continuity, color history or downstream HP freshness.
+        const val MAX_RECOVERY_AGE_NANOS = 2_000_000_000L
     }
 
     /** Pure scan seam: live pixels and recorded/test candidates use the same cache and search policy. */
@@ -248,11 +263,14 @@ internal class LiveBattlefieldHpTracker(
     internal fun locateLiveFrame(
         width: Int, height: Int, at: Long,
         regions: Map<ActivePokemonSide, BattleCropBounds>,
+        verification: HpOutlineVerification? = null,
+        source: HpCropLookback.Source? = null,
         scan: (BattleCropBounds) -> List<ActiveHpBarMeasurement>,
     ): LiveLocation {
         var recovery: RecoveryRequest? = null
         val local = withTiming { timing ->
-            measureFrameLocked(width, height, at, { regions }, scan, { true }, timing) { recovery = it }
+            measureFrameLocked(width, height, at, { regions }, scan, { true }, timing,
+                source = source, verification = verification) { recovery = it }
         }
         return LiveLocation(local, recovery)
     }
@@ -277,13 +295,15 @@ internal class LiveBattlefieldHpTracker(
         canObserve: (ActiveHpBarMeasurement) -> Boolean,
         timing: HpBarLocatorTimingProbe,
         source: HpCropLookback.Source? = null,
+        profileId: String? = null,
+        verification: HpOutlineVerification? = null,
         deferRecovery: ((RecoveryRequest) -> Unit)? = null,
     ): HpBarFrameDiagnostics {
         val size = width to height
         if (latestFrameAt?.let { at < it } == true) {
             return HpBarFrameDiagnostics.unavailable(HpBarLocatorOutcome.OUT_OF_ORDER_FRAME)
         }
-        if (cachedSize != null && (cachedSize != size || cachedSource != source)) {
+        if (cachedSize != null && (cachedSize != size || cachedSource != source || cachedProfile != profileId)) {
             ActivePokemonSide.entries.forEach(tracker::reset)
             cachedAt = null
             invalidateRecovery()
@@ -291,6 +311,13 @@ internal class LiveBattlefieldHpTracker(
         if (cachedAt != at) {
             latestFrameAt = at
             val regions = resolveRegions()
+            // A delayed result must not re-enter after its effective HP
+            // bands changed, including an excursion through a return camera.
+            if (cachedRegions != null && cachedRegions != regions) {
+                recoveryEpoch++
+                lastWideScanAt = null
+            }
+            cachedRegions = regions
             if (regions.size != 2) return HpBarFrameDiagnostics.unavailable(HpBarLocatorOutcome.INVALID_CALIBRATION)
             var rawCandidates = emptyList<ActiveHpBarMeasurement>()
             var observableCandidates = emptyList<ActiveHpBarMeasurement>()
@@ -302,12 +329,10 @@ internal class LiveBattlefieldHpTracker(
                 rawCandidates = raw
                 return observableCandidates
             }
-            // Start an unlocated side near the middle of its own calibrated
-            // territory. Once measured, follow its actual position instead of
-            // repeatedly searching that territory's full height. The midpoint
-            // is only a search prior: broad crops and moving charge cameras
-            // still need the existing bounded full-band recovery below.
-            val windows = tracker.searchWindows(width, regions)
+            // The optional layout estimate moves only a fresh opponent search.
+            // Tracking, calibrated evidence crops and recovery keep their own bounds.
+            acquisition?.begin(source, profileId, regions, at)
+            val windows = tracker.searchWindows(width, regions, acquisition)
             val local = if (windows.isEmpty()) emptyList() else timing.measure(HpBarLocatorStage.LOCAL_SEARCH) {
                 scanWindows(windows)
             }
@@ -317,9 +342,10 @@ internal class LiveBattlefieldHpTracker(
                 // also search the full band. Do not let its home-size lock
                 // reject the real bar found by that final recovery pass.
                 if (deferRecovery == null) {
-                    tracker.assign(width, at, regions, local, commitPartial = !recoveryAllowed, appearanceBoundaries = appearanceBoundaries)
+                    tracker.assign(width, at, regions, local, commitPartial = !recoveryAllowed,
+                        appearanceBoundaries = appearanceBoundaries, verification = verification)
                 } else {
-                    tracker.refreshLocal(width, at, regions, local, appearanceBoundaries)
+                    tracker.refreshLocal(width, at, regions, local, appearanceBoundaries, verification)
                 }
             }
             var wideScanPerformed = false
@@ -330,7 +356,10 @@ internal class LiveBattlefieldHpTracker(
             if (measurements.size < 2 && recoveryAllowed && deferRecovery == null) {
                 val bounds = BattleCropBounds(0, regions.values.minOf { it.top }, width, regions.values.maxOf { it.bottom })
                 val recovered = timing.measure(HpBarLocatorStage.RECOVERY_SEARCH) { scanWindows(listOf(bounds)) }
-                measurements = timing.measure(HpBarLocatorStage.ASSIGNMENT) { tracker.assign(width, at, regions, recovered, appearanceBoundaries = appearanceBoundaries) }
+                measurements = timing.measure(HpBarLocatorStage.ASSIGNMENT) {
+                    tracker.assign(width, at, regions, recovered, appearanceBoundaries = appearanceBoundaries,
+                        verification = verification)
+                }
                 lastWideScanAt = at
                 wideScanPerformed = true
             }
@@ -351,6 +380,7 @@ internal class LiveBattlefieldHpTracker(
             cachedAt = at
             cachedSize = size
             cachedSource = source
+            cachedProfile = profileId
         } else {
             // Cached geometry/outcomes are shared, but cached work timings must
             // never be reported as a second search or assignment pass.
@@ -367,11 +397,14 @@ internal class BattlefieldHpTracker {
 
     fun reset(side: ActivePokemonSide) { tracks.remove(side) }
 
-    fun searchWindows(width: Int, regions: Map<ActivePokemonSide, BattleCropBounds>): List<BattleCropBounds> =
+    fun searchWindows(width: Int, regions: Map<ActivePokemonSide, BattleCropBounds>,
+        acquisition: HpAcquisitionCalibration? = null): List<BattleCropBounds> =
         ActivePokemonSide.entries.mapNotNull { side ->
             val region = regions[side] ?: return@mapNotNull null
-            tracks[side]?.let { trackingWindow(width, region, it.latest) }
-                ?: acquisitionWindow(width, region)
+            val track = tracks[side]
+            track?.let { trackingWindow(width, region, it.latest) }?.let { return@mapNotNull it }
+            val start = acquisitionWindow(width, region) ?: return@mapNotNull null
+            if (track == null && side == ActivePokemonSide.OPPONENT) acquisition?.aim(start) ?: start else start
         }
 
     fun trackingWindows(width: Int, regions: Map<ActivePokemonSide, BattleCropBounds>): List<BattleCropBounds> =
@@ -434,7 +467,13 @@ internal class BattlefieldHpTracker {
         // GO's active bars are about 2/7 of the source width. This bound excludes
         // the much smaller benched HP bars and does not depend on crop width.
         val candidates = ActiveHpBarMeasurer.measureAll(width, bottom - top, width * 2 / 7, pixels).map { it.copy(top = it.top + top, bottom = it.bottom + top) }
-        return assign(width, at, regions, candidates)
+        val band = BattleCropBounds(0, top, width, bottom)
+        val verification = HpOutlineVerification(width, height, band) { bar ->
+            TrackedTerminalHpBarMeasurer.measureComplete(width, height, bar, band) { x, y ->
+                pixels[(y - top) * width + x]
+            }
+        }
+        return assign(width, at, regions, candidates, verification = verification)
     }
 
     fun snapshot() = BattlefieldHpTracker().also { it.tracks.putAll(tracks) }
@@ -449,8 +488,10 @@ internal class BattlefieldHpTracker {
     fun refreshLocal(
         width: Int, at: Long, regions: Map<ActivePokemonSide, BattleCropBounds>,
         candidates: List<ActiveHpBarMeasurement>, appearanceBoundaries: Map<ActivePokemonSide, Long>,
+        verification: HpOutlineVerification? = null,
     ): Map<ActivePokemonSide, ActiveHpBarMeasurement> {
-        val assigned = assign(width, at, regions, candidates, appearanceBoundaries = appearanceBoundaries, commit = false)
+        val assigned = assign(width, at, regions, candidates, appearanceBoundaries = appearanceBoundaries,
+            commit = false, verification = verification)
         // A lone midpoint candidate is not acquisition proof. Only an already
         // confirmed, recent outline can advance without a second side or wide scan.
         val confirmed = if (assigned.size == 2) assigned else assigned.filter { (side, bar) ->
@@ -469,16 +510,19 @@ internal class BattlefieldHpTracker {
         commitPartial: Boolean = true,
         appearanceBoundaries: Map<ActivePokemonSide, Long> = emptyMap(),
         commit: Boolean = true,
+        verification: HpOutlineVerification? = null,
     ): Map<ActivePokemonSide, ActiveHpBarMeasurement> {
         // A thick outline, or a white sprite behind it, can generate several
         // nested row pairs for one bar. Keep the strongest rectangle when the
         // candidates share an edge and most of their vertical interior. Merely
         // comparing their top rows left tall duplicates behind, making two
         // visible bars look like three and suppressing BOTH combatants.
-        val bars = mutableListOf<ActiveHpBarMeasurement>()
+        val distinct = mutableListOf<ActiveHpBarMeasurement>()
         measurements.sortedByDescending { it.confidence }.forEach { candidate ->
-            if (bars.none { sameOutline(it, candidate) || weakerOverlappingArtwork(it, candidate) }) bars += candidate
+            if (distinct.none { sameOutline(it, candidate) || weakerOverlappingArtwork(it, candidate) }) distinct += candidate
         }
+        val bars = if (distinct.size <= 2) distinct else
+            verification?.verifiedPair(distinct, ::sameOutline) ?: return emptyMap()
         fun inBand(side: ActivePokemonSide, bar: ActiveHpBarMeasurement): Boolean {
             if (at <= (appearanceBoundaries[side] ?: Long.MIN_VALUE)) return false
             val region = regions[side] ?: return false
@@ -517,6 +561,8 @@ internal class BattlefieldHpTracker {
             }
             possible.singleOrNull()?.let { selected[it] = bar }
         }
+        // After resolving surplus shapes, both sides must also pass the normal ownership gates.
+        if (distinct.size > 2 && selected.size != 2) return emptyMap()
         if (commit && (commitPartial || selected.size == ActivePokemonSide.entries.size)) {
             selected.forEach { (side, bar) -> tracks[side] = Track(tracks[side]?.home ?: bar, bar, at) }
         }

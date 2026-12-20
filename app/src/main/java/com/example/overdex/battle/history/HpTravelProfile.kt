@@ -34,6 +34,18 @@ data class HpTravelSpan(val high: HpTravelPoint, val low: HpTravelPoint) {
     val distance2 get() = low.centerY2 - high.centerY2
 }
 
+/** Center displacement excludes changes in bar width. The edges cover the entire observed bar. */
+@Serializable
+data class HpHorizontalTravel(
+    val minCenterX2: Int,
+    val maxCenterX2: Int,
+    val minBarLeft: Int,
+    val maxBarRight: Int,
+    // Null if no single appearance supplied two distinct source times.
+    val greatestSpan2: Int?,
+    val samples: Int,
+)
+
 @Serializable
 data class HpTravelProfile(
     val key: HpTravelKey,
@@ -42,6 +54,8 @@ data class HpTravelProfile(
     val greatestTravel: HpTravelSpan?,
     val samples: Int,
     val matches: Int = 1,
+    // Older indexes retained X only at the two vertical extrema.
+    val horizontal: HpHorizontalTravel? = null,
 )
 
 /** A derived Match History index, not a source of live HP or search presets. */
@@ -163,8 +177,17 @@ internal object HpTravelProjector {
         val perAppearance = appearances.map { (appearance, samples) ->
             val high = samples.minBy { it.centerY2 }
             val low = samples.maxBy { it.centerY2 }
+            val left = samples.minOf { it.centerX2 }
+            val right = samples.maxOf { it.centerX2 }
+            // The side/time grouping above admits at most one point per source time.
+            val hasSpan = samples.size >= 2
+            fun reading(point: HpTravelPoint) =
+                byId.getValue(point.hpArticleId).payload as ArchivedActiveHpBarMeasured
             HpTravelProfile(appearance.first, high, low,
-                HpTravelSpan(high, low).takeIf { samples.map { it.sourceNanos }.distinct().size >= 2 }, samples.size)
+                HpTravelSpan(high, low).takeIf { hasSpan }, samples.size,
+                horizontal = HpHorizontalTravel(left, right,
+                    samples.minOf { reading(it).barLeft }, samples.maxOf { reading(it).barRight },
+                    (right - left).takeIf { hasSpan }, samples.size))
         }
         return mergeHpTravel(perAppearance).map { it.copy(matches = 1) }
     }
@@ -219,11 +242,17 @@ internal object HpTravelProjector {
 
 internal fun mergeHpTravel(profiles: List<HpTravelProfile>): List<HpTravelProfile> =
     profiles.groupBy { it.key }.values.map { rows ->
+        val horizontal = rows.mapNotNull { it.horizontal }
         rows.first().copy(
             high = rows.minBy { it.high.centerY2 }.high,
             low = rows.maxBy { it.low.centerY2 }.low,
             greatestTravel = rows.mapNotNull { it.greatestTravel }.maxByOrNull { it.distance2 },
             samples = rows.sumOf { it.samples },
             matches = rows.sumOf { it.matches },
+            horizontal = if (horizontal.isEmpty()) null else HpHorizontalTravel(
+                horizontal.minOf { it.minCenterX2 }, horizontal.maxOf { it.maxCenterX2 },
+                horizontal.minOf { it.minBarLeft }, horizontal.maxOf { it.maxBarRight },
+                horizontal.mapNotNull { it.greatestSpan2 }.maxOrNull(), horizontal.sumOf { it.samples },
+            ),
         )
     }.sortedWith(compareBy({ it.key.side }, { it.key.variant }, { it.key.chargedImpact }, { -it.samples }))

@@ -1224,7 +1224,12 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             )
         )
         observationDispatcher.register(FirstLiveCombatRouter(session))
-        val battlefieldHpTracker = com.example.overdex.battle.observation.LiveBattlefieldHpTracker(calibration)
+        val hpAcquisition = if (com.example.overdex.BuildConfig.DEBUG &&
+            !java.io.File(getApplication<Application>().filesDir, "diagnostics/disable-hp-auto-calibration").isFile) {
+            com.example.overdex.battle.observation.HpAcquisitionCalibration { Log.d("HpCalibration", it) }
+        } else null
+        val battlefieldHpTracker = com.example.overdex.battle.observation.LiveBattlefieldHpTracker(
+            calibration, acquisition = hpAcquisition)
         val opponentHandSampling = com.example.overdex.battle.observation.QteTypeIconSampling(
             savedRegion = { session.calibration.battle.opponentTrainerHandRegion },
             followsQte = false, sampleLimit = 100, settleNanos = 150_000_000L,

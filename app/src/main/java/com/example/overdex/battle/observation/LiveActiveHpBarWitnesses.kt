@@ -896,6 +896,9 @@ internal class LiveActiveHpBarWitness(
         measurements: Map<ActivePokemonSide, ActiveHpBarMeasurement>, path: HpOrdinaryReadPath,
         measuredReturn: Map<ActivePokemonSide, CompleteHpBarSample> = emptyMap(),
     ) {
+        val learn = tracker.learnsAcquisition && measurements.size == 2 && measuredReturn.isEmpty()
+        var playerSample: CompleteHpBarSample? = null
+        var opponentSample: CompleteHpBarSample? = null
         measurements.forEach { (side, measurement) ->
             val completeBounds = TrackedTerminalHpBarMeasurer.searchBounds(frame.bitmap.width, frame.bitmap.height, measurement)
             val complete = measuredReturn[side] ?: if (completeBounds != null && frame.canObserve(completeBounds))
@@ -912,6 +915,10 @@ internal class LiveActiveHpBarWitness(
                 if (!terminalWatch.isCurrentGeneration(side, ownership.terminal.getValue(side))) return@forEach
                 if (complete != null && complete.liveColumns > 0 &&
                     chargedImpactWatch.cameraCueIds(side, measurement, frame.capturedAtMonotonicTimeNanos) == null) {
+                    if (learn && completeBounds != null && frame.clearForHpOutline(completeBounds) &&
+                        completeTrack.generation(side) == ownership.complete.getValue(side)) {
+                        if (side == ActivePokemonSide.PLAYER) playerSample = complete else opponentSample = complete
+                    }
                     val width = frame.bitmap.width
                     val height = frame.bitmap.height
                     hpLookback.seed(side, width, height, frame.capturedAtMonotonicTimeNanos, complete.anchor(),
@@ -926,6 +933,8 @@ internal class LiveActiveHpBarWitness(
                     terminalWatch.snapshotGeneration(side), false, ordinaryPath = path)
             }
         }
+        if (learn) tracker.observeOrdinaryPair(frame.capturedAtMonotonicTimeNanos,
+            playerSample ?: return, opponentSample ?: return)
     }
 
     override fun stop() {

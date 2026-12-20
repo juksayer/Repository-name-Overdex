@@ -35,9 +35,35 @@ only when its code, checks, and recorded-battle evidence are linked here.
   frame. If a shape extends outside a box, record the discrepancy for review. Leave
   the crop, profile, reader recovery and battle evidence unchanged. If the anchor
   is missing, masked, ambiguous or unsupported, leave its coordinates unknown.
-  An icon row cannot supply a count through this diagnostic. A bar's horizontal
-  position alone cannot establish its owner or an impact.
+  For a ball, follow the pale shell below its red or dark center while it remains
+  distinct from the nearby badge. Stop at a gap so the rounded badge corner cannot
+  extend the measurement. An icon row cannot supply a count through this diagnostic.
+  A bar's horizontal position alone cannot establish its owner or an impact.
   [Recording checks](../verification/2026-12-19-battle-landmarks.md)
+- **Calibration proposals** are for review only. If three distinct, source-ordered
+  images within two seconds agree on the same clipped edge, a bounded proposal
+  can be frozen and scored on later images. Never let the supporting images
+  score their own correction. A proposal cannot move a reader or supply testimony.
+  For HP history, measure each axis within one identified appearance. Keep the
+  outer bar edges separately so changes in width cannot create center travel.
+  A return, another match or a bar crossing lanes cannot extend an appearance.
+  [Calibration and travel checks](../verification/2026-12-20-calibration-proposals.md)
+- **HP search history** is a report-only hint. If the cited identity arrived
+  after the HP image, score that fit separately from a name available in time.
+  A previous match cannot assign a bar to a Pokémon, confirm a hit or justify
+  skipping wide recovery. [Earlier-match trial](../verification/2026-12-20-hp-travel-search.md)
+- **Ambiguous HP outlines.** When three to nine shapes survive overlap removal,
+  check the rails and both end caps in the same image before assigning sides.
+  Merge duplicates by their verified edges. Require exactly two complete outlines
+  and both ordinary ownership checks. If the search margin is hidden, more than
+  nine shapes remain or the pair is uncertain, leave the assignment open.
+  Geometry alone establishes no HP change, survival or faint.
+  [Mimikyu and Bastiodon checks](../verification/2026-12-20-hp-geometry.md)
+- **Automatic HP search in debug builds.** Three consistent ordinary pairs in
+  two seconds can guide later opponent acquisition within the same match and
+  capture setup. Shift at most a quarter of the original search height. Keep
+  the saved profile, player search, tracking and full recovery region intact.
+  The learned position supplies no identity, testimony or HP value.
 - **Result** (win/loss/tie/unknown), **ending reason** (all knocked out,
   concession, timeout, unknown), and **capture stopped** are separate facts.
   Stopping observation does not establish that the battle ended.

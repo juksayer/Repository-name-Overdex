@@ -56,6 +56,12 @@ class BattleRecordStore(private val context: Context) {
     private fun update(archive: MatchArchive, entry: ArchiveDirectoryManager.ArchiveEntry,
         previous: IndexedBattleRecord?): IndexedBattleRecord = synchronized(writeLock) {
         when {
+            // A travel-only backfill must leave the rest of this indexed record alone.
+            previous != null && previous.indexVersion == INDEX_VERSION &&
+                previous.archiveUri == entry.uri.toString() && previous.archiveBytes == entry.byteCount &&
+                previous.archiveModifiedAt == entry.lastModified && previous.record.articleCount == archive.articles.size &&
+                previous.hpTravel?.any { it.horizontal == null } == true ->
+                write(previous.copy(hpTravel = HpTravelProjector.project(archive)))
             previous == null || archive.articles.size >= previous.record.articleCount -> save(archive, entry)
             previous.indexVersion < MODE_INDEX_VERSION || previous.hpTravel == null -> write(previous.copy(
                 record = if (previous.indexVersion < MODE_INDEX_VERSION)
@@ -83,15 +89,16 @@ class BattleRecordStore(private val context: Context) {
         }
 
     suspend fun refresh(onProgress: (Int, Int) -> Unit = { _, _ -> }): BattleRecordLibrary =
-        refreshIndex(includeHpBackfill = false, onProgress = onProgress)
+        refreshIndex(onProgress = onProgress)
 
     internal suspend fun hpTravelFor(speciesId: Int, name: String): HpTravelLookup {
-        val library = refreshIndex(includeHpBackfill = true)
         val species = HpTravelProjector.nameKey(name.substringBefore(" ("))
-        val profiles = library.records.flatMap { it.hpTravel.orEmpty() }.filter {
-            it.key.speciesId == speciesId ||
-                (it.key.speciesId == null && HpTravelProjector.nameKey(it.key.species) == species)
-        }
+        fun matches(profile: HpTravelProfile) = profile.key.speciesId == speciesId ||
+            (profile.key.speciesId == null && HpTravelProjector.nameKey(profile.key.species) == species)
+        // Only the requested Pokédex section needs older horizontal measurements.
+        // Opening the match list or the HUD must not rescan archives for these.
+        val library = refreshIndex(hpBackfill = ::matches)
+        val profiles = library.records.flatMap { it.hpTravel.orEmpty() }.filter(::matches)
         return HpTravelLookup(mergeHpTravel(profiles), library.failures.size)
     }
 
@@ -132,7 +139,8 @@ class BattleRecordStore(private val context: Context) {
             }
         }
 
-    private suspend fun refreshIndex(includeHpBackfill: Boolean, onProgress: (Int, Int) -> Unit = { _, _ -> }):
+    private suspend fun refreshIndex(hpBackfill: ((HpTravelProfile) -> Boolean)? = null,
+        onProgress: (Int, Int) -> Unit = { _, _ -> }):
         BattleRecordLibrary = withContext(Dispatchers.IO) {
         val cached = readCachedRecords().toList()
         val byUri = cached.associateBy { it.archiveUri }
@@ -145,7 +153,8 @@ class BattleRecordStore(private val context: Context) {
             val previous = byUri[entry.uri.toString()]
             if (previous == null || previous.archiveBytes != entry.byteCount ||
                 previous.archiveModifiedAt != entry.lastModified || previous.indexVersion != INDEX_VERSION ||
-                (includeHpBackfill && previous.hpTravel == null)
+                (hpBackfill != null && (previous.hpTravel == null ||
+                    previous.hpTravel.any { it.horizontal == null && hpBackfill(it) }))
             ) {
                 try {
                     val archive = readArchive(entry.uri)

@@ -84,13 +84,16 @@ internal object TransientTextProbe {
             var right = 0
             var bottom = 0
             var contrasting = 0
+            var edgeStrength = 0
             while (head < count) {
                 val index = queue[head++]
                 val x = index % sampledWidth
                 val y = index / sampledWidth
                 left = minOf(left, x); top = minOf(top, y)
                 right = maxOf(right, x + 1); bottom = maxOf(bottom, y + 1)
-                if (hasLocalContrast(index, x, y, sampledWidth, sampledHeight, luminance, available)) contrasting++
+                val delta = localContrast(index, x, y, sampledWidth, sampledHeight, luminance, available, brightGlyphsOnly)
+                if (delta >= 36) contrasting++
+                edgeStrength += delta
                 for (ny in maxOf(0, y - 1)..minOf(sampledHeight - 1, y + 1)) {
                     for (nx in maxOf(0, x - 1)..minOf(sampledWidth - 1, x + 1)) {
                         val next = ny * sampledWidth + nx
@@ -111,7 +114,7 @@ internal object TransientTextProbe {
                 componentHeight <= sampledHeight * .85f && componentWidth <= componentHeight * 3 &&
                 left > 0 && top > 0 && right < sampledWidth && bottom < sampledHeight && contrast >= .35f
             ) {
-                components += Component(left, top, right, bottom, count, contrast)
+                components += Component(left, top, right, bottom, contrast, edgeStrength.toFloat() / count)
             }
         }
         if (components.size < 3) return EMPTY
@@ -146,7 +149,11 @@ internal object TransientTextProbe {
         val bounds = PixelBounds(best.minOf { it.left }, best.minOf { it.top }, best.maxOf { it.right }, best.maxOf { it.bottom })
         val hasText = bestScore >= .65f
         return Reading(
-            score = bestScore,
+            // Score only after the geometric gate. A tree edge or a bright patch of sky
+            // cannot win on contrast alone. Use the median letter to limit the influence
+            // of a dark sprite or a bright cloud behind one end of the line.
+            score = if (brightGlyphsOnly && hasText)
+                best.map { it.edgeStrength }.sorted()[best.size / 2] / 255f else bestScore,
             hasText = hasText,
             signature = if (hasText) signature(glyph, sampledWidth, bounds, best) else 0L,
             textBounds = PixelBounds(
@@ -158,23 +165,26 @@ internal object TransientTextProbe {
 
     private data class Component(
         val left: Int, val top: Int, val right: Int, val bottom: Int,
-        val ink: Int, val contrast: Float,
+        val contrast: Float, val edgeStrength: Float,
     ) {
         val height get() = bottom - top
         val centerY get() = (top + bottom) / 2f
     }
 
-    private fun hasLocalContrast(
+    private fun localContrast(
         index: Int, x: Int, y: Int, width: Int, height: Int,
-        luminance: IntArray, available: BooleanArray,
-    ): Boolean {
+        luminance: IntArray, available: BooleanArray, measureStrength: Boolean,
+    ): Int {
+        var delta = 0
         for (ny in maxOf(0, y - 2)..minOf(height - 1, y + 2) step 2) {
             for (nx in maxOf(0, x - 2)..minOf(width - 1, x + 2) step 2) {
                 val near = ny * width + nx
-                if (available[near] && luminance[index] - luminance[near] >= 36) return true
+                if (!available[near]) continue
+                delta = maxOf(delta, luminance[index] - luminance[near])
+                if (!measureStrength && delta >= 36) return delta
             }
         }
-        return false
+        return delta
     }
 
     private fun signature(glyph: BooleanArray, width: Int, bounds: PixelBounds, components: List<Component>): Long {

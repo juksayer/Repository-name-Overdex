@@ -638,9 +638,7 @@ private fun OverlayPanel(
     }
 }
 
-private data class HudMoveRow(val move: OverlayMovePossibility, val isFast: Boolean)
-
-/** Use the available height without shrinking, scrolling, or showing a partial list. */
+/** Only place whole rows that fit the stationary window, even at large font scales. */
 @Composable
 private fun FitBattleHudMoves(
     modifier: Modifier,
@@ -654,39 +652,28 @@ private fun FitBattleHudMoves(
         val height = constraints.maxHeight
         val rowHeight = maxOf(13.dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
             appearance.rowPaddingDp.dp.roundToPx()
-        val moveCount = rows.size
-        val twoColumns = width >= 174.dp.roundToPx() && moveCount > 2 &&
-            height < moveCount * rowHeight + 16.dp.roundToPx()
-        val content = subcompose("moves") {
-            Column(Modifier.fillMaxWidth().padding(start = if (twoColumns) 4.dp else 8.dp, bottom = 2.dp)) {
-                if (twoColumns) {
-                    val split = (moveCount + 1) / 2
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.weight(1f)) { moves(rows.take(split)) }
-                        Box(Modifier.weight(1f)) { moves(rows.drop(split)) }
-                    }
-                } else moves(rows)
-            }
-        }.single().measure(Constraints.fixedWidth(width))
-        if (content.height <= height) {
-            val statusRow = subcompose("status") {
+        val twoColumns = width >= 174.dp.roundToPx() && rows.size > 2 &&
+            height < rows.size * rowHeight + 16.dp.roundToPx()
+        val gutter = 4.dp.roundToPx()
+        val start = if (twoColumns) gutter else 8.dp.roundToPx()
+        val bottom = 2.dp.roundToPx()
+        val columnWidth = if (twoColumns) (width - start - gutter) / 2 else (width - start).coerceAtLeast(0)
+        val items = rows.mapIndexed { i, row ->
+            subcompose(i) { moves(listOf(row)) }.single().measure(Constraints.fixedWidth(columnWidth))
+        }
+        val placements = fitHudMoves(rows, items.map { it.height }, height - bottom, twoColumns)
+        val contentHeight = placements.maxOfOrNull { it.top + items[it.index].height + bottom } ?: 0
+        val statusRow = if (height > contentHeight) {
+            subcompose("status") {
                 Box(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp)) { status() }
-            }.single().measure(Constraints.fixedWidth(width))
-            val fitsStatus = statusRow.height <= height - content.height
-            val usedHeight = content.height + if (fitsStatus) statusRow.height else 0
-            layout(width, usedHeight.coerceAtLeast(constraints.minHeight)) {
-                content.placeRelative(0, 0)
-                if (fitsStatus) statusRow.placeRelative(0, content.height)
+            }.single().measure(Constraints.fixedWidth(width)).takeIf { it.height <= height - contentHeight }
+        } else null
+        val usedHeight = contentHeight + (statusRow?.height ?: 0)
+        layout(width, usedHeight.coerceAtLeast(constraints.minHeight)) {
+            for ((index, column, top) in placements) {
+                items[index].placeRelative(start + column * (columnWidth + gutter), top)
             }
-        } else {
-            // A user-edited crop or unusually large font can leave no safe band.
-            // Prefer a visible warning over unreadable text or painting into a crop.
-            val warning = subcompose("no-room") {
-                Text("No clear space for all moves", color = Color.White, fontSize = 11.sp,
-                    modifier = Modifier.testTag("battle-hud-moves-no-room")
-                        .background(Color(0xDC141918)).padding(horizontal = 3.dp))
-            }.single().measure(constraints)
-            layout(width, warning.height) { warning.placeRelative(0, 0) }
+            statusRow?.placeRelative(0, contentHeight)
         }
     }
 }
