@@ -128,10 +128,16 @@ internal object ReplayEventMarkers {
             return@map ReplayEventMarker(
                 id = "hp-step:${use.side}:${cycle.impactAtNanos}",
                 kind = ReplayEventMarkerKind.FAST_MOVE, atNanos = cycle.impactAtNanos, side = use.side,
-                label = "HP step · ${use.moveName} · timing estimated",
+                label = "HP step · ${use.moveName ?: "Fast move"} · timing estimated",
                 sourceAtNanos = use.observedAtNanos, sourceArticleIds = use.articleIds.sorted(),
                 supportingArticleIds = cycle.cadenceSourceArticleIds.sorted(),
-                inferenceExplanation = "Separate measured HP losses are shown at the move's reconstructed impact cadence.",
+                inferenceExplanation = when {
+                    ReplayFastMoveHpTiming.OPENING in use.evidenceKinds ->
+                        "Opening hits and HP between them are estimated from GO, the first measured HP and later matching losses."
+                    ReplayFastMoveHpTiming.INTERMEDIATE in use.evidenceKinds ->
+                        "An intermediate HP reading and later losses support a separate hit here."
+                    else -> "Separate measured HP losses are shown at the move's reconstructed impact cadence."
+                },
             )
         }
         if (ReplayFastMoveRhythm.HP_RECEPTION in use.evidenceKinds) {

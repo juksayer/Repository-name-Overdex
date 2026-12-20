@@ -10,6 +10,60 @@ import org.junit.Test
 
 /** Scheduling tests use visual rankings only; no strings stand in for native recognition. */
 class PendingTransientTextCropsTest {
+    @Test fun `both announcement queues keep the clearest independent retry rather than the fading tail`() {
+        val first = article("first", 0)
+        val clearest = article("strong", 400, wall = 654_321)
+        val tail = article("weak", 650)
+        val ordinary = PendingTransientTextCrops()
+        val protected = ProtectedAnnouncementFrames()
+        ordinary.offer(first, text(1, .3f))
+        protected.offer(first, text(1, .3f))
+        val active = requireNotNull(ordinary.select(0))
+        assertSame(first, active.article)
+        assertSame(first, protected.select(0))
+        ordinary.offer(clearest, text(1, .8f))
+        protected.offer(clearest, text(1, .8f))
+        ordinary.offer(tail, text(1, .4f))
+        protected.offer(tail, text(1, .4f))
+        ordinary.failed(active)
+        protected.finished(first, needsRetry = true)
+        assertSame(clearest, ordinary.select(700 * MS)?.article)
+        assertSame(clearest, protected.select(700 * MS))
+        protected.offer(article("later", 800), text(1, .9f))
+        protected.finished(clearest, needsRetry = false)
+        assertNull(protected.select(900 * MS))
+    }
+
+    @Test fun `recorded Pixel Aura Wheel survives the cloud and following blank at its own source time`() {
+        val dir = System.getenv("ODX_PIXEL_ANNOUNCEMENT_FIXTURES")
+        org.junit.Assume.assumeTrue("Optional original Pixel announcement crops", dir != null)
+        fun read(name: String, bright: Boolean = true): TransientTextProbe.Reading {
+            val image = javax.imageio.ImageIO.read(java.io.File(dir, "$name.png"))
+            val pixels = image.getRGB(0, 0, image.width, image.height, null, 0, image.width)
+            return TransientTextProbe.analyze(pixels, image.width, image.height, brightGlyphsOnly = bright)
+        }
+        val early = article("partial", 140_467, 1_797_791_458_879).copy(monotonicTimeNanos = 140_466_806_077)
+        val clean = article("complete", 141_882, 1_797_791_460_255).copy(monotonicTimeNanos = 141_882_349_655)
+        val gone = article("blank", 143_068, 1_797_791_461_573).copy(monotonicTimeNanos = 143_067_698_107)
+        assertFalse(read("030.160").hasText)
+        assertFalse(read("141.882", bright = false).hasText)
+        val complete = read("141.882")
+        assertTrue(complete.hasText)
+        assertTrue(complete.score > read("140.467").score)
+        val queue = PendingTransientTextCrops()
+        queue.offer(early, read("140.467"))
+        val first = requireNotNull(queue.select(142_139 * MS))
+        assertSame(early, first.article)
+        queue.offer(clean, complete)
+        queue.failed(first)
+        queue.offer(gone, read("143.068"))
+        val selected = requireNotNull(queue.select(144_836 * MS))
+        assertSame(clean, selected.article)
+        assertEquals("TEXT_KEYFRAME", selected.kind)
+        assertSame(gone, queue.select(144_837 * MS)?.article)
+    }
+
+
     @Test fun `eight visual episodes survive contention and overflow drops only the oldest`() {
         val queue = PendingTransientTextCrops()
         val frames = (1..9).map { article("frame-$it", it * 100L) }

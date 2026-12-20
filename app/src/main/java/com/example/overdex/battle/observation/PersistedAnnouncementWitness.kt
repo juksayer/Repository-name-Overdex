@@ -187,9 +187,13 @@ class PersistedAnnouncementWitness internal constructor(
                             val capturedAt = article.monotonicTimeNanos ?: continue
                             val completedAt = now()
                             var acceptedText = readings.firstOrNull { it.acceptedText.isNotBlank() }?.acceptedText.orEmpty()
-                            if (cropContract == BattleCropContracts.announcement) {
-                                acceptedText = extractCompleteUsedAnnouncement(acceptedText, match.pokemonKnowledge.chargedMoveNames())
-                            }
+                            val retry = if (cropContract == BattleCropContracts.announcement) {
+                                val names = match.pokemonKnowledge.chargedMoveNames()
+                                acceptedText = extractCompleteUsedAnnouncement(acceptedText, names)
+                                // A nonblank fragment still enters custody. It cannot retire a newer
+                                // capture of the same line while the move name remains incomplete.
+                                needsAnnouncementRetry(acceptedText, names)
+                            } else readings.none { it.rawText.isNotBlank() }
                             val vocabularyResolution = if (observerId.id == "QTE_PROGRESS_TEXT_WITNESS" &&
                                 cropContract == BattleCropContracts.qteProgressText)
                                 resolveQteProgressText(acceptedText) else null
@@ -216,15 +220,9 @@ class PersistedAnnouncementWitness internal constructor(
                                 article.perceivedAt, null, emptyList(), capturedAt,
                             )
                             // Failed/missing artifacts have no reading to report.
-                            if (protectedTurn && readings.none { it.rawText.isNotBlank() }) protected?.retryAllowed(article)
-                            if (readings.isEmpty()) {
-                                selection?.let(pending::failed)
-                                continue
-                            }
-                            selection?.let {
-                                if (readings.none { reading -> reading.rawText.isNotBlank() }) pending.failed(it)
-                                else pending.succeeded(it)
-                            }
+                            if (protectedTurn) protected?.finished(article, retry)
+                            selection?.let { if (retry) pending.failed(it) else pending.succeeded(it) }
+                            if (readings.isEmpty()) continue
                             val context = OcrSourceContext(crop.cropProvenance.sourceWidth, crop.overlayBounds, OcrOverlayPolicy.SMALL_WORDS)
                             val references = mutableListOf(article.id.value)
                             for (reading in readings) {
@@ -292,6 +290,14 @@ class PersistedAnnouncementWitness internal constructor(
 private val USED_WORD = Regex("\\bused\\b", RegexOption.IGNORE_CASE)
 private val COMPLETE_USED_LINE = Regex("^.+?\\s+used\\s+([\\p{L}\\p{N}][\\p{L}\\p{N} '’()\\-]*)!", RegexOption.IGNORE_CASE)
 
+/** Chooses whether another independent crop may help. Never changes the OCR evidence. */
+internal fun needsAnnouncementRetry(text: String, names: Set<String>): Boolean {
+    if (text.isBlank()) return true
+    val used = USED_WORD.find(text) ?: return false
+    val suffix = text.substring(used.range.last + 1).trim()
+    return if (names.isEmpty()) !suffix.endsWith('!') else suffix.removeSuffix("!").lowercase() !in names
+}
+
 /** A known move ends at its own terminator. Keep unresolved or wrapped readings available for review. */
 internal fun extractCompleteUsedAnnouncement(text: String, chargedMoveNames: Set<String> = emptySet()): String {
     val moveLines = text.lineSequence().map(String::trim).filter { USED_WORD.containsMatchIn(it) }.iterator()
@@ -324,7 +330,10 @@ private class ArtifactAnnouncementCropReader(
         preview?.readingFor(article.monotonicTimeNanos, crop.cropProvenance)?.let { return@withContext it }
         val bitmap = artifactStore.loadVerifiedOcrPng(crop) ?: return@withContext null
         try {
-            readTransientTextPixels(bitmap, crop.overlayBounds, crop.cropProvenance.cropName == BattleCropContracts.qteProgressText.cropName)
+            // Use the same single-pass ranking as the live preview even when the preview is disabled or expired.
+            readTransientTextPixels(bitmap, crop.overlayBounds,
+                grade = crop.cropProvenance.cropName == BattleCropContracts.qteProgressText.cropName,
+                brightGlyphsOnly = crop.cropProvenance.cropName == BattleCropContracts.announcement.cropName)
         } finally { bitmap.recycle() }
     }
     override suspend fun <T> withReadingTurn(

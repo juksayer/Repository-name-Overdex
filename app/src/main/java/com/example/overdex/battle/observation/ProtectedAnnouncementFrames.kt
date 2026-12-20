@@ -16,6 +16,8 @@ internal class ProtectedAnnouncementFrames {
     )
     private val pending = mutableListOf<Candidate>()
     private var lastRead: Candidate? = null
+    private var inFlight = false
+    private var retry: Candidate? = null
 
     @Synchronized
     fun offer(article: RealityArticle, rank: TransientTextProbe.Reading): Boolean {
@@ -29,7 +31,14 @@ internal class ProtectedAnnouncementFrames {
                 abs(other.left - bounds.left) <= 24 && abs(other.right - bounds.right) <= 24 &&
                 abs(other.top - bounds.top) <= 12
         }
-        if (lastRead?.let(::matches) == true) return true
+        val selected = lastRead
+        if (selected != null && matches(selected)) {
+            // Keep just the clearest independent source while native OCR runs. This
+            // reference is released on success and never causes a second read by itself.
+            if (inFlight && at != selected.article.monotonicTimeNanos &&
+                rank.score > (retry?.rank?.score ?: -1f)) retry = Candidate(selected.firstAt, article, rank)
+            return true
+        }
         val index = pending.indexOfFirst(::matches)
         if (index >= 0) {
             val retained = pending[index]
@@ -52,18 +61,29 @@ internal class ProtectedAnnouncementFrames {
     fun select(now: Long): RealityArticle? {
         expire(now)
         if (pending.isEmpty()) return null
+        inFlight = true
+        retry = null
         return pending.removeAt(0).also { lastRead = it }.article
     }
 
     @Synchronized
-    fun retryAllowed(article: RealityArticle) {
-        if (lastRead?.article?.id == article.id) lastRead = null
+    fun finished(article: RealityArticle, needsRetry: Boolean) {
+        if (lastRead?.article?.id != article.id || !inFlight) return
+        inFlight = false
+        if (needsRetry) {
+            lastRead = null
+            // A retry never displaces a different pending announcement.
+            retry?.takeIf { pending.size < CAPACITY }?.let { pending.add(0, it) }
+        }
+        retry = null
     }
 
     @Synchronized
     fun clear() {
         pending.clear()
         lastRead = null
+        retry = null
+        inFlight = false
     }
 
     private fun expire(now: Long) {

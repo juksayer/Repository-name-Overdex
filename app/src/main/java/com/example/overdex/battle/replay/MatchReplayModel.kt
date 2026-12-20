@@ -1568,8 +1568,15 @@ class MatchReplayModel(
             ReplayEndingAnnouncements.terminalBlackout(actionArticles, endingDarkCropIds, resultAt, lastActivity)
         }
         val witnessedBlackout = resultVisual?.blackoutAtNanos?.takeIf { it < end }?.let { it..end }
-        ReplayFastMoveRhythm.present(supported, matchStartNanos ?: battlePresentationStartNanos,
-            end, cuts, charges + listOfNotNull(terminalHold, blackoutHold, witnessedBlackout),
+        val holds = charges + listOfNotNull(terminalHold, blackoutHold, witnessedBlackout)
+        val timed = ReplayFastMoveHpTiming.fit(supported, exchangeArticles, hpEvidence, ::availableFastMoves,
+            uninterrupted = { side, from, until ->
+                until < end && hpDisplayCuts.higher(from)?.let { it > until } != false &&
+                    holds.none { it.first <= until && it.last >= from } &&
+                    sameFastMoveExchange(from, until) && bothActiveForRhythm(side, from, until)
+            }, fixed = { finishingFastMove(it) != null || hasFixedReviewedImpact(it) })
+        ReplayFastMoveRhythm.present(timed, matchStartNanos ?: battlePresentationStartNanos,
+            end, cuts, holds,
             ::bothActiveForRhythm, hp::contradicts,
             fixedImpact = { it.hpDisplayStep != null || finishingFastMove(it) != null ||
                 hasFixedReviewedImpact(it) }, oneReception = hp::oneReception)
@@ -5691,7 +5698,30 @@ class MatchReplayModel(
         // A canonical article suppresses only the raw witnesses that belong to
         // that same use. It must not erase an uncovered use elsewhere in the
         // match merely because at least one fused article survived archiving.
-        val represented = fusedUses + evidence + recoverMeasuredHpSteps()
+        // A border pulse can precede the damage cited by its own use by more
+        // than the normal merge tolerance. A second pass over the same bar
+        // then finds the exact same tick. Join by receipt, never by proximity.
+        val claimed = fusedUses.flatMap { use ->
+            use.articleIds.mapNotNull { id ->
+                val row = replayArticlesById[id] ?: return@mapNotNull null
+                val tick = row.payload as? ArchivedActiveHpBarDamageTickMeasured ?: return@mapNotNull null
+                val at = row.monotonicTimeNanos ?: return@mapNotNull null
+                if (tick.afterFraction <= 0f || tick.damagedSide != oppositeSide(use.side) ||
+                    !hpEvidence.acceptsSingleHit(row) || !sameFastMoveExchange(use.observedAtNanos, at))
+                    return@mapNotNull null
+                (use.side to ReplayFastMoveDamage(at, tick.beforeFraction, tick.afterFraction)) to use
+            }
+        }.groupBy({ it.first }, { it.second })
+        val support = recoverMeasuredHpSteps().groupBy { step ->
+            step.damageTicks.singleOrNull()?.let { claimed[step.side to it]?.singleOrNull() }
+        }
+        val represented = fusedUses.map { use ->
+            support[use].orEmpty().fold(use) { combined, step ->
+                combined.copy(articleIds = combined.articleIds + step.articleIds,
+                    evidenceKinds = combined.evidenceKinds + step.evidenceKinds,
+                    sourceTimesNanos = combined.sourceTimesNanos + step.sourceTimesNanos)
+            }
+        } + evidence + support[null].orEmpty()
         val paired = recoverRecipientAudioUses(represented, coveredEvidenceIds)
         val occupied = represented + paired
         val mixedColorHits = ReplayMixedColorHitRecovery.recover(replayArticles, audioRecovery.mixedCandidates,

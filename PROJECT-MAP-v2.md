@@ -138,6 +138,7 @@ The decisive implementation files are:
 - [HP starting-window study](docs/verification/2026-12-20-hp-travel-search.md) compares earlier opponent travel on each axis with a layout-only search and wide recovery. The experiment runs entirely in tests.
 - [Three-stage HP search](docs/verification/2026-12-20-hp-staged-search.md) replays the same visits in source order with delayed names and traces a wide recovery miss to an extra outline below Gourgeist.
 - [HP geometry and automatic acquisition](docs/verification/2026-12-20-hp-geometry.md) checks extra outlines in the same frame and tests a match-local opponent search in debug builds.
+- [Calibration while damage settles](docs/verification/2026-12-20-hp-acquisition.md) covers first-lock checks, wide scan deadlines, keeping the HUD in place, and announcement contrast. [HpAcquisitionCalibration.kt](app/src/main/java/com/example/overdex/battle/observation/HpAcquisitionCalibration.kt) learns only a search position.
 - [MatchCalibrationProfileStore.kt](app/src/main/java/com/example/overdex/data/MatchCalibrationProfileStore.kt) owns named device profiles. Calibration stores update the selected profile before reporting a successful save; profile replacement is atomic. Custom coordinates remain exact. The sole coordinate migration widens the exact former factory QTE progression box in pre-v3 profiles and their working checkpoints; current-version saves at those old coordinates remain exact.
 - [BattleCalibrationReferenceStore.kt](app/src/main/java/com/example/overdex/data/BattleCalibrationReferenceStore.kt) keeps one unaltered battlefield capture for Match Calibration. The preview labels device captures, user screenshots, and bundled references, and disables CRT distortion on this screen. Saved crop coordinates are not shifted to compensate for system bars.
 - [CalibrationScreenshotLibrary.kt](app/src/main/java/com/example/overdex/data/CalibrationScreenshotLibrary.kt) filters reference screenshots by full physical display shape, with explicit all/shape/model-folder choices available through Hold A in Match Calibration. References, crop outlines and drag distances share a fitted viewport instead of stretching the source. See [library preparation](docs/verification/2026-10-30-calibration-screenshot-library.md).
@@ -264,7 +265,10 @@ captured. See the [October 12 verification](docs/verification/2026-10-12-battle-
 ## Presentation
 
 [BattleOverlay.kt](app/src/main/java/com/example/overdex/ui/components/BattleOverlay.kt)
-renders the live Droidball HUD from presentation state. Presentation is allowed
+renders the live Droidball HUD from presentation state.
+[BattleHudMoveFit.kt](app/src/main/java/com/example/overdex/ui/components/BattleHudMoveFit.kt)
+fits whole move rows at that position, prioritizing threats on overflow.
+Presentation is allowed
 to react quickly, but it is not the historical authority.
 
 Match Replay offers Random, Match Theme, and manual arena selection. Random

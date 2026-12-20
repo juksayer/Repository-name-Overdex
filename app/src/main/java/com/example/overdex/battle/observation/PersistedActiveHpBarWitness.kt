@@ -252,7 +252,6 @@ internal object ActiveHpBarMeasurer {
     ): List<ActiveHpBarMeasurement> {
         if (width < 32 || height < 24) return emptyList()
         require(pixels.size >= width * height)
-        val pixelAt = HpPixels(width, pixels)
         // The outline is a foreground UI rectangle and is nearly continuous.
         // A larger gap joined separate cloud highlights into hundreds of fake
         // outlines, making one frame expensive enough to starve later frames.
@@ -265,17 +264,20 @@ internal object ActiveHpBarMeasurer {
         // Keep a small real margin and require both end caps instead of rejecting
         // the user's tighter boxes. A clipped screen edge still cannot lock on.
         val maxBarWidth = expectedBarWidth?.let { minOf(width, (it * 1.15f).toInt()) } ?: width
+        val pixelAt = HpPixels(width, pixels, minBarWidth, maxGap)
         val outlines = buildList {
             val colorMasks = intArrayOf(1, 2, 8)
             val contrastMasks = intArrayOf(1, 8)
             val inset = ((expectedBarWidth ?: width) / 64).coerceIn(2, 4)
             for (y in 0 until height) {
+                val rails = pixelAt.possibleRails(y)
+                if (rails == 0) continue
                 var whiteCanSpanBar = false
                 var blueCanSpanBar = false
                 // White outline plus adjacent orange Pokémon art is not one
                 // long outline. Keep the two border states separate geometrically.
                 for (colorMask in colorMasks) {
-                    if (!pixelAt.rowHasColor(y, colorMask)) continue
+                    if (rails and colorMask == 0) continue
                     val canSpanBar = pixelAt.forEachOutlineRun(y, height, colorMask, maxGap, minBarWidth, maxBarWidth, inset, false) { left, right ->
                         add(OutlineRun(y, left, right, colorMask))
                     }
@@ -547,39 +549,44 @@ internal object ActiveHpBarMeasurer {
         return longest
     }
 
-    private class HpPixels(private val width: Int, pixels: IntArray) {
+    private class HpPixels(
+        private val width: Int, private val pixels: IntArray, minimum: Int, gap: Int,
+    ) {
         private val flags = ByteArray(pixels.size)
-        private val rowColors = IntArray((pixels.size + width - 1) / width)
-        init {
-            for (row in rowColors.indices) {
-                val start = row * width
-                val end = minOf(start + width, pixels.size)
-                var rowColorMask = 0
-                for (i in start until end) {
-                    val color = pixels[i]
-                    val r = color ushr 16 and 255
-                    val g = color ushr 8 and 255
-                    val b = color and 255
-                    val neutral = minOf(r, g, b) >= 175 && maxOf(r, g, b) - minOf(r, g, b) <= 48
-                    val orange = r >= 155 && g in 65..210 && b <= 135 && r - g >= 22 && g - b >= 12
-                    val blueOutline = isBlueHpBarBorder(r, g, b)
-                    val green = g >= 145 && g - r >= 55 && g - b >= 15
-                    val yellow = r >= 145 && g >= 145 && b <= 135 && abs(r - g) <= 55
-                    val red = r >= 145 && g <= 130 && b <= 145 && r - g >= 65
-                    val depletedInterior = maxOf(r, g, b) <= 165
-                    val mask = (if (neutral) 1 else 0) or (if (orange) 2 else 0) or (if (blueOutline) 8 else 0) or
-                        (if ((green || yellow || red) && !orange) 4 else 0) or
-                        (if (green && !orange) 16 else 0) or (if (depletedInterior) 32 else 0)
-                    flags[i] = mask.toByte()
-                    rowColorMask = rowColorMask or mask
-                }
-                rowColors[row] = rowColorMask
+        private val rows = IntArray((pixels.size + width - 1) / width) { -1 }
+        private val blocks = HpRailBlocks(minimum, gap)
+
+        // An impossible rail row can still hold a cap, a contrast edge or a
+        // one-column survivor. Always read those pixels at native resolution.
+        private fun classify(row: Int): Int {
+            if (rows[row] >= 0) return rows[row]
+            val start = row * width
+            var mask = 0
+            for (i in start until minOf(start + width, pixels.size)) {
+                val color = pixels[i]
+                val r = color ushr 16 and 255
+                val g = color ushr 8 and 255
+                val b = color and 255
+                val rail = hpRailMask(r, g, b)
+                val green = g >= 145 && g - r >= 55 && g - b >= 15
+                val yellow = r >= 145 && g >= 145 && b <= 135 && abs(r - g) <= 55
+                val red = r >= 145 && g <= 130 && b <= 145 && r - g >= 65
+                val depleted = maxOf(r, g, b) <= 165
+                flags[i] = (rail or (if (rail and 2 == 0 && (green || yellow || red)) 4 else 0) or
+                    (if (green && rail and 2 == 0) 16 else 0) or (if (depleted) 32 else 0)).toByte()
+                mask = mask or rail
             }
+            rows[row] = mask
+            return mask
         }
-        // A missing outline color cannot yield a run, including contrast runs.
-        // Reuse classification instead of scanning the same empty row again.
-        fun rowHasColor(y: Int, colorMask: Int): Boolean = rowColors[y] and colorMask != 0
-        operator fun invoke(x: Int, y: Int): Int = flags[y * width + x].toInt()
+
+        fun possibleRails(y: Int): Int = if (rows[y] >= 0) rows[y]
+            else if (blocks.possible(pixels, y * width, width)) classify(y) else 0
+
+        operator fun invoke(x: Int, y: Int): Int {
+            if (rows[y] < 0) classify(y)
+            return flags[y * width + x].toInt()
+        }
 
         // Scan a classified row directly, avoiding temporary runs, pairs and
         // filtered lists for the many highlights that cannot be HP outlines.
@@ -595,6 +602,10 @@ internal object ActiveHpBarMeasurer {
             val below = if (y + inset < height) (y + inset) * width else -1
             var start = -1
             var lastMatch = -1
+            if (contrast) {
+                if (above >= 0) classify(y - inset)
+                if (below >= 0) classify(y + inset)
+            }
             var firstInRow = -1
             var lastInRow = -1
             for (x in 0 until width) {
@@ -637,4 +648,39 @@ internal object ActiveHpBarMeasurer {
     private const val WIDTH_RATIO_TOLERANCE = 0.18f
     private const val EXPECTED_HEIGHT_RATIO = 0.09f
     private const val HEIGHT_RATIO_TOLERANCE = 0.065f
+}
+
+private fun hpRailMask(r: Int, g: Int, b: Int): Int {
+    val neutral = minOf(r, g, b) >= 175 && maxOf(r, g, b) - minOf(r, g, b) <= 48
+    val orange = r >= 155 && g in 65..210 && b <= 135 && r - g >= 22 && g - b >= 12
+    return (if (neutral) 1 else 0) or (if (orange) 2 else 0) or (if (isBlueHpBarBorder(r, g, b)) 8 else 0)
+}
+
+/**
+ * Necessary condition only. Every rail of the minimum width contains at
+ * least two consecutive whole probe blocks at this spacing, whatever its X.
+ * Each block is one wider than the largest permitted gap and therefore
+ * contains the rail color. A contrast rail is a subset of the same color.
+ * Never subsample the actual outline, its interior or its margins.
+ */
+internal class HpRailBlocks(minimumWidth: Int, maxGap: Int) {
+    private val span = maxGap + 1
+    private val step = (minimumWidth - span) / 2
+
+    fun possible(pixels: IntArray, start: Int, width: Int): Boolean {
+        if (step <= span) return true
+        var previous = 0
+        var block = start + step - 1
+        while (block + span <= start + width) {
+            var here = 0
+            for (x in block until block + span) {
+                val c = pixels[x]
+                here = here or hpRailMask(c ushr 16 and 255, c ushr 8 and 255, c and 255)
+                if (here and previous != 0) return true
+            }
+            previous = here
+            block += step
+        }
+        return false
+    }
 }

@@ -6,6 +6,34 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CueCenteredPcmCollectorTest {
+    @Test fun endingReviewRetainsPreResultAndPostResultPcmWithoutDisplacingEitherExchange() {
+        val ring = Pcm16CaptureFormat(1_000, 1).cueCollector(endingCries = true)
+        feed(ring, 0, 10_000)
+        val left = ring.requestFinalExchange(ActivePokemonSide.PLAYER, 10_000_000_000L, 0)
+        val right = ring.requestFinalExchange(ActivePokemonSide.OPPONENT, 10_000_000_000L, 0)
+        feed(ring, 10_000, 10_920)
+        val result = ring.requestEndingCries(10_000_000_000L, 0)
+        feed(ring, 10_920, 26_000)
+        val captured = ring.finishFinalExchange(result, Long.MAX_VALUE) as FinalExchangePcm.Clip
+        assertEquals(2_000_000_000L, captured.startNanos)
+        assertEquals(102_000L, captured.wallMillis)
+        assertArrayEquals(pcm(2_000, 11_500), captured.bytes)
+        for (pending in listOf(left, right)) {
+            val normal = ring.finishFinalExchange(pending, Long.MAX_VALUE) as FinalExchangePcm.Clip
+            assertArrayEquals(pcm(8_500, 12_500), normal.bytes)
+        }
+    }
+
+    @Test fun endingReviewStopsAtGapAndHonorsAttemptStart() {
+        val ring = Pcm16CaptureFormat(1_000, 1).cueCollector(endingCries = true)
+        feed(ring, 0, 10_000)
+        val result = ring.requestEndingCries(10_000_000_000L, 8_100_000_000L)
+        feed(ring, 11_000, 13_000)
+        val captured = ring.finishFinalExchange(result, Long.MAX_VALUE) as FinalExchangePcm.Clip
+        assertEquals("PARTIAL_INPUT_GAP", captured.status)
+        assertArrayEquals(pcm(8_100, 10_000), captured.bytes)
+    }
+
     @Test fun finalExchangeKeepsOriginalSamplesThroughAttackAndCryAfterHistoryRolls() {
         val ring = collector()
         feed(ring, 0, 5_000)

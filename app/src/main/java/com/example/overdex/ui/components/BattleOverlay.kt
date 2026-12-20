@@ -61,6 +61,7 @@ import kotlin.math.roundToInt
 internal object BattleHudOverlayGeometry {
     private const val REFERENCE_WIDTH = 1080f
     private const val OPPONENT_BADGE_WIDTH = 415f
+    private const val DOCK_LIFT_PX = 5
 
     // The vector's equatorial band begins at 10.5/24 of its 48dp field body.
     // Splitting here keeps the band and center button entirely on the lower jaw.
@@ -80,17 +81,20 @@ internal object BattleHudOverlayGeometry {
     fun panelWidthPx(displayWidth: Int): Int =
         (displayWidth * OPPONENT_BADGE_WIDTH / REFERENCE_WIDTH).roundToInt()
 
-    data class PanelBox(val left: Int, val top: Int, val width: Int, val height: Int, val badgeJointPx: Int = 0)
+    data class PanelBox(val left: Int, val top: Int, val width: Int, val height: Int,
+                        val badgeJointPx: Int = 0, val dockLiftPx: Int = 0)
 
     /** Position-only pixel trim, applied after anchoring so it cannot change the saved geometry. */
     fun fieldWindowBox(box: PanelBox, screenOffsetY: Int): PanelBox {
         val topLimit = minOf(box.top, screenOffsetY.coerceAtLeast(0))
-        return box.copy(left = (box.left - 1).coerceAtLeast(0), top = (box.top - 1).coerceAtLeast(topLimit))
+        return box.copy(left = (box.left - 1).coerceAtLeast(0),
+            top = (box.top - 1 - box.dockLiftPx).coerceAtLeast(topLimit))
     }
 
-    private fun protectedRegions(calibration: BattleCalibration) = with(calibration) {
+    private fun protectedRegions(calibration: BattleCalibration, docked: Boolean = false) = with(calibration) {
         listOf(playerTeamInfoRegion, playerPokeBallsRegion, playerShieldsRegion,
-            opponentTeamInfoRegion, opponentPokeBallsRegion, opponentShieldsRegion,
+            if (docked) opponentSpeciesNameRegion else opponentTeamInfoRegion,
+            opponentPokeBallsRegion, opponentShieldsRegion,
             announcementRegion, qteProgressTextRegion)
     }
 
@@ -148,6 +152,46 @@ internal object BattleHudOverlayGeometry {
         val visibleHeight = minOf(height, bottom - top)
         return if (visibleHeight >= minOf(height, (45 * density).roundToInt()))
             PanelBox(x, top, w, visibleHeight) else null
+    }
+
+    /** Same policy during a drag, on release, and when rebuilding the overlay. */
+    fun livePanelBox(displayWidth: Int, displayHeight: Int, anchor: PanelBox?,
+                     calibration: BattleCalibration, density: Float): PanelBox {
+        val height = anchor?.height ?: (calibration.battleHudRegion.height * displayHeight).roundToInt()
+        val manual = anchor?.let {
+            explicitHudBox(displayWidth, displayHeight, it.left, it.top, it.width, height, calibration, density)
+        }
+        // An old anchor may now be inside an announcement or native badge. Try
+        // the compact badge dock before falling back to a distant clear band.
+        val box = manual ?: run {
+            val dock = defaultPanelBox(displayWidth, displayHeight, height, calibration, density)
+            if (dock.height - dock.badgeJointPx >= (45 * density).roundToInt()) dock
+            else if (anchor != null) savedFullListBox(displayWidth, displayHeight, anchor.left,
+                anchor.top, anchor.width, height, calibration, density)
+            else readableRightPanelBox(displayWidth, displayHeight, dock, calibration, density)
+        }
+
+        // Cap extension from outside a search territory. Stock HP search areas
+        // can cover nearly the entire field, so an intentional anchor within
+        // one isn't evidence that an actual bar is under the roster.
+        val rosterTop = box.top + box.badgeJointPx
+        val maxBottom = with(calibration) {
+            listOf(trainerHpRegion, opponentHpRegion, chargedImpactHpRegion)
+        }.filter {
+            (it.x + it.width) * displayWidth > box.left - 1 && it.x * displayWidth < box.left + box.width &&
+                it.y * displayHeight > rosterTop
+        }.minOfOrNull { kotlin.math.floor(it.y * displayHeight).toInt() - 1 } ?: displayHeight
+        val roster = minOf(box.height, box.badgeJointPx + (45 * density).roundToInt())
+        // The compact dock can use the empty strip below the native counts.
+        // Keep the original anchor for drag/save and reserve the existing 1 px trim.
+        val lift = if (box.badgeJointPx > 0) {
+            val firstClearRow = protectedRegions(calibration, docked = true).filter {
+                (it.x + it.width) * displayWidth > box.left - 1 && it.x * displayWidth < box.left + box.width &&
+                    it.y * displayHeight < rosterTop
+            }.maxOfOrNull { kotlin.math.ceil((it.y + it.height) * displayHeight).toInt() } ?: 0
+            (rosterTop - 1 - firstClearRow).coerceIn(0, DOCK_LIFT_PX)
+        } else 0
+        return box.copy(height = (maxBottom - box.top).coerceIn(roster, box.height), dockLiftPx = lift)
     }
 
     fun savedFullListBox(displayWidth: Int, displayHeight: Int, left: Int, top: Int, width: Int, height: Int,
@@ -518,7 +562,7 @@ private fun OverlayPanel(
     val tightDock = dockBody != null && dockBody < 72.dp
     val rosterTop = if (tightDock && !attachedBelowBadge) 0f else topPadding
     val rosterHeight = if (tightDock) {
-        (requireNotNull(dockBody) - 18.dp).coerceIn(22.dp, 42.dp)
+        (requireNotNull(dockBody) - 30.dp).coerceIn(22.dp, 42.dp)
     } else 46.dp
     Column(
         modifier = Modifier.width(teamInfoWidth).then(

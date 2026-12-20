@@ -59,11 +59,23 @@ only when its code, checks, and recorded-battle evidence are linked here.
   nine shapes remain or the pair is uncertain, leave the assignment open.
   Geometry alone establishes no HP change, survival or faint.
   [Mimikyu and Bastiodon checks](../verification/2026-12-20-hp-geometry.md)
-- **Automatic HP search in debug builds.** Three consistent ordinary pairs in
-  two seconds can guide later opponent acquisition within the same match and
-  capture setup. Shift at most a quarter of the original search height. Keep
-  the saved profile, player search, tracking and full recovery region intact.
-  The learned position supplies no identity, testimony or HP value.
+- **First HP acquisition.** If the first two shapes disagree on bar size in
+  both directions, verify the rails and caps before taking either as a size
+  reference. A single surviving outline still needs an unambiguous side.
+  An occluded competitor cannot be ruled out. This prevents a strip of sprite
+  art during GO from setting the bar dimensions for the entire appearance.
+- **Automatic HP search in debug builds.** Three distinct ordinary source
+  frames within four seconds may guide later opponent acquisition. Each needs
+  a complete, unobscured pair in the two ordinary lanes, confidence of at least
+  0.85 per side and at least one live column on each bar. The opponent centers
+  must agree within 1% of frame width (minimum two pixels). A moving orange
+  trail can teach position while a percentage is still unavailable. Empty and
+  orange-only bars cannot teach. A switch breaks an unfinished group. A change
+  of capture source, profile or search territory clears the estimate.
+  Shift at most a quarter of the original search height on later frames only.
+  Preserve the saved profile, player search, active tracks and full recovery
+  area. Learning cannot establish damage, survival, identity or fainting.
+  [Calibration and recovery checks](../verification/2026-12-20-hp-acquisition.md)
 - **Result** (win/loss/tie/unknown), **ending reason** (all knocked out,
   concession, timeout, unknown), and **capture stopped** are separate facts.
   Stopping observation does not establish that the battle ended.
@@ -843,7 +855,10 @@ recent, uniquely assigned outline on the same appearance, the visible side
 may publish before the other side completes wide recovery. An unconfirmed
 single local outline cannot set the home size. A recovery result cannot
 replace a newer measurement or cross an appearance, geometry, or lifecycle
-boundary. A local miss provides no new HP or faint proof. See the
+boundary. Allow up to two seconds from capture to completion for the single
+wide worker. Check age at admission and completion. Keep the original source
+time, the 500 ms ordinary continuity limit and the separate HUD freshness
+rule. A local miss provides no new HP or faint proof. See the
 [wide-recovery split](../verification/2026-12-03-live-hp-wide-recovery.md);
 Moondrop performance acceptance is pending.
 
@@ -1164,6 +1179,24 @@ established beat within the same exchange and capture-jitter allowance. Its
 original HP and impact-witness Articles still cite their own capture times.
 Off-beat and terminal hits keep their existing presentation anchors; an empty
 beat never invents damage.
+
+**MOVE-04a — Anonymous hits and late HP samples.** Before playback, use
+the recorded Fast Move duration when known. If a name is missing, all
+applicable Fast Moves must agree on an explicit turn count to supply a
+duration. That agreement supplies no name, damage value, sound or energy.
+Use linked positive HP losses to place the landings. The first matching
+lower bar can support a beat even when the final damage report arrived
+later. Keep the attack, its marker and the visible HP step on one clock.
+Preserve source times, independent finishing evidence and checked impacts.
+
+A single intermediate reading can separate two hits only with matching bar
+geometry, repeated surrounding levels and two subsequent losses of the same
+size. At the opening only, if the number of cycles from GO agrees with the
+loss from assumed full HP to the first repeated reading, show the intervening
+steps as estimates. A gap alone supplies no damage. Stop at an appearance
+change, a contradictory bar, a connection interruption, charge, shield or
+combat boundary. A living sliver stays positive. Orange alone supplies no
+settled step. These estimates cannot create a faint or a finishing attack.
 
 **MOVE-04b — Energy balance in completed Replay.** Use the matching archived
 energy gain for each admitted Fast Move. When that derivation is missing, a
@@ -1804,6 +1837,18 @@ recognition accuracy claim or implemented inference change.
 | CRY-06 — partial cry during a recipient flash in completed Replay | A uniquely owned charge has a named announcement against the established last opponent. A distinctive partial cry from that opponent overlaps the recipient’s independently tracked flash as it contracts and clears in the charge phase. | Credit the charge once. Replay places the inferred landing at the first flash frame and bounds the faint by the clearing frame. Keep the cry fragment, flash, announcement and badge on their original clocks. | An extrapolated cry onset is not a captured damage tick. A tied sound, living switch, later confirmed surviving HP, shield, competing hit or missing collapse withholds this association. Recorded Moondrop case `af45f682` is Gourgeist’s Seed Bomb against Vaporeon. |
 | Cry reference selection — completed Replay | A species is identified in battle from an appearance, an archived battlefield crop, a faint or an attack. | Include its cry as a competing sound, even after it leaves the field. | A place on a saved team alone does not show that the Pokémon participated. Reference selection has no effect on the archived audio. |
 
+### Listening across the result
+
+When a result is accepted, reserve up to eight seconds of Pokémon GO audio
+before its source time and 1.5 seconds after it within the same observation.
+Keep the original result clock. Check the available audio against participants
+only, including calls spanning the boundary. A quieter simultaneous call must
+also fit the full reference and have independent signal after accounting for
+the louder call. Preserve the measured scores and onsets, merge overlapping
+reports of the same call, and keep entrance sounds separate. A clipped onset
+alone cannot certify a complete cry. A call alone in this recording step
+assigns no side, faint or KO credit.
+
 ### A retained announcement and a separate last-opponent cry
 
 For live HUD credit, a completed charge announcement captured within half a second of a confirmed last opponent's departure cry can name the finisher after the faint is recorded. The announcing nickname must match a recent native player badge and the move text must uniquely identify one equipped move on the selected team. Require an injured recipient on the same appearance. Conflicting charges, a competing hit, a shield, or evidence of survival leave credit unresolved. Attach credit to the existing faint and retain the banner capture, cry onset, and publication times separately.
@@ -1981,6 +2026,19 @@ When a result is accepted, open the post-match menu once. Returning to the battl
 
 A charged-move cue can establish that combat is already underway if observation began late. That cue dates the charge. The actual GO can be earlier and remains unknown without opening evidence. A docked HUD keeps the move list in the same clear screen area through this charge, including when the inferred Match Start and the charge cue share a capture timestamp.
 
+Use the same safe HUD anchor during a drag, on release and on reopening. If the
+roster fits but the list does not, keep complete rows that exploit the active
+player’s weaknesses first. A confirmed Fast Move can stay if room remains.
+Without a known weakness, prefer neutral choices over resisted alternatives.
+This display filter never edits move knowledge.
+
+For announcements, prioritize aligned bright lettering by the median contrast
+of its letters against nearby game pixels. Ignore the masked HUD. A clear
+frame may go straight to an available reader. During a busy turn, keep a
+materially clearer repeat at its own source time and a bounded retry for an
+incomplete “used” line. A later blank cannot evict the readable candidate.
+A high score only prioritizes a read. It cannot identify the attack.
+
 Once Custody accepts a saved announcement crop, the announcement reader can
 select it at its original capture time while the Timeline publishes earlier
 records. The published text keeps links to the crop and the full OCR output.
@@ -1989,7 +2047,7 @@ reader can pass that line to the move resolver. Wrapped or competing move
 lines retain the existing interpretation path. Species, side, and legal move
 checks still determine whether the named attack can be published.
 
-Join the center of the default HUD to the calibrated badge’s lower edge, with matching horizontal bounds. Keep the roster below the curved joint. On the 1080 × 2400 Moondrop, the November 29 pointer-location screenshots put the badge at X 645–1060 and Y 142–265. The center join is at Y 265. The HUD's scrollable area ends before the first overlapping protected crop, so announcements and QTE grades can be read while it stays visible.
+Join the center of the default HUD to the calibrated badge’s lower edge, with matching horizontal bounds. Keep the roster below the curved joint. On the 1080 × 2400 Moondrop, the November 29 pointer-location screenshots put the badge at X 645–1060 and Y 142–265. The center join is at Y 265. The HUD's move area ends before the first overlapping protected crop, so announcements and QTE grades can be read while it stays visible.
 
 When a known opponent switches out, its estimated energy stops accumulating. Its bench sprite can show estimated readiness if that balance covers a witnessed Charged Move cost, or the lowest legal cost when the moves remain unknown. A confirmed faint removes the indicator. This display creates no Timeline observation.
 

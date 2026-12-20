@@ -281,14 +281,28 @@ class PersistedAnnouncementWitnessTest {
         } finally { fixture.close() }
     }
 
-    @Test fun `clearer same episode frame captured during blank native read survives even after the banner disappears`() = runBlocking {
+    @Test fun `clearer same episode frame captured during blank native read survives even after the banner disappears`() =
+        checkRetry("")
+
+    @Test fun `partial move is retained and the stronger followup still receives a native turn`() =
+        checkRetry("Camerupt used Rock Tom")
+
+    @Test fun `a known complete move without punctuation may finish without retrying`() {
+        val names = setOf("aura wheel")
+        assertTrue(needsAnnouncementRetry("Morpeko used Aura Whee", names))
+        assertFalse(needsAnnouncementRetry("Morpeko used Aura Wheel", names))
+        assertFalse(needsAnnouncementRetry("Morpeko used Aura Wheel!", names))
+        assertFalse(needsAnnouncementRetry("Get Ready!", names))
+    }
+
+    private fun checkRetry(initial: String) = runBlocking {
         val reading = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val reader = ControlledReader(read = {
             if (it.label() == "fading") {
                 reading.complete(Unit)
                 finish.await()
-                listOf(text(""))
+                listOf(text(initial))
             } else listOf(text("Camerupt used Rock Tomb!"))
         }, inspect = {
             when (it.label()) {
@@ -309,6 +323,7 @@ class PersistedAnnouncementWitnessTest {
             fixture.awaitAccepted(1)
             reader.request(index = 1).admit.complete(Unit)
             fixture.awaitAccepted(2)
+            assertEquals(initial, (fixture.accepted().first().payload as RawTestimony).data)
             val recovered = fixture.accepted().last()
             assertEquals("Camerupt used Rock Tomb!", (recovered.payload as RawTestimony).data)
             assertEquals(clear.monotonicTimeNanos, recovered.monotonicTimeNanos)

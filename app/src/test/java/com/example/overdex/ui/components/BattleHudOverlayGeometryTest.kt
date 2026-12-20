@@ -5,6 +5,7 @@ import com.example.overdex.model.AnchorRegion
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import kotlin.math.roundToInt
 
 class BattleHudOverlayGeometryTest {
     @Test fun `default window joins the opponent badge and keeps its clear lower edge`() {
@@ -203,6 +204,83 @@ class BattleHudOverlayGeometryTest {
         )) {
             val box = BattleHudOverlayGeometry.panelBox(1080, 2400, 643, 960, 415, 432, moved, 3f)
             assertTrue(box.top >= 1020 || box.top + box.height <= 960)
+        }
+    }
+
+    // Pixel 4 XL, 12:28. The old 304 dp relocation covered the opponent's bar.
+    private val pixel = BattleCalibration(
+        playerPokeBallsRegion = AnchorRegion(.018518519f, .08666665f, .1712963f, .029999997f),
+        playerShieldsRegion = AnchorRegion(.2126f, .09079999f, .09370001f, .021699999f),
+        chargedImpactHpRegion = AnchorRegion(.25f, .26999998f, .5f, .29500008f),
+        opponentTeamInfoRegion = AnchorRegion(.5972222f, .06874999f, .38425925f, .052083332f),
+        opponentPokeBallsRegion = AnchorRegion(.8101852f, .08666665f, .1712963f, .029999997f),
+        opponentShieldsRegion = AnchorRegion(.6987f, .09079999f, .088700004f, .021699999f),
+        playerTeamInfoRegion = AnchorRegion(.018518519f, .06874999f, .3935185f, .052083332f),
+        announcementRegion = AnchorRegion(0f, .19999999f, 1f, .054999985f),
+        qteProgressTextRegion = AnchorRegion(.12f, .26f, .76f, .06999996f),
+        trainerHpRegion = AnchorRegion(.023148147f, .19583328f, .46592593f, .49750018f),
+        opponentHpRegion = AnchorRegion(.485f, .19583328f, .49685183f, .3725003f),
+    )
+
+    @Test fun oldPixelAnchorInAnnouncementUsesCompactDockAboveHp() {
+        val requested = BattleHudOverlayGeometry.PanelBox(759, 649, 553, 654)
+        val dock = BattleHudOverlayGeometry.livePanelBox(1440, 3040, requested, pixel, 3.5f)
+        assertEquals(860, dock.left)
+        assertEquals(367, dock.top + dock.badgeJointPx)
+        assertTrue(dock.height - dock.badgeJointPx >= 45 * 3.5f)
+        assertTrue(dock.top + dock.height < pixel.opponentHpRegion.y * 3040)
+        assertTrue(dock.top + dock.height < pixel.announcementRegion.y * 3040)
+        assertEquals(dock, BattleHudOverlayGeometry.livePanelBox(1440, 3040, null, pixel, 3.5f))
+        assertEquals(dock, BattleHudOverlayGeometry.livePanelBox(1440, 3040,
+            dock.copy(height = requested.height, badgeJointPx = 0), pixel, 3.5f))
+    }
+
+    @Test fun pixelBadgeDockLiftsFivePhysicalPixelsOnceWithoutChangingTheSavedSeam() {
+        val geometry = BattleHudOverlayGeometry
+        val oldAnchor = BattleHudOverlayGeometry.PanelBox(759, 649, 553, 654)
+        for (density in listOf(3f, 3.5f)) {
+            for (anchor in listOf(null, oldAnchor)) {
+                val dock = geometry.livePanelBox(1440, 3040, anchor, pixel, density)
+                val rendered = geometry.fieldWindowBox(dock, 84)
+                assertEquals(367, dock.top + dock.badgeJointPx)
+                assertEquals(361, rendered.top + rendered.badgeJointPx)
+                assertEquals(859, rendered.left)
+                assertTrue(rendered.top + rendered.height < pixel.announcementRegion.y * 3040)
+                assertEquals(rendered, geometry.fieldWindowBox(dock, 84))
+                assertEquals(327, geometry.fieldWindowBox(dock, 327).top)
+            }
+        }
+    }
+
+    @Test fun independentlyLoweredNativeCountsLimitTheDockLift() {
+        val geometry = BattleHudOverlayGeometry
+        val lowRow = AnchorRegion(.81f, 340f / 3040, .17f, 24f / 3040)
+        for (layout in listOf(pixel.copy(opponentPokeBallsRegion = lowRow),
+            pixel.copy(opponentShieldsRegion = lowRow))) {
+            val dock = geometry.livePanelBox(1440, 3040, null, layout, 3.5f)
+            val rendered = geometry.fieldWindowBox(dock, 84)
+            val clear = kotlin.math.ceil((lowRow.y + lowRow.height) * 3040).toInt()
+            assertEquals(clear, rendered.top + rendered.badgeJointPx)
+        }
+    }
+
+    @Test fun pixelDragReleaseAndProfileRestoreKeepSameUpperAnchorOnEitherSide() {
+        val geometry = BattleHudOverlayGeometry
+        for (left in listOf(23, 882)) {
+            val requested = BattleHudOverlayGeometry.PanelBox(left, 390, 553, 654)
+            val drag = geometry.livePanelBox(1440, 3040, requested, pixel, 3.5f)
+            assertEquals(left, drag.left)
+            assertEquals(390, drag.top)
+            assertEquals(553, drag.width)
+            assertTrue(drag.top + drag.height < pixel.opponentHpRegion.y * 3040)
+            assertTrue(drag.height >= 45 * 3.5f)
+            val stored = requested.copy(left = (drag.left / 1440f * 1440).roundToInt(),
+                top = (drag.top / 3040f * 3040).roundToInt())
+            assertEquals(drag, geometry.livePanelBox(1440, 3040, stored, pixel, 3.5f))
+            val seam = geometry.savedSeamForWindowTop(drag.top - 84, 1440)
+            val restored = stored.copy(top = geometry.windowTopForSavedSeam(seam, 1440) + 84)
+            assertEquals(drag, geometry.livePanelBox(1440, 3040, restored, pixel, 3.5f))
+            assertEquals(389, geometry.fieldWindowBox(drag, 84).top)
         }
     }
 }

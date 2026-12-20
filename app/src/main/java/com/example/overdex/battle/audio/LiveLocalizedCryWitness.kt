@@ -26,7 +26,10 @@ class LiveLocalizedCryWitness internal constructor(
     constructor(context: Context, store: AudioArtifactStore,
         requestDepartureCheck: (ActivePokemonSide, Long) -> Unit,
         input: Flow<LivePcmChunk> = DroidballService.livePcm,
-    ) : this(store, requestDepartureCheck, input, verifiedReferenceLoader(context))
+    ) : this(store, requestDepartureCheck, input, verifiedReferenceLoader(context)) {
+        requestEndingAudio = { at, start -> DroidballService.requestEndingCryAudio(at, start) }
+    }
+    private var requestEndingAudio: ((Long, Long) -> FinalExchangeAudio?)? = null
     override val observerId = ObserverId(CryDepartureEvidence.SOURCE, ObservationSource.AUDIO_CAPTURE)
     override val name = "Localized Battle Cry"
     override val managesAvailability = true
@@ -55,6 +58,11 @@ class LiveLocalizedCryWitness internal constructor(
                 retained.addLast(Triple(epoch, species, onset))
                 if (retained.size > CryDepartureEvidence.MAX_CRIES) retained.removeFirst()
                 true
+            }
+        }
+        requestEndingAudio?.let { request ->
+            match.endingCryReview = EndingCryReview(store, loadReferences, request) { species, onset, duration ->
+                claim(gate.generation, species, onset, duration)
             }
         }
         val available = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -156,7 +164,7 @@ class LiveLocalizedCryWitness internal constructor(
                         else if (gate.accepts(window.startNanos, window.endNanos, window.generation)) {
                             val record = match.custody.submitTestimony(SourceId("LOCALIZED_CRY_AUDIO_CAPTURE"),
                                 AudioCaptured(artifact, window.audio.sampleRateHz, window.audio.channelCount,
-                                    window.durationNanos, "LOCALIZED_CRY", window.captureSource, PcmSignalLevel.peak(pcm)),
+                                    window.durationNanos, LOCALIZED_CRY_CUE, window.captureSource, PcmSignalLevel.peak(pcm)),
                                 window.endWallMillis - window.durationNanos / 1_000_000, null,
                                 gate.triggerIds(), window.startNanos)
                             val submitted = System.nanoTime()

@@ -483,6 +483,9 @@ internal class ReplayHpTrack(
 
     private fun impactFor(at: Long, fraction: Float? = null): Long? {
         val candidates = if (fraction == null) measuredIncoming else measuredIncoming.filter { cycle ->
+            // A fitted step already replaced its own range. Leave earlier
+            // measurements in place even when a border pulse came early.
+            if (cycle.hpDisplayStep != null) return@filter false
             // A separate lower measurement, especially a tiny live sliver, need
             // not belong to the preceding attack just because it was nearby.
             cycle.witness.damageTicks.isEmpty() || cycle.witness.damageTicks.any {

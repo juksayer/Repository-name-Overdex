@@ -8,7 +8,12 @@ internal sealed interface FinalExchangePcm {
     data class Missing(val reason: String) : FinalExchangePcm
 }
 
-internal class FinalExchangeTicket(val cueAt: Long, val attemptStart: Long) {
+internal class FinalExchangeTicket(
+    val cueAt: Long,
+    val attemptStart: Long,
+    val preRollNanos: Long = 1_500_000_000L,
+    val postRollNanos: Long = 2_500_000_000L,
+) {
     var result: FinalExchangePcm? = null
 }
 
@@ -86,12 +91,18 @@ class CueCenteredPcmCollector(
     private var endNanos: Long? = null
     private var endWallMillis = 0L
     private val pending = ArrayDeque<AudioCaptureCue>()
-    private val finalExchanges = mutableMapOf<ActivePokemonSide, FinalExchangeTicket>()
+    // A result owns a separate ticket. It cannot displace either side's pending HP exchange.
+    private val finalExchanges = mutableMapOf<ActivePokemonSide?, FinalExchangeTicket>()
 
     /** A match keeps its own handle when capture switches to the next attempt or recording. */
-    internal fun requestFinalExchange(side: ActivePokemonSide, cueAt: Long, attemptStart: Long): FinalExchangeTicket {
-        val ticket = FinalExchangeTicket(cueAt, attemptStart)
-        if (cueAt < attemptStart || attemptStart < 0) {
+    internal fun requestFinalExchange(side: ActivePokemonSide, cueAt: Long, attemptStart: Long) =
+        request(side, FinalExchangeTicket(cueAt, attemptStart))
+
+    internal fun requestEndingCries(cueAt: Long, attemptStart: Long) =
+        request(null, FinalExchangeTicket(cueAt, attemptStart, ENDING_CRY_LOOKBACK, ENDING_CRY_TAIL))
+
+    private fun request(side: ActivePokemonSide?, ticket: FinalExchangeTicket): FinalExchangeTicket {
+        if (ticket.cueAt < ticket.attemptStart || ticket.attemptStart < 0) {
             ticket.result = FinalExchangePcm.Missing("OUTSIDE_MATCH_ATTEMPT")
             return ticket
         }
@@ -121,7 +132,7 @@ class CueCenteredPcmCollector(
     private fun captureExchange(ticket: FinalExchangeTicket, closing: String? = null) {
         if (ticket.result != null) return
         val last = endNanos
-        val wantedEnd = ticket.cueAt + 2_500_000_000L
+        val wantedEnd = ticket.cueAt + ticket.postRollNanos
         if (closing == null && (last == null || last < wantedEnd)) return
         if (last == null || last < ticket.cueAt || size == 0) {
             ticket.result = FinalExchangePcm.Missing(closing ?: "NO_SOURCE_AUDIO")
@@ -132,7 +143,7 @@ class CueCenteredPcmCollector(
             ticket.result = FinalExchangePcm.Missing("OUTSIDE_RETAINED_AUDIO")
             return
         }
-        val wantedStart = maxOf(ticket.cueAt - 1_500_000_000L, ticket.attemptStart)
+        val wantedStart = maxOf(ticket.cueAt - ticket.preRollNanos, ticket.attemptStart)
         val startOffset = (maxOf(first, wantedStart) - first)
         // Round start up and end down to keep interleaved channels intact and stay inside the attempt.
         val rate = bytesPerSecond / bytesPerFrame
@@ -145,7 +156,7 @@ class CueCenteredPcmCollector(
         val at = first + duration(from)
         val status = when {
             last < wantedEnd -> "PARTIAL_${closing ?: "POST_ROLL"}"
-            first > wantedStart || wantedStart > ticket.cueAt - 1_500_000_000L -> "PARTIAL_PRE_ROLL"
+            first > wantedStart || wantedStart > ticket.cueAt - ticket.preRollNanos -> "PARTIAL_PRE_ROLL"
             else -> "COMPLETE"
         }
         ticket.result = FinalExchangePcm.Clip(copyPcm(from, until - from), at,

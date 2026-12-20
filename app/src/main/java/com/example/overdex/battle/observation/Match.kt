@@ -2,6 +2,7 @@ package com.example.overdex.battle.observation
 
 import com.example.overdex.battle.inference.confirmedFaintBallCount
 import com.example.overdex.diagnostics.sourceJobLabel
+import com.example.overdex.battle.audio.EndingCryReview
 import com.example.overdex.battle.audio.LiveDepartureMoveSoundWitness
 import com.example.overdex.battle.audio.TransitionCryCheck
 import com.example.overdex.BattleMemory
@@ -114,6 +115,7 @@ class Match(
     /** Measurements of this pipeline only; none of these counters infer battle events. */
     internal val hpObservationDiagnostics = HpObservationDiagnostics()
     internal var finalHitRecording: FinalHitRecording? = null
+    @Volatile internal var endingCryReview: EndingCryReview? = null
     @Volatile internal var playerSwitchBadgeLookback: PlayerSwitchBadgeLookback? = null
     @Volatile internal var opponentBallLookback: OpponentBallLookback? = null
     private var liveOpponentBallPublication: LiveOpponentBallPublication? = null
@@ -699,6 +701,7 @@ class Match(
                     matchId = MatchId(matchId), monotonicTimeNanos = article.monotonicTimeNanos,
                 )
                 realityTimeline.append(end)
+                endingCryReview?.arm(end, observationAttemptStartedAtNanos)
                 recordedEnd = end
                 movePublicationBarrier.seal()
                 appendMoveGate(end, "PENDING")
@@ -1458,6 +1461,10 @@ class Match(
         }
         playerSwitchBadgeLookback?.publishForArchive(this)
         finalHitRecording?.publishForArchive(this)
+        if (end != null) {
+            endingCryReview?.publishForArchive(this, end)
+            endingCryReview = null
+        }
         awaitEvidenceQueueDrained()
         val audioWorker = departureAudioWorker
         val audioDrained = if (audioWorker != null) {

@@ -18,10 +18,11 @@ data class Pcm16CaptureFormat(val sampleRateHz: Int = 48_000, val channelCount: 
         return Math.toIntExact(sampleRateHz.toLong() * millis / 1_000 * bytesPerFrame)
     }
 
-    fun cueCollector() = CueCenteredPcmCollector(
+    fun cueCollector(endingCries: Boolean = false) = CueCenteredPcmCollector(
         preRollBytes = bytesForMillis(500),
         postRollBytes = bytesForMillis(700),
         bytesPerSecond = bytesPerSecond,
+        historyBytes = bytesForMillis(if (endingCries) 10_000 else 8_000),
         channelCount = channelCount,
     )
 

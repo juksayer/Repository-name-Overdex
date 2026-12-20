@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TransientTextProbeTest {
+    @Test fun `announcement ranks the same letters higher when the backing darkens even with a bright cloud nearby`() {
+        val dark = letters(WHITE)
+        val light = IntArray(dark.size) { if (dark[it] == WHITE) WHITE else 0xffbcbcbc.toInt() }
+        rectangle(light, 95, 1, WIDTH, HEIGHT / 2, WHITE)
+        val early = TransientTextProbe.analyze(light, WIDTH, HEIGHT, brightGlyphsOnly = true)
+        val strong = TransientTextProbe.analyze(dark, WIDTH, HEIGHT, brightGlyphsOnly = true)
+        assertTrue(early.hasText && strong.hasText)
+        assertEquals(early.signature, strong.signature)
+        assertTrue(strong.score > early.score + .05f)
+    }
+
+
     @Test fun `recorded announcement glyph shapes outrank their no-text companion frames`() {
         val ready = fixture("get-ready-announcement")
         val move = fixture("rock-tomb-announcement")

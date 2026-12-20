@@ -321,12 +321,21 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         }
 
         internal fun requestFinalExchangeAudio(side: com.example.overdex.battle.custody.ActivePokemonSide,
+            at: Long, attemptStart: Long): FinalExchangeAudio? = requestExchange(side, at, attemptStart)
+
+        internal fun requestEndingCryAudio(at: Long, attemptStart: Long): FinalExchangeAudio? =
+            requestExchange(null, at, attemptStart)
+
+        private fun requestExchange(side: com.example.overdex.battle.custody.ActivePokemonSide?,
             at: Long, attemptStart: Long): FinalExchangeAudio? {
             val service = activeService ?: return null
             return synchronized(service.audioCollectorLock) {
                 val (format, source) = service.runningAudioFormat ?: return@synchronized null
                 val ring = service.cueCenteredAudio
-                val ticket = ring.requestFinalExchange(side, at, attemptStart)
+                val ticket = if (side != null) ring.requestFinalExchange(side, at, attemptStart) else {
+                    if (source != "PLAYBACK_POKEMON_GO") return@synchronized null
+                    ring.requestEndingCries(at, attemptStart)
+                }
                 FinalExchangeAudio(format, source) { through ->
                     synchronized(service.audioCollectorLock) { ring.finishFinalExchange(ticket, through) }
                 }
@@ -400,7 +409,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private var linearAccelerationSensor: Sensor? = null
     private val motionPulseDetector = DeviceMotionPulseDetector()
     private val audioCollectorLock = Any()
-    // Ordinary cue snippets and the two bounded HP-exchange tickets share this PCM history.
+    // Ordinary cues, HP exchanges and the result review share this PCM history.
     private var cueCenteredAudio = Pcm16CaptureFormat().cueCollector()
     private var runningAudioFormat: Pair<Pcm16CaptureFormat, String>? = null
     private var firstFrameLogged = false
@@ -1033,7 +1042,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         // Use the verified recorder format for every byte count, timestamp duration and WAV header.
         val format = Pcm16CaptureFormat(record.sampleRate, record.channelCount)
         captureFormat = format
-        val ring = format.cueCollector()
+        val ring = format.cueCollector(endingCries = source == "PLAYBACK_POKEMON_GO")
         synchronized(audioCollectorLock) {
             cueCenteredAudio.closeFinalExchanges("RECORDER_REPLACED")
             cueCenteredAudio = ring
@@ -1561,11 +1570,15 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val windowScreenOffsetY = overlayWindowScreenOffsetY(view, params)
         val current = draggedBattleHudLayout
         val untrimmed = battleHudBox.value
-        val x = ((current?.windowX ?: untrimmed.left) + deltaX.toInt()).coerceIn(0, (bounds.width() - view.width).coerceAtLeast(0))
+        val requestedWidth = (activeHudRegion.width * bounds.width()).roundToInt()
+        val x = ((current?.windowX ?: untrimmed.left) + deltaX.toInt())
+            .coerceIn(0, (bounds.width() - requestedWidth).coerceAtLeast(0))
         val top = current?.windowY?.let { BattleHudOverlayGeometry.windowTopForSavedSeam(it, bounds.width()) }
             ?: (untrimmed.top - windowScreenOffsetY)
         val minY = BattleHudOverlayGeometry.minimumEditableWindowTopPx(windowScreenOffsetY)
-        val y = (top + deltaY.toInt()).coerceIn(minY, (bounds.height() - view.height).coerceAtLeast(minY))
+        // Changes in the rendered move list must not change the drag limits.
+        val roster = (45 * resources.displayMetrics.density).roundToInt()
+        val y = (top + deltaY.toInt()).coerceIn(minY, (bounds.height() - windowScreenOffsetY - roster).coerceAtLeast(minY))
         draggedBattleHudOffsetY = windowScreenOffsetY
         draggedBattleHudLayout = BattleHudLayout(windowX = x,
             windowY = BattleHudOverlayGeometry.savedSeamForWindowTop(y, bounds.width()))
@@ -1575,13 +1588,16 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     private fun saveBattleHudPosition() {
         if (!overlayAnchoredToBattleHud) return
-        val layout = draggedBattleHudLayout ?: return
+        if (draggedBattleHudLayout == null) return
         val bounds = displayBounds()
-        battleHudLayoutStore.saveWindow(bounds.width(), bounds.height(), requireNotNull(layout.windowX), requireNotNull(layout.windowY))
-        val requestedY = BattleHudOverlayGeometry.windowTopForSavedSeam(requireNotNull(layout.windowY), bounds.width()) +
-            (draggedBattleHudOffsetY ?: 0)
-        saveHudRegion(activeHudRegion.copy(x = requireNotNull(layout.windowX).toFloat() / bounds.width(),
-            y = requestedY.toFloat() / bounds.height()))
+        // Save the approved position, before the one-pixel field trim. A short
+        // window limits this rendering only, not the configured size.
+        val anchor = battleHudBox.value
+        val seam = BattleHudOverlayGeometry.savedSeamForWindowTop(
+            anchor.top - (draggedBattleHudOffsetY ?: 0), bounds.width())
+        battleHudLayoutStore.saveWindow(bounds.width(), bounds.height(), anchor.left, seam)
+        saveHudRegion(activeHudRegion.copy(x = anchor.left.toFloat() / bounds.width(),
+            y = anchor.top.toFloat() / bounds.height()))
         draggedBattleHudLayout = null
         draggedBattleHudOffsetY = null
         val view = overlayView ?: return
@@ -1645,10 +1661,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val region = activeHudRegion
         val usesDefaultRegion = region == com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION
         if (usesDefaultRegion && layout.windowX == null && layout.windowY == null) {
-            val density = resources.displayMetrics.density
-            val dock = BattleHudOverlayGeometry.defaultFullListBox(width, height, (region.height * height).roundToInt(),
-                badgeCalibration, density)
-            return BattleHudOverlayGeometry.readableRightPanelBox(width, height, dock, badgeCalibration, density)
+            return BattleHudOverlayGeometry.livePanelBox(width, height, null, badgeCalibration,
+                resources.displayMetrics.density)
         }
         val useWindowAnchor = layout === draggedBattleHudLayout || usesDefaultRegion
         val left = if (useWindowAnchor) layout.windowX else null
@@ -1659,19 +1673,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val anchorY = top ?: (region.y * height).roundToInt()
         val panelWidth = (region.width * width).roundToInt()
         val panelHeight = (region.height * height).roundToInt()
-        val density = resources.displayMetrics.density
-        // During an explicit drag, let the trainer place the dock. When restoring
-        // the saved live layout, use a clear full-size band if that dock is cramped.
-        return if (layout === draggedBattleHudLayout) {
-            BattleHudOverlayGeometry.explicitHudBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
-                badgeCalibration, density)
-                ?: BattleHudOverlayGeometry.panelBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
-                    badgeCalibration, density)
-        } else {
-            val dock = BattleHudOverlayGeometry.savedFullListBox(width, height, anchorX, anchorY, panelWidth, panelHeight,
-                badgeCalibration, density)
-            BattleHudOverlayGeometry.readableRightPanelBox(width, height, dock, badgeCalibration, density)
-        }
+        return BattleHudOverlayGeometry.livePanelBox(width, height,
+            BattleHudOverlayGeometry.PanelBox(anchorX, anchorY, panelWidth, panelHeight),
+            badgeCalibration, resources.displayMetrics.density)
     }
 
     /**

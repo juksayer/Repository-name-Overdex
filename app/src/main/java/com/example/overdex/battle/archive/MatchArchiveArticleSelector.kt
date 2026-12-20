@@ -3,6 +3,9 @@ package com.example.overdex.battle.archive
 import com.example.overdex.battle.replay.ReplayShieldPanel
 import com.example.overdex.battle.observation.BattleCalibrationPreviewSelection
 import com.example.overdex.battle.observation.FINAL_HIT_CROP_SOURCE
+import com.example.overdex.battle.audio.LOCALIZED_CRY_CUE
+import com.example.overdex.battle.audio.ENDING_CRY_LOOKBACK
+import com.example.overdex.battle.audio.ENDING_CRY_TAIL
 import com.example.overdex.battle.audio.FINAL_EXCHANGE_AUDIO_SOURCE
 import com.example.overdex.battle.audio.FINAL_EXCHANGE_AUDIO_CUE
 
@@ -67,14 +70,22 @@ object MatchArchiveArticleSelector {
     internal fun isRawArtifact(article: ArchivedRealityArticle): Boolean =
         article.payload is ArchivedCropCaptured || article.payload is ArchivedAudioCaptured
 
-    /** Preserve the latest bounded clip for each side even if every recognizer abstained. */
+    /** Preserve each side’s latest HP clip and one result clip even if every recognizer abstained. */
     private fun finalExchangeAudioIds(rows: List<ArchivedRealityArticle>, byId: Map<String, ArchivedRealityArticle>): Set<String> {
         val retained = mutableMapOf<Pair<String, String>, ArchivedRealityArticle>()
         for (row in rows) {
-            if (row.sourceId != FINAL_EXCHANGE_AUDIO_SOURCE) continue
+            if (row.sourceId != FINAL_EXCHANGE_AUDIO_SOURCE && row.sourceId != "LOCALIZED_CRY_AUDIO_CAPTURE") continue
             val pcm = row.payload as? ArchivedAudioCaptured ?: continue
             val at = row.monotonicTimeNanos ?: continue
             val cue = row.evidenceReferences.orEmpty().singleOrNull()?.let(byId::get) ?: continue
+            if (row.sourceId == "LOCALIZED_CRY_AUDIO_CAPTURE") {
+                val end = cue.monotonicTimeNanos ?: continue
+                if (cue.payload is ArchivedMatchEnded && cue.sourceId == "BATTLE_INTERPRETER" && cue.matchId == row.matchId &&
+                    pcm.cueKind == LOCALIZED_CRY_CUE && pcm.captureSource == "PLAYBACK_POKEMON_GO" &&
+                    pcm.durationNanos in 1..(ENDING_CRY_LOOKBACK + ENDING_CRY_TAIL) &&
+                    end - at in 0..pcm.durationNanos) retained[row.matchId to LOCALIZED_CRY_CUE] = row
+                continue
+            }
             val hp = cue.payload as? ArchivedCompleteHpBarObserved ?: continue
             val cueAt = cue.monotonicTimeNanos ?: continue
             if (pcm.cueKind != FINAL_EXCHANGE_AUDIO_CUE || pcm.durationNanos !in 1..4_000_000_000L ||

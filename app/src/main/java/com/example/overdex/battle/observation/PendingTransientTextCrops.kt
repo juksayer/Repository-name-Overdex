@@ -83,7 +83,10 @@ internal class PendingTransientTextCrops(
                 // One newer frame may rescue an unsuccessful in-flight read,
                 // even if the short message disappears before OCR completes.
                 // Do not queue another native request until its result is known.
-                retry = Frame(article, previous.id, visual.score)
+                if (article.sourceId.id == BattleWitnessContracts.qteProgressTextCapture.witnessId ||
+                    visual.score > (retry?.score ?: -1f)) {
+                    retry = Frame(article, previous.id, visual.score)
+                }
                 latest = null
             } else {
                 // This continuous visual episode already had its OCR attempt.

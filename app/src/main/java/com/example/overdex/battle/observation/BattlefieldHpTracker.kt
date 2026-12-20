@@ -502,6 +502,10 @@ internal class BattlefieldHpTracker {
         return confirmed
     }
 
+    private fun compatibleDimensions(bar: ActiveHpBarMeasurement, reference: ActiveHpBarMeasurement) =
+        ActiveHpBarGeometry.matchesSize(bar.width, bar.bottom - bar.top,
+            reference.width, reference.bottom - reference.top)
+
     internal fun assign(
         width: Int,
         at: Long,
@@ -521,15 +525,22 @@ internal class BattlefieldHpTracker {
         measurements.sortedByDescending { it.confidence }.forEach { candidate ->
             if (distinct.none { sameOutline(it, candidate) || weakerOverlappingArtwork(it, candidate) }) distinct += candidate
         }
-        val bars = if (distinct.size <= 2) distinct else
-            verification?.verifiedPair(distinct, ::sameOutline) ?: return emptyMap()
+        // At first acquisition GO can cover a rail while a strip of sprite
+        // artwork survives the color scan. Do not make that strip the home
+        // size for the entire visit. A sole verified bar must still pass the
+        // ordinary single-side test below. Never relax a lock already held.
+        val conflictingStart = distinct.size == 2 && tracks.isEmpty() && verification != null &&
+            !compatibleDimensions(distinct[0], distinct[1]) && !compatibleDimensions(distinct[1], distinct[0])
+        val bars = if (distinct.size > 2 || conflictingStart)
+            verification?.verifiedOutlines(distinct, ::sameOutline) ?: return emptyMap()
+        else distinct
         fun inBand(side: ActivePokemonSide, bar: ActiveHpBarMeasurement): Boolean {
             if (at <= (appearanceBoundaries[side] ?: Long.MIN_VALUE)) return false
             val region = regions[side] ?: return false
             return bar.top >= region.top && bar.bottom <= region.bottom
         }
         fun sameSize(side: ActivePokemonSide, bar: ActiveHpBarMeasurement): Boolean = tracks[side]?.home?.let {
-            ActiveHpBarGeometry.matchesSize(bar.width, bar.bottom - bar.top, it.width, it.bottom - it.top)
+            compatibleDimensions(bar, it)
         } ?: true
 
         val selected = mutableMapOf<ActivePokemonSide, ActiveHpBarMeasurement>()
