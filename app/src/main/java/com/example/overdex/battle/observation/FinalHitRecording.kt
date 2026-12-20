@@ -105,10 +105,12 @@ internal class FinalHitRecording(
                     if (priority(crops[index]) != FinalHitRetention.ORDINARY) index++ else evictCrop(index)
                 }
                 for (contract in contracts) {
-                    val rect = contract.resolveRect(calibration, frame.bitmap.width, frame.bitmap.height) ?: continue
-                    val bytes = rect.width().toLong() * rect.height() * 4
+                    val rect = contract.bounds(calibration, frame) ?: continue
+                    val width = rect.right - rect.left
+                    val height = rect.bottom - rect.top
+                    val bytes = width.toLong() * height * 4
                     if (bytes !in 1..MAX_CROP_BYTES ||
-                        (rect.width() == frame.bitmap.width && rect.height() == frame.bitmap.height)) continue
+                        (width == frame.bitmap.width && height == frame.bitmap.height)) continue
                     val crop = contract.resolve(calibration, frame) ?: continue
                     val side = when (contract) {
                         BattleCropContracts.playerHpEvidence -> ActivePokemonSide.PLAYER

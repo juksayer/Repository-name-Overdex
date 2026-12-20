@@ -31,14 +31,18 @@ class CustomCropCaptureWitness(
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { witnessScope ->
             witnessScope.launch {
                 input.supplyFrames { frame ->
-                    if (!definition.enabled || !isEnabled()) return@supplyFrames
-                    if (!frame.canObserve(definition.region)) return@supplyFrames
+                    if (!isEnabled()) return@supplyFrames
+                    val layout = frame.geometry?.layout
+                    val assigned = if (layout == null) definition else
+                        layout.customCrop(definition.id) ?: return@supplyFrames
+                    val region = assigned.region
+                    if (!assigned.enabled || !frame.canObserve(region)) return@supplyFrames
                     if (frame.capturedAtMonotonicTimeNanos - lastCaptureNanos < CAPTURE_INTERVAL_NANOS) {
                         return@supplyFrames
                     }
                     val resolved = BattleCropResolver.resolve(
-                        cropName = "Custom:${definition.id}:${definition.name}",
-                        region = definition.region,
+                        cropName = "Custom:${assigned.id}:${assigned.name}",
+                        region = region,
                         frame = frame,
                         minimumSize = 8
                     ) ?: return@supplyFrames

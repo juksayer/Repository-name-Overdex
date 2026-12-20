@@ -309,8 +309,10 @@ class CalibrationManager(context: Context) {
             .commit()
     }
 
-    fun load(): BattleCalibration {
-        MatchCalibrationProfileStore(appContext).activeProfile()?.let { return it.battleCalibration }
+    fun load(): BattleCalibration =
+        MatchCalibrationProfileStore(appContext).activeProfile()?.battleCalibration ?: loadPreferences()
+
+    internal fun loadPreferences(): BattleCalibration {
         val enemyWidth = prefs.getFloat(ENEMY_W, 0f)
         val enemyRegion = if (enemyWidth > 0f) {
             AnchorRegion(

@@ -66,7 +66,8 @@ internal class LivePlayerControlTextWitness(
     private var activeMatch: Match? = null
     private val source get() = SourceId(observerId.id)
     private data class Sample(val crop: ResolvedBattleCrop, val wall: Long, val at: Long,
-        val displayWidth: Int?, val displayHeight: Int?, val singleCentered: Boolean)
+        val displayWidth: Int?, val displayHeight: Int?, val singleCentered: Boolean,
+        val controlRegion: com.example.overdex.model.AnchorRegion)
 
     override fun start(match: Match) {
         if (scope != null) return
@@ -107,7 +108,8 @@ internal class LivePlayerControlTextWitness(
                         diagnostics?.recordReaderWork("$readerKey.captured")
                         lastAt = at
                         if (channel.trySend(Sample(resolved, frame.capturedAtWallTimeMillis, at,
-                                frame.displayWidth, frame.displayHeight, singleCentered)).isFailure) resolved.bitmap.recycle()
+                                frame.displayWidth, frame.displayHeight, singleCentered,
+                                frame.calibrationOr(calibration).trainerChargeMoveControlsRegion)).isFailure) resolved.bitmap.recycle()
                     }
                 } finally { match.custody.submitAvailability(source, false, System.currentTimeMillis()) }
             }
@@ -170,7 +172,7 @@ internal class LivePlayerControlTextWitness(
                             val height = sample.displayHeight ?: continue
                             val point = PointerCoordinateParser.parse(text, width, height)
                             val button = point?.let { PointerCoordinateParser.chargedButtonSlot(it,
-                                width, height, calibration.trainerChargeMoveControlsRegion, sample.singleCentered) }
+                                width, height, sample.controlRegion, sample.singleCentered) }
                             if (point == null || button == null) {
                                 // Sparse diagnostics show absent/released/outside-control readings.
                                 if (lastDiagnostic != Long.MIN_VALUE && sample.at - lastDiagnostic < 5_000_000_000L) continue

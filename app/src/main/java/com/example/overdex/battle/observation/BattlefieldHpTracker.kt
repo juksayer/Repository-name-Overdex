@@ -47,6 +47,7 @@ internal class LiveBattlefieldHpTracker(
     private var lastWideScanAt: Long? = null
     private var cachedAt: Long? = null
     private var cachedSize: Pair<Int, Int>? = null
+    private var cachedSource: HpCropLookback.Source? = null
     private var cached = HpBarFrameDiagnostics(emptyMap(), emptyMap())
     private var recoveryEpoch = 0L
     private var recoveryInFlight = false
@@ -91,12 +92,10 @@ internal class LiveBattlefieldHpTracker(
     }
 
     /** Capture-space territory for the receiving side; no pixels or cached measurement. */
-    fun hpTerritory(side: ActivePokemonSide, width: Int, height: Int): BattleCropBounds? {
+    fun hpTerritory(side: ActivePokemonSide, frame: CapturedVisualFrame): BattleCropBounds? {
         val contract = if (side == ActivePokemonSide.PLAYER) BattleCropContracts.playerHpEvidence
             else BattleCropContracts.opponentHpEvidence
-        return contract.resolveRect(calibration, width, height)?.let {
-            BattleCropBounds(it.left, it.top, it.right, it.bottom)
-        }
+        return contract.bounds(calibration, frame)
     }
 
     @Synchronized fun reset(side: ActivePokemonSide) {
@@ -147,7 +146,7 @@ internal class LiveBattlefieldHpTracker(
             at = frame.capturedAtMonotonicTimeNanos,
             resolveRegions = {
                 ActivePokemonSide.entries.mapNotNull { side ->
-                    hpTerritory(side, bitmap.width, bitmap.height)?.let {
+                    hpTerritory(side, frame)?.let {
                         side to returnTerritory(side, it, bitmap.height, frame.capturedAtMonotonicTimeNanos)
                     }
                 }.toMap()
@@ -155,6 +154,7 @@ internal class LiveBattlefieldHpTracker(
             scan = { scanFrame(frame, it, timing) },
             canObserve = { observable(frame, it) },
             timing = timing,
+            source = frame.geometry?.source,
             deferRecovery = deferRecovery,
         )
     }
@@ -276,13 +276,14 @@ internal class LiveBattlefieldHpTracker(
         scan: (BattleCropBounds) -> List<ActiveHpBarMeasurement>,
         canObserve: (ActiveHpBarMeasurement) -> Boolean,
         timing: HpBarLocatorTimingProbe,
+        source: HpCropLookback.Source? = null,
         deferRecovery: ((RecoveryRequest) -> Unit)? = null,
     ): HpBarFrameDiagnostics {
         val size = width to height
         if (latestFrameAt?.let { at < it } == true) {
             return HpBarFrameDiagnostics.unavailable(HpBarLocatorOutcome.OUT_OF_ORDER_FRAME)
         }
-        if (cachedSize != null && cachedSize != size) {
+        if (cachedSize != null && (cachedSize != size || cachedSource != source)) {
             ActivePokemonSide.entries.forEach(tracker::reset)
             cachedAt = null
             invalidateRecovery()
@@ -349,6 +350,7 @@ internal class LiveBattlefieldHpTracker(
             }, candidates = rawCandidates)
             cachedAt = at
             cachedSize = size
+            cachedSource = source
         } else {
             // Cached geometry/outcomes are shared, but cached work timings must
             // never be reported as a second search or assignment pass.

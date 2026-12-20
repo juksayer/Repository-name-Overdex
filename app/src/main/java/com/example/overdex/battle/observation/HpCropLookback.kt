@@ -8,7 +8,8 @@ import java.nio.ByteOrder
 /** Short-lived, capture-space HP evidence. Normal strips and impact use separate budgets. */
 internal class HpCropLookback(val impactRegion: AnchorRegion,
     private val prioritizeImpact: (Long) -> Boolean = { false }, val enabled: () -> Boolean) {
-    data class Source(val stream: Long, val attempt: Long, val width: Int, val height: Int)
+    data class Source(val stream: Long, val attempt: Long, val width: Int, val height: Int,
+        val matchId: String? = null, val displayWidth: Int? = null, val displayHeight: Int? = null)
 
     class Crop internal constructor(val source: Source, val bounds: BattleCropBounds,
         val at: Long, val wallTime: Long, internal val epoch: Long, private val rgba: IntArray) {
@@ -50,7 +51,10 @@ internal class HpCropLookback(val impactRegion: AnchorRegion,
     @Synchronized fun counts() = Counts(copied, expired, capacityEvictions, rejected)
 
     @Synchronized fun seed(side: ActivePokemonSide, width: Int, height: Int, at: Long,
-                           anchor: ActiveHpBarMeasurement, territory: BattleCropBounds?) {
+                           anchor: ActiveHpBarMeasurement, territory: BattleCropBounds?,
+                           capturedSource: Source? = null) {
+        // A late locator must never teach the new stream an old tracking window.
+        if (capturedSource != null && capturedSource != source) return
         if (at <= (targets[side]?.at ?: Long.MIN_VALUE)) return
         TrackedTerminalHpBarMeasurer.searchBounds(width, height, anchor, territory)?.let {
             targets[side] = NormalTarget(it, width, height, at)

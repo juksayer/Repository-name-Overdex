@@ -42,6 +42,8 @@ import com.example.overdex.battle.observation.DroidballService
 import com.example.overdex.battle.observation.DroidballRuntimeState
 import com.example.overdex.battle.observation.DroidballSignal
 import com.example.overdex.battle.observation.DroidballSession
+import com.example.overdex.battle.observation.BattleCalibrationSnapshot
+import com.example.overdex.battle.observation.LiveBattleLandmarkReport
 import com.example.overdex.battle.observation.DeviceMotionPulseWitness
 import com.example.overdex.battle.observation.DecisiveBattleCrySpeciesWitness
 import com.example.overdex.battle.observation.DroidballMatchLedger
@@ -95,7 +97,6 @@ import com.example.overdex.battle.observation.MatchOutcomeCaptureGate
 import com.example.overdex.battle.observation.PokemonGoTypeIconMatcher
 import com.example.overdex.battle.observation.PersistedActivePokemonTypeWitness
 import com.example.overdex.battle.observation.TeamSelectCalibration
-import com.example.overdex.battle.observation.TeamSelectCalibrationStore
 import com.example.overdex.battle.observation.TeamSelectCropContracts
 import com.example.overdex.battle.observation.TeamSelectSnapshotCaptureWitness
 import com.example.overdex.battle.observation.PersistedTeamSelectPartyWitness
@@ -677,7 +678,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                 com.example.overdex.battle.observation.MatchProcessingDiagnostics() else null,
         )
         nicknameQuestions.value = emptyList()
-        val session = DroidballSession(match)
+        // Install one detached layout before a still-running capture service can see this match.
+        val layout = BattleCalibrationSnapshot.load(getApplication())
+        val session = DroidballSession(match, layout)
         DroidballOverlayPresentation.clearOpponentSpecies()
         DroidballOverlayPresentation.showNavigationIdle()
         // A battle HUD is evidence before GO and remains evidence afterward. GO
@@ -787,10 +790,15 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         observationDispatcher = ObservationDispatcher()
         
         // Load calibration and register production observers
-        val input = DroidballObservationInput()
-        val calibrationManager = CalibrationManager(getApplication())
-        val calibration = calibrationManager.load()
-        val customCrops = com.example.overdex.data.CustomBattleCropManager.from(getApplication()).load()
+        val input = DroidballObservationInput(match)
+        if (com.example.overdex.BuildConfig.DEBUG) {
+            val diagnostics = java.io.File(getApplication<Application>().filesDir, "diagnostics")
+            if (java.io.File(diagnostics, "enable-battle-landmarks").isFile) {
+                observationDispatcher.register(LiveBattleLandmarkReport(input, diagnostics, battleEvidenceLive))
+            }
+        }
+        val calibration = layout.battle
+        val customCrops = layout.custom
         val audioArtifactStore = FileAudioArtifactStore(getApplication<Application>().filesDir)
         observationDispatcher.register(FinalHitRecording(input, calibration, cropArtifactStore, audioArtifactStore) {
             battleEvidenceLive() && session.phase.value ==
@@ -828,9 +836,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             BattleWitnessContracts.playerShieldsCapture.crop.cropName,
             BattleWitnessContracts.opponentShieldsCapture.crop.cropName
         )
-        match.playerSwitchBadgeLookback = com.example.overdex.battle.observation.PlayerSwitchBadgeLookback(
-            calibration.playerPokeBallsRegion, cropArtifactStore
-        )
+        match.playerSwitchBadgeLookback = com.example.overdex.battle.observation.PlayerSwitchBadgeLookback(cropArtifactStore)
         match.enableOpponentBallLookback(calibration.opponentPokeBallsRegion, cropArtifactStore)
         val teamResourceSnapshotGate = TeamResourceSnapshotGate(
             cropNames = teamResourceCrops,
@@ -925,10 +931,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         }
         
         Log.d("DEPLOY", "2 Registering observers")
-        val teamSelectCalibration = TeamSelectCalibrationStore(getApplication()).load()
         observationDispatcher.register(TeamSelectSnapshotCaptureWitness(
             input = input,
-            calibration = teamSelectCalibration,
+            calibration = layout.teamSelect,
             contracts = listOf(
                 TeamSelectCropContracts.leagueBadge,
                 // Publish the decisive label before optional/clipped text and
@@ -1073,13 +1078,12 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             val side = if (contract == BattleWitnessContracts.playerActiveTypeIconsCapture)
                 com.example.overdex.battle.custody.ActivePokemonSide.PLAYER else com.example.overdex.battle.custody.ActivePokemonSide.OPPONENT
             observationDispatcher.register(CropCaptureWitness(
-                input, calibration, contract, cropArtifactStore, {
-                    battleEvidenceLive() && !com.example.overdex.battle.observation.PointerStripOcclusion.covers(
-                        contract.crop.region.regionIn(calibration), calibration.pointerCoordinatesRegion,
-                        pointerStripVisible()
-                    )
-                },
+                input, calibration, contract, cropArtifactStore, battleEvidenceLive,
                 ObserverId(contract.witnessId, ObserverSource.SCREEN_CAPTURE), name,
+                visibleIn = { assigned ->
+                    !com.example.overdex.battle.observation.PointerStripOcclusion.covers(
+                        contract.crop.region.regionIn(assigned), assigned.pointerCoordinatesRegion, pointerStripVisible())
+                },
                 captureDispatcher = auxiliaryCaptureDispatcher,
                 acceptsFrame = { activeTypeSampling.accepts(side, it) },
                 onCaptured = { _, _, at -> activeTypeSampling.captured(side, at) }
@@ -1222,7 +1226,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         observationDispatcher.register(FirstLiveCombatRouter(session))
         val battlefieldHpTracker = com.example.overdex.battle.observation.LiveBattlefieldHpTracker(calibration)
         val opponentHandSampling = com.example.overdex.battle.observation.QteTypeIconSampling(
-            savedRegion = { calibrationManager.load().opponentTrainerHandRegion },
+            savedRegion = { session.calibration.battle.opponentTrainerHandRegion },
             followsQte = false, sampleLimit = 100, settleNanos = 150_000_000L,
             observerId = ObserverId("OPPONENT_HAND_SAMPLE_GATE", ObserverSource.SCREEN_CAPTURE),
             name = "Opponent Hand Sample Gate",
@@ -1412,11 +1416,11 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             name = "QTE Progress Text",
             cropContract = com.example.overdex.battle.observation.BattleCropContracts.qteProgressText))
         val qteSampling = com.example.overdex.battle.observation.QteTypeIconSampling(
-            savedRegion = { calibrationManager.load().qteTypeIconsRegion },
+            savedRegion = { session.calibration.battle.qteTypeIconsRegion },
             followsQte = false,
         )
         observationDispatcher.register(com.example.overdex.battle.observation.QteGlyphWitness(
-            input, calibrationManager::load, cropArtifactStore,
+            input, { calibration }, cropArtifactStore,
         ))
         DroidballService.qteTypeIconSampling.value = qteSampling
         observationDispatcher.register(qteSampling)
@@ -1424,9 +1428,6 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             BattleWitnessContracts.qteTypeIconsCapture, cropArtifactStore,
             isEnabled = qteSampling::isEnabled,
             acceptsFrame = qteSampling::acceptsFrame,
-            calibrationProvider = {
-                calibration.copy(qteTypeIconsRegion = qteSampling.region ?: calibration.qteTypeIconsRegion)
-            },
             captureIntervalNanos = com.example.overdex.battle.observation.QteTypeIconSampling.CAPTURE_INTERVAL_NANOS,
             captureDispatcher = auxiliaryCaptureDispatcher,
             observerId = ObserverId("QTE_TYPE_ICONS_CAPTURE", ObserverSource.SCREEN_CAPTURE),
@@ -1441,9 +1442,6 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             BattleWitnessContracts.opponentTrainerHandCapture, cropArtifactStore,
             isEnabled = opponentHandSampling::isEnabled,
             acceptsFrame = opponentHandSampling::acceptsFrame,
-            calibrationProvider = {
-                calibration.copy(opponentTrainerHandRegion = opponentHandSampling.region ?: calibration.opponentTrainerHandRegion)
-            },
             captureIntervalNanos = 100_000_000L,
             captureDispatcher = auxiliaryCaptureDispatcher,
             observerId = ObserverId("OPPONENT_TRAINER_HAND_CAPTURE", ObserverSource.SCREEN_CAPTURE),

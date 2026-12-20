@@ -21,6 +21,23 @@ only when its code, checks, and recorded-battle evidence are linked here.
 - A **fresh valid reading** belongs to the correct side and Match, has its
   original frame time, and comes from a visible native game badge. A hidden,
   covered, missing, unreadable, or retained Overdex badge is not a zero reading.
+- **Source-frame calibration** follows the image from acquisition through
+  publication and delayed reading. If multiple readers inspect the same crop
+  on that image, they use the same coordinates and native badge check. A
+  later edit or a later badge sighting cannot relocate earlier evidence.
+  A buffered image without a published bitmap can reuse a previously verified
+  opponent row from the same Match, attempt, stream and viewport. It still
+  needs its own readable pixels to contribute a count.
+  [Frame assignment](../../app/src/main/java/com/example/overdex/battle/observation/BattleFrameGeometry.kt)
+  · [Buffer checks](../../app/src/test/java/com/example/overdex/battle/observation/BattleFrameGeometryTest.kt)
+  · [Recorded badge checks](../../app/src/androidTest/java/com/example/overdex/battle/observation/BattleFrameGeometryDeviceTest.kt)
+- **Landmark reports** compare visible shapes with the layout assigned to that source
+  frame. If a shape extends outside a box, record the discrepancy for review. Leave
+  the crop, profile, reader recovery and battle evidence unchanged. If the anchor
+  is missing, masked, ambiguous or unsupported, leave its coordinates unknown.
+  An icon row cannot supply a count through this diagnostic. A bar's horizontal
+  position alone cannot establish its owner or an impact.
+  [Recording checks](../verification/2026-12-19-battle-landmarks.md)
 - **Result** (win/loss/tie/unknown), **ending reason** (all knocked out,
   concession, timeout, unknown), and **capture stopped** are separate facts.
   Stopping observation does not establish that the battle ended.

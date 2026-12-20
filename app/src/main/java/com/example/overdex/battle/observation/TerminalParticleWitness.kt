@@ -97,7 +97,7 @@ internal class TerminalParticleWitness(
         }
         val crop = if (assignment.side == ActivePokemonSide.PLAYER) BattleCropContracts.playerTerminalVisual
             else BattleCropContracts.opponentTerminalVisual
-        val currentCalibration = calibrationProvider()
+        val currentCalibration = frame.geometry?.layout?.battle ?: calibrationProvider()
         val region = crop.region.regionIn(currentCalibration)
         val rect = BattleCropResolver.resolveRect(region, frame.bitmap.width, frame.bitmap.height,
             crop.minimumSize, crop.areaInRegion)

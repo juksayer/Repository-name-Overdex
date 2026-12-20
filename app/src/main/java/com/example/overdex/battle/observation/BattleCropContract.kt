@@ -71,18 +71,27 @@ object BattleCropResolver {
         sourceHeight: Int,
         minimumSize: Int = 1,
         area: CropAreaInRegion = CropAreaInRegion()
-    ): Rect? {
+    ): Rect? = resolveBounds(region, sourceWidth, sourceHeight, minimumSize, area)?.asRect()
+
+    /** Same rounding on acquired RGBA rows, published bitmaps and buffered evidence. */
+    fun resolveBounds(
+        region: AnchorRegion,
+        sourceWidth: Int,
+        sourceHeight: Int,
+        minimumSize: Int = 1,
+        area: CropAreaInRegion = CropAreaInRegion()
+    ): BattleCropBounds? {
         if (sourceWidth <= 0 || sourceHeight <= 0 || region.x < 0f || region.y < 0f ||
             region.width <= 0f || region.height <= 0f || region.x + region.width > 1.000001f || region.y + region.height > 1.000001f) return null
         val left = region.x + region.width * area.x
         val top = region.y + region.height * area.y
         val right = left + region.width * area.width
         val bottom = top + region.height * area.height
-        val rect = Rect(
+        val rect = BattleCropBounds(
             floor(left * sourceWidth).toInt(), floor(top * sourceHeight).toInt(),
             (right * sourceWidth).roundToInt(), (bottom * sourceHeight).roundToInt()
         )
-        return rect.takeIf { it.width() >= minimumSize && it.height() >= minimumSize }
+        return rect.takeIf { it.right - it.left >= minimumSize && it.bottom - it.top >= minimumSize }
     }
 
     fun resolve(
@@ -93,17 +102,19 @@ object BattleCropResolver {
         area: CropAreaInRegion = CropAreaInRegion(),
         statusBarBottomPx: Int = 0,
     ): ResolvedBattleCrop? {
-        val rect = resolveRect(region, source.width, source.height, minimumSize, area) ?: return null
+        val rect = resolveBounds(region, source.width, source.height, minimumSize, area) ?: return null
+        val width = rect.right - rect.left
+        val height = rect.bottom - rect.top
         return try {
             ResolvedBattleCrop(
                 BattleCropProvenance(
                     cropName,
                     source.width,
                     source.height,
-                    BattleCropBounds(rect.left, rect.top, rect.right, rect.bottom),
-                    (statusBarBottomPx - rect.top).coerceIn(0, rect.height()),
+                    rect,
+                    (statusBarBottomPx - rect.top).coerceIn(0, height),
                 ),
-                Bitmap.createBitmap(source, rect.left, rect.top, rect.width(), rect.height())
+                Bitmap.createBitmap(source, rect.left, rect.top, width, height)
             )
         }
         catch (_: IllegalArgumentException) { null }

@@ -1,6 +1,5 @@
 package com.example.overdex.battle.observation
 
-import android.graphics.Bitmap
 import com.example.overdex.data.BattleCalibration
 import com.example.overdex.battle.timeline.observer.ObserverId
 import com.example.overdex.battle.timeline.observer.ObservationSource as ObserverSource
@@ -10,7 +9,6 @@ import com.example.overdex.model.observation.ObservationInput
 import com.example.overdex.model.observation.ObservationSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -37,11 +35,13 @@ class SpeciesObserver(
         scope = newScope
 
         newScope.launch {
-            input.supply { bitmap ->
+            input.supplyFrames { frame ->
                 match.incrementFrameCount()
 
-                if (calibration.isCalibrated()) {
-                    val cropped = cropEnemyName(bitmap)
+                val assigned = frame.calibrationOr(calibration)
+                if (assigned.isCalibrated()) {
+                    val cropped = BattleCropResolver.resolve("SpeciesName", assigned.enemyNameRegion,
+                        frame, minimumSize = 32)?.bitmap
                     if (cropped != null) {
                         val recognitionResult = SpeciesNameRecognizer.recognize(cropped)
                         
@@ -71,25 +71,4 @@ class SpeciesObserver(
         scope = null
     }
 
-    private fun cropEnemyName(bitmap: Bitmap): Bitmap? {
-        val region = calibration.enemyNameRegion
-        val width = bitmap.width
-        val height = bitmap.height
-
-        val left = (region.x * width).toInt().coerceIn(0, width - 1)
-        val top = (region.y * height).toInt().coerceIn(0, height - 1)
-        val w = (region.width * width).toInt().coerceAtMost(width - left)
-        val h = (region.height * height).toInt().coerceAtMost(height - top)
-
-        if (w < 32 || h < 32) {
-            android.util.Log.w("SpeciesObserver", "Crop dimensions too small for ML Kit: ${w}x${h}")
-            return null
-        }
-
-        return try {
-            Bitmap.createBitmap(bitmap, left, top, w, h)
-        } catch (e: Exception) {
-            null
-        }
-    }
 }

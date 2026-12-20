@@ -1,6 +1,6 @@
 package com.example.overdex.battle.observation
 
-import android.graphics.Bitmap
+import com.example.overdex.model.observation.CapturedVisualFrame
 import android.util.Log
 import com.example.overdex.BuildConfig
 import com.example.overdex.battle.custody.CountdownGlyphWitnessed
@@ -74,8 +74,9 @@ class CountdownObserver(
 
                     match.custody.submitInputAvailability(sourceId, true, timestamp)
 
-                    Log.d("COUNTDOWN", "Calibration: ${calibration.isCalibrated()}")
-                    if (!calibration.isCalibrated()) {
+                    val assigned = frame.calibrationOr(calibration)
+                    Log.d("COUNTDOWN", "Calibration: ${assigned.isCalibrated()}")
+                    if (!assigned.isCalibrated()) {
                         Log.d("COUNTDOWN_TIMING", "seq=$receiptSequence | intervalMs=$intervalMs | Attempt prevented: not calibrated")
                     } else {
                         val resolvedCountdown = BattleCropContracts.countdownGlyph.resolve(calibration, frame)
@@ -127,7 +128,7 @@ class CountdownObserver(
                                 if (BuildConfig.DEBUG && !burstTriggered && 
                                     value?.contains("VS", ignoreCase = true) == true) {
                                     burstTriggered = true
-                                    triggerDiagnosticBurst(currentSessionId, bitmap, match, sourceId)
+                                    triggerDiagnosticBurst(currentSessionId, frame, match, sourceId)
                                 }
                             } finally {
                                 cropped.recycle()
@@ -146,17 +147,14 @@ class CountdownObserver(
     }
 
     @OptIn(FlowPreview::class)
-    private fun triggerDiagnosticBurst(sessionId: String, triggerBitmap: Bitmap, match: Match, sourceId: SourceId) {
+    private fun triggerDiagnosticBurst(sessionId: String, trigger: CapturedVisualFrame, match: Match, sourceId: SourceId) {
         val observerScope = scope ?: return
         
-        val sourceWidth = triggerBitmap.width
-        val sourceHeight = triggerBitmap.height
-        val triggerCropRect = BattleCropContracts.countdownGlyph.resolveRect(
-            calibration, sourceWidth, sourceHeight
-        ) ?: return
-        val trainerInactiveCropRect = BattleCropContracts.trainerInactiveTimerOverlayClearance.resolveRect(
-            calibration, sourceWidth, sourceHeight
-        ) ?: return
+        val sourceWidth = trigger.bitmap.width
+        val sourceHeight = trigger.bitmap.height
+        val triggerCropRect = BattleCropContracts.countdownGlyph.bounds(calibration, trigger)?.asRect() ?: return
+        val trainerInactiveCropRect = BattleCropContracts.trainerInactiveTimerOverlayClearance
+            .bounds(calibration, trigger)?.asRect() ?: return
 
         Log.d("COUNTDOWN_BURST", "Trainer Inactive Pokémon crop rect: $trainerInactiveCropRect")
 
@@ -183,6 +181,7 @@ class CountdownObserver(
                     // Sample at the transient-witness cadence rather than 10 fps.
                     .sample(33.milliseconds)
                     .collect { frame ->
+                        if (!frame.belongsTo(match)) return@collect
                         val bitmap = frame.bitmap
                         val resolvedCountdown = BattleCropContracts.countdownGlyph.resolve(calibration, frame)
 
@@ -236,7 +235,7 @@ class CountdownObserver(
                         }
 
                         val resolvedTrainerInactive = BattleCropContracts.trainerInactiveTimerOverlayClearance
-                            .resolveRect(calibration, bitmap.width, bitmap.height)
+                            .bounds(calibration, frame)?.asRect()
 
                         val clearanceResult = if (BuildConfig.DEBUG && resolvedTrainerInactive != null) {
                             TrainerInactivePokemonTimerOverlayProbe.inspectAndLog(
@@ -273,7 +272,7 @@ class CountdownObserver(
                         }
 
                         val countdownRect = BattleCropContracts.countdownGlyph
-                            .resolveRect(calibration, bitmap.width, bitmap.height)
+                            .bounds(calibration, frame)?.asRect()
                         if (countdownRect != null && resolvedTrainerInactive != null) {
                             CountdownBurstRecorder.record(
                                 sessionId = sessionId,

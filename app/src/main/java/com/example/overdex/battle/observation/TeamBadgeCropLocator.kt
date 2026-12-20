@@ -14,22 +14,40 @@ import kotlin.math.abs
  */
 internal object TeamBadgeCropLocator {
     fun locate(region: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion =
-        verifiedRegion(region, calibration, frame) ?: region.regionIn(calibration)
+        when (region) {
+            BattleRegionId.PLAYER_SPECIES_NAME, BattleRegionId.OPPONENT_SPECIES_NAME ->
+                nameRow(region, frame.calibrationOr(calibration), frame)
+            else -> verifiedRegion(region, calibration, frame)
+                ?: frame.geometry?.assigned(region) ?: region.regionIn(calibration)
+        }
+
+    private fun nameRow(id: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion {
+        fun locateName() = SpeciesBadgeTextLocator.locate(frame.bitmap, id.regionIn(calibration),
+            listOfNotNull(frame.overlayRegion, frame.retainedBadgeRegion), frame.statusBarBottomPx)
+        return frame.geometry?.badgeRegion(id, ::locateName) ?: locateName()
+    }
 
     internal fun verifiedRegion(
         region: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame,
     ): AnchorRegion? {
-        val assigned = region.regionIn(calibration)
-        val name = when (region) {
+        val nameId = when (region) {
             BattleRegionId.PLAYER_TEAM_INFO, BattleRegionId.PLAYER_POKE_BALLS, BattleRegionId.PLAYER_SHIELDS ->
-                calibration.playerSpeciesNameRegion
+                BattleRegionId.PLAYER_SPECIES_NAME
             BattleRegionId.OPPONENT_TEAM_INFO, BattleRegionId.OPPONENT_POKE_BALLS, BattleRegionId.OPPONENT_SHIELDS ->
-                calibration.opponentSpeciesNameRegion
+                BattleRegionId.OPPONENT_SPECIES_NAME
             else -> return null
         }
+        val geometry = frame.geometry ?: return verify(region, nameId, calibration, frame)
+        return geometry.badgeRegion(region) { verify(region, nameId, geometry.layout.battle, frame) }
+    }
+
+    private fun verify(
+        region: BattleRegionId, nameId: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame,
+    ): AnchorRegion? {
+        val assigned = region.regionIn(calibration)
         if (frame.canObserve(assigned) && containsExpectedShape(region, assigned, frame)) return assigned
-        val located = SpeciesBadgeTextLocator.locate(frame.bitmap, name,
-            listOfNotNull(frame.overlayRegion, frame.retainedBadgeRegion), frame.statusBarBottomPx)
+        val name = nameId.regionIn(calibration)
+        val located = nameRow(nameId, calibration, frame)
         val offset = located.y - name.y
         if (abs(offset) * frame.bitmap.height < 1f ||
             !SpeciesCaptureVisibility.canRead(located, frame.overlayRegion) || !frame.canObserve(located)) return null
@@ -42,7 +60,8 @@ internal object TeamBadgeCropLocator {
     fun nativeBadgeAtName(
         frame: CapturedVisualFrame, side: ActivePokemonSide, calibration: BattleCalibration, name: AnchorRegion,
     ): Boolean {
-        val badge = if (side == ActivePokemonSide.PLAYER) calibration.playerTeamInfoRegion else calibration.opponentTeamInfoRegion
+        val active = frame.calibrationOr(calibration)
+        val badge = if (side == ActivePokemonSide.PLAYER) active.playerTeamInfoRegion else active.opponentTeamInfoRegion
         val nameCenterX = name.x + name.width / 2f
         if (nameCenterX !in badge.x..(badge.x + badge.width)) return false
         val area = badge.copy(y = name.y - name.height * .25f, height = name.height * 2.25f)

@@ -129,7 +129,7 @@ internal class LiveOverlaySpeciesPipeline(
             // freshest strip while the prior sample is being preserved.
             pipelineScope.launch(Dispatchers.Default) {
                 input.supplyFrames { frame ->
-                    val calibratedRegion = cropContract.crop.region.regionIn(calibration)
+                    val calibratedRegion = cropContract.crop.region.regionIn(frame.calibrationOr(calibration))
                     val allowed = captureAllowed()
                     val verification = match.speciesChecks.needsNativeBadge(side)
                     if (reservedAt.get() != Long.MIN_VALUE) return@supplyFrames
@@ -155,11 +155,8 @@ internal class LiveOverlaySpeciesPipeline(
                     // A system-inset change can leave the saved strip inside our
                     // HUD while the native name is clear just above it. Recover
                     // the actual row first, excluding every presentation window.
-                    val searchRegion = if (scheduled) SpeciesBadgeTextLocator.locate(
-                        frame.bitmap, calibratedRegion,
-                        listOfNotNull(frame.overlayRegion, frame.retainedBadgeRegion),
-                        statusBarBottomPx = frame.statusBarBottomPx,
-                    ) else calibratedRegion
+                    val searchRegion = if (scheduled) cropContract.crop.measuredRegion(calibration, frame)
+                        else calibratedRegion
                     val enabled = scheduled && SpeciesCaptureVisibility.canRead(searchRegion, frame.overlayRegion) &&
                         frame.canObserve(searchRegion)
                     if (captureOperating != enabled) {

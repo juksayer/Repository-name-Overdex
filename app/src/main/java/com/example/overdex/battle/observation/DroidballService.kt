@@ -366,8 +366,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         ((fieldViewModel.fieldTeamEditor.draft.value != null && !DroidballOverlayPresentation.setupHidden.value) ||
             now < fieldEditorResumeAtNanos)
     private var overlayView: FrameLayout? = null
-    private val badgeCalibration by lazy { com.example.overdex.CalibrationManager(this).load() }
-    private val teamSelectMenuCalibration by lazy { TeamSelectCalibrationStore(this).load() }
+    // Registration and shell-only presentation have no battle capture session.
+    private val overlayFallback by lazy { com.example.overdex.CalibrationManager(this).load() }
+    private val badgeCalibration get() = fieldViewModel.droidballSession.value?.calibration?.battle ?: overlayFallback
     private val teamSelectMenuDeparture = TeamSelectMenuDepartureMonitor()
     @Volatile private var visibleStatusBarHeightPx = 0
     @Volatile private var capturedOverlayRegion: AnchorRegion? = null
@@ -680,6 +681,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         ?: return@capture
                     val acquiredSequence = ++acquiredFrameSequence
                     val receivedAtNanos = System.nanoTime()
+                    val captureSession = if (registrationMode) null else fieldViewModel.droidballSession.value
+                    val hpMatch = captureSession?.match
+                    val attempt = hpMatch?.observationAttemptStartedAtNanos
+                    val layout = captureSession?.calibration
                     lastNativeAcquisitionNanos = receivedAtNanos
                     // Do not allocate a full source bitmap while the service is alive
                     // but the session has no observing consumers (for example during
@@ -691,8 +696,6 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         return@capture
                     }
                     val publishFrame = LiveCaptureSamplingPolicy.shouldPublish(lastPublishedFrameNanos, receivedAtNanos)
-                    val captureSession = if (registrationMode) null else fieldViewModel.droidballSession.value
-                    val hpMatch = captureSession?.match
                     val hpLookback = hpMatch?.hpCropLookback?.takeIf { it.enabled() }
                     val switchBadge = hpMatch?.playerSwitchBadgeLookback?.takeIf {
                         captureSession.battleSurfaceEstablished.value && !captureSession.hasCompletedMatch &&
@@ -717,31 +720,38 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     // feed before doing the optional crop copies.
                     val hpRows = if (hpLookback != null || switchBadge != null || opponentBalls != null)
                         HpRgbaRows(buffer, rowStride, pixelStride) else null
-                    val hpSource = hpMatch?.let {
-                        HpCropLookback.Source(streamId, it.observationAttemptStartedAtNanos, imgWidth, imgHeight)
-                    }
-                    fun retainOwnedCrops(wallTime: Long, hud: AnchorRegion?, statusBarBottom: Int) {
-                        if (hpRows == null || hpSource == null || visualStreamId != streamId ||
-                            fieldViewModel.droidballSession.value !== captureSession ||
-                            hpMatch.observationAttemptStartedAtNanos != hpSource.attempt ||
+                    val frameHudRegion = capturedOverlayRegion
+                    val statusBarBottom = capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight)
+                    val hpSource = if (attempt != null)
+                        HpCropLookback.Source(streamId, attempt, imgWidth, imgHeight, hpMatch.matchId, width, height)
+                    else null
+                    val geometry = if (layout != null && hpSource != null) BattleFrameGeometry(
+                        layout, hpSource, acquiredSequence, receivedAtNanos,
+                        qteTypeIconSampling.value?.draftAt(receivedAtNanos),
+                        opponentHandSampling.value?.draftAt(receivedAtNanos),
+                        previousNativeBallRow = if (publishFrame) null else opponentBalls?.alignedBounds(hpSource, receivedAtNanos),
+                    ) else null
+                    fun sameCapture() = visualStreamId == streamId && (registrationMode ||
+                        (fieldViewModel.droidballSession.value === captureSession &&
+                            (geometry == null || hpMatch != null &&
+                                geometry.belongsTo(hpMatch.matchId, hpMatch.observationAttemptStartedAtNanos))))
+                    fun retainOwnedCrops(wallTime: Long, published: CapturedVisualFrame?) {
+                        if (hpRows == null || geometry == null || hpMatch == null || !sameCapture() ||
                             !captureVisibility.permits(receivedAtNanos) || fieldEditorBlocksCapture(receivedAtNanos)) return
                         if (switchBadge != null && hpMatch.playerSwitchBadgeLookback === switchBadge &&
                             captureSession?.hasCompletedMatch == false)
-                            switchBadge.offer(hpSource, receivedAtNanos, wallTime, statusBarBottom, hud, hpRows::copy)
+                            switchBadge.offer(geometry, published, wallTime, statusBarBottom, frameHudRegion, hpRows::copy)
                         if (hpLookback != null && hpMatch.hpCropLookback === hpLookback && hpLookback.enabled()) {
-                            val impact = BattleCropResolver.resolveRect(hpLookback.impactRegion, imgWidth, imgHeight)?.let {
-                                BattleCropBounds(it.left, it.top, it.right, it.bottom)
-                            }
-                            hpLookback.offer(hpSource, receivedAtNanos, wallTime, impact, statusBarBottom, hud, null, hpRows::copy)
+                            hpLookback.offer(geometry.source, receivedAtNanos, wallTime,
+                                geometry.bounds(BattleCropContracts.chargedImpactHp),
+                                statusBarBottom, frameHudRegion, null, hpRows::copy)
                         }
                         if (opponentBalls != null && hpMatch.opponentBallLookback === opponentBalls &&
                             captureSession?.hasCompletedMatch == false)
-                            opponentBalls.offer(hpSource, receivedAtNanos, wallTime, statusBarBottom, hud,
-                                hpRows::copy, acquiredSequence)
+                            opponentBalls.offer(geometry, published, wallTime, statusBarBottom, frameHudRegion, hpRows::copy)
                     }
                     if (!publishFrame) {
-                        retainOwnedCrops(System.currentTimeMillis(), capturedOverlayRegion,
-                            capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight))
+                        retainOwnedCrops(System.currentTimeMillis(), null)
                         return@capture
                     }
                     
@@ -768,7 +778,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     }
 
                     // The activity can become visible while the pixels are copied.
-                    if (visualStreamId != streamId || !captureVisibility.permits(receivedAtNanos) ||
+                    if (!sameCapture() || !captureVisibility.permits(receivedAtNanos) ||
                         fieldEditorBlocksCapture(receivedAtNanos)) {
                         bitmap.recycle()
                         return@capture
@@ -782,40 +792,33 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     // VS/countdown or corroborated battle witnesses must establish
                     // the surface first. Overworld colors cannot open the HUD,
                     // even after a manual HUD request.
-                    val badgeSession = if (registrationMode) null else fieldViewModel.droidballSession.value
+                    val badgeSession = captureSession
                     val battleSurfaceEstablished = badgeSession?.battleSurfaceEstablished?.value == true &&
                         !badgeSession.hasCompletedMatch
-                    val frameHudRegion = capturedOverlayRegion
-                    if (badgeSession != null && !badgeSession.hasCompletedMatch &&
+                    if (badgeSession != null && geometry != null && !badgeSession.hasCompletedMatch &&
                         !DroidballOverlayPresentation.battleBadgeSeen.value &&
                         (badgeSession.canObserveTeamSelect ||
                             (DroidballOverlayPresentation.panelAllowed.value && DroidballOverlayPresentation.expanded.value)) &&
                         DroidballOverlayPresentation.mode.value !in setOf(DroidballOverlayMode.RESULT, DroidballOverlayMode.CALIBRATING)) {
-                        val menuScope = TeamSelectMenuScope(badgeSession.match.matchId,
-                            badgeSession.match.observationAttemptStartedAtNanos)
+                        val menuScope = TeamSelectMenuScope(badgeSession.match.matchId, geometry.source.attempt)
                         if (teamSelectMenuDeparture.shouldSample(menuScope, receivedAtNanos) &&
                             teamSelectMenuDeparture.observe(receivedAtNanos,
-                                TeamSelectMenuSurfaceProbe.visible(bitmap, teamSelectMenuCalibration, frameHudRegion))) {
+                                TeamSelectMenuSurfaceProbe.visible(bitmap, geometry.layout.teamSelect, frameHudRegion))) {
                             // Observe even before accepted Team Select reveals the menu:
                             // delayed OCR must not reveal it after the party has departed.
                             // This fresh geometry check does not wait for countdown OCR.
                             DroidballOverlayPresentation.dismissTeamSelectForBattle()
                         }
                     }
-                    val statusBarBottom = capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight)
                     val nativeFrame = CapturedVisualFrame(bitmap, capturedAtWallTimeMillis, receivedAtNanos,
+                        displayWidth = width, displayHeight = height, geometry = geometry,
                         statusBarBottomPx = statusBarBottom,
                         overlayRegion = frameHudRegion)
-                    val playerBadgeRegion = if (!battleSurfaceEstablished) badgeCalibration.playerTeamInfoRegion else
-                        TeamBadgeCropLocator.locate(BattleRegionId.PLAYER_TEAM_INFO, badgeCalibration, nativeFrame)
-                    val opponentBadgeRegion = if (!battleSurfaceEstablished)
-                        badgeCalibration.opponentTeamInfoRegion else
-                        TeamBadgeCropLocator.locate(BattleRegionId.OPPONENT_TEAM_INFO, badgeCalibration, nativeFrame)
-                    val playerBadgePresent = battleSurfaceEstablished &&
-                        TeamBadgeCropLocator.nativeBadgePresent(nativeFrame, playerBadgeRegion)
-                    val opponentBadgePresent = battleSurfaceEstablished &&
-                        TeamBadgeCropLocator.nativeBadgePresent(nativeFrame, opponentBadgeRegion)
-                    if (visualStreamId != streamId) {
+                    fun badgePresent(id: BattleRegionId) = battleSurfaceEstablished && geometry != null &&
+                        TeamBadgeCropLocator.verifiedRegion(id, geometry.layout.battle, nativeFrame) != null
+                    val playerBadgePresent = badgePresent(BattleRegionId.PLAYER_TEAM_INFO)
+                    val opponentBadgePresent = badgePresent(BattleRegionId.OPPONENT_TEAM_INFO)
+                    if (!sameCapture()) {
                         bitmap.recycle()
                         return@capture
                     }
@@ -853,32 +856,19 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     // Source receipt precedes conversion and badge work. Stamp actual
                     // feed publication separately so diagnostics can measure that cost.
                     val emitSucceeded = visualPublications.publish(streamId, System.nanoTime()) { publication ->
-                        _frames.tryEmit(CapturedVisualFrame(
-                            bitmap = bitmap,
-                            capturedAtWallTimeMillis = capturedAtWallTimeMillis,
-                            capturedAtMonotonicTimeNanos = capturedAtMonotonicTimeNanos,
-                            displayWidth = width,
-                            displayHeight = height,
-                            overlayRegion = frameHudRegion,
-                            publication = publication,
-                            statusBarBottomPx = statusBarBottom,
-                        ))
+                        _frames.tryEmit(nativeFrame.copy(publication = publication))
                     }
-                    if (opponentBadgePresent && opponentBalls != null && hpSource != null &&
-                        visualStreamId == streamId &&
-                        fieldViewModel.droidballSession.value === captureSession &&
-                        hpMatch.observationAttemptStartedAtNanos == hpSource.attempt &&
-                        captureSession.hasCompletedMatch == false &&
-                        hpMatch.opponentBallLookback === opponentBalls) {
-                        opponentBalls.refreshGeometry(hpSource, receivedAtNanos) {
+                    if (opponentBadgePresent && opponentBalls != null && geometry != null && sameCapture() &&
+                        captureSession?.hasCompletedMatch == false &&
+                        hpMatch?.opponentBallLookback === opponentBalls) {
+                        opponentBalls.refreshGeometry(geometry.source, receivedAtNanos) {
                             val contract = BattleCropContracts.opponentPokeBalls
-                            TeamBadgeCropLocator.verifiedRegion(contract.region, badgeCalibration, nativeFrame)
-                                ?.let { BattleCropResolver.resolveRect(it, imgWidth, imgHeight,
+                            TeamBadgeCropLocator.verifiedRegion(contract.region, geometry.layout.battle, nativeFrame)
+                                ?.let { BattleCropResolver.resolveBounds(it, imgWidth, imgHeight,
                                     contract.minimumSize, contract.areaInRegion) }
-                                ?.let { BattleCropBounds(it.left, it.top, it.right, it.bottom) }
                         }
                     }
-                    retainOwnedCrops(capturedAtWallTimeMillis, frameHudRegion, statusBarBottom)
+                    retainOwnedCrops(capturedAtWallTimeMillis, nativeFrame)
                     if (emitSucceeded) {
                         successEmitCount++
                     } else {
@@ -1365,6 +1355,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun openQteCalibration() {
         if (registrationMode || qteCalibrationWindow != null) return
+        val session = fieldViewModel.droidballSession.value
         val bounds = displayBounds()
         val calibration = com.example.overdex.CalibrationManager(this)
         val saved = calibration.load()
@@ -1381,7 +1372,11 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 val updated = drafts.entries.fold(calibration.load()) { profile, (crop, draft) ->
                     profile.withQteGlyphRegion(crop, draft)
                 }
-                calibration.save(updated)
+                calibration.save(updated).also { success ->
+                    if (success && fieldViewModel.droidballSession.value === session) {
+                        session?.liveCalibrationSaved { withLiveEdits(glyphRegions = updated.qteGlyphRegions) }
+                    }
+                }
             },
             onClosed = { qteCalibrationWindow = null },
             sampleRegion = { qteTypeIconSampling.value?.sample(it) == true },
@@ -1408,6 +1403,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun openOpponentHandCalibration() {
         if (registrationMode || opponentHandCalibrationWindow != null) return
+        val session = fieldViewModel.droidballSession.value
         qteCalibrationWindow?.close()
         if (DroidballOverlayPresentation.expanded.value) DroidballOverlayPresentation.toggleExpanded()
         val bounds = displayBounds()
@@ -1416,7 +1412,12 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             this, windowManager, this, this, this, serviceScope,
             bounds.width(), bounds.height(), calibration.load().opponentTrainerHandRegion,
             saveRegion = { region ->
-                calibration.save(calibration.load().copy(opponentTrainerHandRegion = region))
+                val updated = calibration.load().copy(opponentTrainerHandRegion = region)
+                calibration.save(updated).also { success ->
+                    if (success && fieldViewModel.droidballSession.value === session) {
+                        session?.liveCalibrationSaved { withLiveEdits(handRegion = region) }
+                    }
+                }
             },
             onClosed = { opponentHandCalibrationWindow = null },
             sampleRegion = { opponentHandSampling.value?.sample(it) == true },

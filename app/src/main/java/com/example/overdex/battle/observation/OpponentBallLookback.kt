@@ -1,6 +1,7 @@
 package com.example.overdex.battle.observation
 
 import com.example.overdex.model.AnchorRegion
+import com.example.overdex.model.observation.CapturedVisualFrame
 
 /** Match-local native opponent ball readings on the capture path. */
 internal class OpponentBallLookback(
@@ -39,7 +40,7 @@ internal class OpponentBallLookback(
     private var check: Check? = null
     private var cuesThrough = Long.MIN_VALUE
     private var baseline: Baseline? = null
-    private data class Geometry(val source: HpCropLookback.Source, val bounds: BattleCropBounds?)
+    private data class Geometry(val source: HpCropLookback.Source, val bounds: BattleCropBounds?, val at: Long)
     private var geometry: Geometry? = null
     private var nextGeometryCheckAt = Long.MIN_VALUE
 
@@ -54,7 +55,7 @@ internal class OpponentBallLookback(
                 source.stream < maxOf(this.source?.stream ?: Long.MIN_VALUE, geometry?.source?.stream ?: Long.MIN_VALUE))
                 return
             if (geometry?.source != source) {
-                geometry = Geometry(source, null)
+                geometry = Geometry(source, null, at)
                 nextGeometryCheckAt = Long.MIN_VALUE
             }
             if (at < nextGeometryCheckAt) return
@@ -63,7 +64,21 @@ internal class OpponentBallLookback(
         }
         val verified = locate() ?: return
         synchronized(this) {
-            if (geometry === probe) geometry = Geometry(source, verified)
+            if (geometry === probe) geometry = Geometry(source, verified, at)
+        }
+    }
+
+    /** Freeze the previous alignment at receipt for images without a published bitmap. */
+    @Synchronized fun alignedBounds(source: HpCropLookback.Source, at: Long): BattleCropBounds? =
+        geometry?.takeIf { it.source == source && it.at <= at }?.bounds
+
+    fun offer(
+        geometry: BattleFrameGeometry, published: CapturedVisualFrame?, wallTime: Long,
+        statusBarBottom: Int, overlay: AnchorRegion?, copy: (BattleCropBounds) -> IntArray?,
+    ) {
+        sample(geometry.source, geometry.capturedAtNanos, wallTime, statusBarBottom, overlay, copy,
+            geometry.acquiredSequence) {
+            geometry.bounds(BattleCropContracts.opponentPokeBalls, published)
         }
     }
 
@@ -77,8 +92,7 @@ internal class OpponentBallLookback(
         acquiredFrameSequence: Long? = null,
     ) = sampleWithGeometry(source, at, wallTime, statusBarBottom, overlay, copy, acquiredFrameSequence) {
         val contract = BattleCropContracts.opponentPokeBalls
-        BattleCropResolver.resolveRect(region, source.width, source.height, contract.minimumSize, contract.areaInRegion)
-            ?.let { BattleCropBounds(it.left, it.top, it.right, it.bottom) }
+        BattleCropResolver.resolveBounds(region, source.width, source.height, contract.minimumSize, contract.areaInRegion)
     }
 
     internal fun sampleWithGeometry(
@@ -91,7 +105,7 @@ internal class OpponentBallLookback(
         acquiredFrameSequence: Long? = null,
         assignedBounds: () -> BattleCropBounds?,
     ) = sample(source, at, wallTime, statusBarBottom, overlay, copy, acquiredFrameSequence) {
-        synchronized(this) { geometry?.takeIf { it.source == source }?.bounds } ?: assignedBounds()
+        alignedBounds(source, at) ?: assignedBounds()
     }
 
     internal fun sample(

@@ -7,6 +7,8 @@ import com.example.overdex.model.observation.SessionSource
 import com.example.overdex.model.observation.VisualFramePublication
 
 import com.example.overdex.battle.observation.DroidballService
+import com.example.overdex.battle.observation.Match
+import com.example.overdex.battle.observation.belongsTo
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.yield
@@ -15,7 +17,7 @@ import kotlinx.coroutines.yield
  * A streaming implementation of [ObservationInput] representing a live capture
  * session via the Droidball service.
  */
-class DroidballObservationInput : ObservationInput {
+class DroidballObservationInput(private val match: Match? = null) : ObservationInput {
     override val source: SessionSource = SessionSource.LIVE_CAPTURE
     override val supportsIndependentFrameCollectors: Boolean = true
 
@@ -26,13 +28,14 @@ class DroidballObservationInput : ObservationInput {
      * Supplies frames from the live Droidball capture stream.
      */
     override suspend fun supply(onVisualData: suspend (Bitmap) -> Unit) {
-        DroidballService.frames.collectLiveSamples { frame ->
-            onVisualData(frame.bitmap)
-        }
+        supplyFrames { frame -> onVisualData(frame.bitmap) }
     }
 
     override suspend fun supplyFrames(onFrame: suspend (CapturedVisualFrame) -> Unit) {
-        DroidballService.frames.collectLiveSamples(onFrame)
+        DroidballService.frames.collectLiveSamples { frame ->
+            // The service can outlive an attempt or match and replay its last publication.
+            if (match == null || frame.belongsTo(match)) onFrame(frame)
+        }
     }
 }
 

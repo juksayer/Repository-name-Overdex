@@ -20,7 +20,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** The user-initiated Droidball assistance session surrounding a possible battle. */
-class DroidballSession(val match: Match) {
+class DroidballSession internal constructor(val match: Match, initialCalibration: BattleCalibrationSnapshot) {
+    constructor(match: Match) : this(match, BattleCalibrationSnapshot(
+        com.example.overdex.data.BattleCalibration(), TeamSelectCalibration.measured1080x2400, emptyList()))
+
+    @Volatile internal var calibration = initialCalibration
+        private set
+
+    @Synchronized internal fun liveCalibrationSaved(edit: BattleCalibrationSnapshot.() -> BattleCalibrationSnapshot) {
+        calibration = calibration.edit()
+    }
+
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val _phase = MutableStateFlow(DroidballSessionPhase.NAVIGATION_IDLE)
     val phase = _phase.asStateFlow()

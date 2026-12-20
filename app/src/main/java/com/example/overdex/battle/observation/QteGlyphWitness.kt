@@ -73,7 +73,10 @@ internal class QteGlyphWitness(
                     val at = frame.capturedAtMonotonicTimeNanos
                     val window = gate.permit(at, frame.publication?.streamId, frame.publication?.sequenceNumber) ?: return@supplyFrames
                     try {
-                        if (window !== previousWindow) {
+                        val layout = frame.geometry?.layout
+                        if (layout != null) {
+                            regions = layout.glyphs
+                        } else if (window !== previousWindow) {
                             val current = calibration()
                             regions = QteGlyphCrop.entries.associateWith(current::qteGlyphRegion)
                             previousWindow = window

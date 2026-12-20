@@ -57,6 +57,7 @@ class CropCaptureWitness(
     private val onAnnouncementPixels: ((ResolvedBattleCrop, Long, OcrBox?) -> Unit)? = null,
     /** On selected native frames, a changed adjacent strip goes to the existing count reader. */
     private val opponentBallBaseline: ((ResolvedBattleCrop, Long) -> Int?)? = null,
+    private val visibleIn: (BattleCalibration) -> Boolean = { true },
 ) : Observer {
     private var scope: CoroutineScope? = null
     private var activeMatch: Match? = null
@@ -78,7 +79,8 @@ class CropCaptureWitness(
                             lastEnabled = enabled
                         }
                     }
-                    if (!isEnabled()) {
+                    val assigned = frame.geometry?.layout?.battle
+                    if (!isEnabled() || !visibleIn(assigned ?: calibration)) {
                         reportAvailability(false)
                         return@supplyFrames
                     }
@@ -92,7 +94,7 @@ class CropCaptureWitness(
                     if (tracksMoves && !match.movePublicationBarrier.beginCapture()) return@supplyFrames
                     var finished = false
                     try {
-                        val activeCalibration = calibrationProvider()
+                        val activeCalibration = assigned ?: calibrationProvider()
                         val primary = resolve(contract, activeCalibration, frame, ::reportAvailability)
                         val companion = companionCrop?.let { resolve(it, activeCalibration, frame) }
                         try {
@@ -148,10 +150,10 @@ class CropCaptureWitness(
         reportAvailability: (Boolean) -> Unit = {},
     ): ResolvedBattleCrop? {
         val crop = contract.crop
-        val region = TeamBadgeCropLocator.locate(crop.region, calibration, frame)
-        val rect = BattleCropResolver.resolveRect(region, frame.bitmap.width, frame.bitmap.height,
+        val region = crop.measuredRegion(calibration, frame)
+        val bounds = BattleCropResolver.resolveBounds(region, frame.bitmap.width, frame.bitmap.height,
             crop.minimumSize, crop.areaInRegion)
-        val readable = rect != null && frame.canObserve(BattleCropBounds(rect.left, rect.top, rect.right, rect.bottom))
+        val readable = bounds != null && frame.canObserve(bounds)
         reportAvailability(readable)
         return if (readable) BattleCropResolver.resolve(crop.cropName, region, frame,
             crop.minimumSize, crop.areaInRegion) else null

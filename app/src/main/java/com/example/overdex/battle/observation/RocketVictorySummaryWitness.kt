@@ -107,8 +107,9 @@ internal object RocketVictorySummary {
     fun candidateCrop(calibration: BattleCalibration, frame: CapturedVisualFrame): ResolvedBattleCrop? {
         val contract = BattleCropContracts.rocketVictorySummary
         val bitmap = frame.bitmap
-        val rect = contract.resolveRect(calibration, bitmap.width, bitmap.height) ?: return null
-        if (!frame.canObserve(BattleCropBounds(rect.left, rect.top, rect.right, rect.bottom))) return null
+        val bounds = contract.bounds(calibration, frame) ?: return null
+        if (!frame.canObserve(bounds)) return null
+        val rect = bounds.asRect()
         // Sample the light card before allocating a crop or scheduling OCR.
         var light = 0
         for (row in 1..3) for (column in 1..5) {

@@ -113,8 +113,7 @@ internal class LiveHpEffectivenessTextWitness(
                         if (barSample.sourceWidth != frame.bitmap.width || barSample.sourceHeight != frame.bitmap.height) return@supplyFrames
                         BattleCropBounds(0, 0, frame.bitmap.width, frame.bitmap.height)
                     } else {
-                        val rect = crop.resolveRect(calibration, frame.bitmap.width, frame.bitmap.height) ?: return@supplyFrames
-                        BattleCropBounds(rect.left, rect.top, rect.right, rect.bottom)
+                        crop.bounds(calibration, frame) ?: return@supplyFrames
                     }
                     val resolved = HpEffectivenessTextCropper.crop(
                         sourceFrame = frame.bitmap,

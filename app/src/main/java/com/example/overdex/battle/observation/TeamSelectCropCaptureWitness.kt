@@ -53,8 +53,9 @@ class TeamSelectSnapshotCaptureWitness(
                             frame.capturedAtMonotonicTimeNanos - lastCaptureNanos < CAPTURE_INTERVAL_NANOS)
                     ) return@supplyFrames
 
+                    val assigned = frame.geometry?.layout?.teamSelect ?: calibration
                     val resolved = contracts.mapNotNull { contract ->
-                        BattleCropResolver.resolve(contract.cropName, contract.region(calibration), frame, contract.minimumSize)?.let {
+                        BattleCropResolver.resolve(contract.cropName, contract.region(assigned), frame, contract.minimumSize)?.let {
                             if (frame.canObserve(it.provenance.bounds)) contract to it
                             else { it.bitmap.recycle(); null }
                         }

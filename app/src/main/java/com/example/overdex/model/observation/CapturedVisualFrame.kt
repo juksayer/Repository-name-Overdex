@@ -1,6 +1,7 @@
 package com.example.overdex.model.observation
 
 import android.graphics.Bitmap
+import com.example.overdex.battle.observation.BattleFrameGeometry
 
 /**
  * One visual frame and its source receipt times. The bitmap remains transient;
@@ -22,4 +23,16 @@ data class CapturedVisualFrame(
     val publication: VisualFramePublication? = null,
     /** Visible Android status-bar bottom in this captured bitmap, before cropping. */
     val statusBarBottomPx: Int = 0,
-)
+    /** Fixed at acquisition, before capture-side probes and any asynchronous readers. */
+    val geometry: BattleFrameGeometry? = null,
+) {
+    init {
+        if (geometry != null) {
+            val source = geometry.source
+            require(geometry.capturedAtNanos == capturedAtMonotonicTimeNanos &&
+                source.width == bitmap.width && source.height == bitmap.height &&
+                source.displayWidth == displayWidth && source.displayHeight == displayHeight &&
+                (publication == null || publication.streamId == source.stream))
+        }
+    }
+}

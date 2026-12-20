@@ -111,8 +111,10 @@ class TeamSelectCalibrationStore(context: Context) {
             .commit()
     }
 
-    fun load(): TeamSelectCalibration {
-        MatchCalibrationProfileStore(appContext).activeProfile()?.let { return it.teamSelectCalibration }
+    fun load(): TeamSelectCalibration =
+        MatchCalibrationProfileStore(appContext).activeProfile()?.teamSelectCalibration ?: loadPreferences()
+
+    internal fun loadPreferences(): TeamSelectCalibration {
         val defaults = TeamSelectCalibration.measured1080x2400
         fun region(name: String, fallback: AnchorRegion): AnchorRegion {
             val width = prefs.getFloat("${name}_w", fallback.width)

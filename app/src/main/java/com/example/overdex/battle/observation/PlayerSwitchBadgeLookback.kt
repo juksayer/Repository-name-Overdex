@@ -7,6 +7,7 @@ import com.example.overdex.battle.artifact.CropArtifactStore
 import com.example.overdex.battle.custody.CropCaptured
 import com.example.overdex.battle.custody.SourceId
 import com.example.overdex.model.AnchorRegion
+import com.example.overdex.model.observation.CapturedVisualFrame
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -14,7 +15,7 @@ import kotlinx.coroutines.withContext
  * Own just the native player resource strip before OCR or shared-frame delivery.
  * Nothing is published from this ring until a source-timed handoff owns a window.
  */
-internal class PlayerSwitchBadgeLookback(val region: AnchorRegion, private val store: CropArtifactStore) {
+internal class PlayerSwitchBadgeLookback(private val store: CropArtifactStore) {
     internal data class Frame(val at: Long, val wallTime: Long, val provenance: BattleCropProvenance, val argb: IntArray) {
         val bytes get() = argb.size * Int.SIZE_BYTES
     }
@@ -80,20 +81,21 @@ internal class PlayerSwitchBadgeLookback(val region: AnchorRegion, private val s
 
     internal val buffer = Buffer()
 
-    fun offer(source: HpCropLookback.Source, at: Long, wallTime: Long, statusBarBottom: Int,
+    fun offer(geometry: BattleFrameGeometry, published: CapturedVisualFrame?, wallTime: Long, statusBarBottom: Int,
               overlay: AnchorRegion?, copy: (BattleCropBounds) -> IntArray?) {
+        val source = geometry.source
+        val at = geometry.capturedAtNanos
         if (!buffer.maySample(source, at)) return
         val contract = BattleCropContracts.playerPokeBalls
-        val rect = BattleCropResolver.resolveRect(region, source.width, source.height, contract.minimumSize,
-            contract.areaInRegion) ?: return
-        val bounds = BattleCropBounds(rect.left, rect.top, rect.right, rect.bottom)
+        val bounds = geometry.bounds(contract, published) ?: return
+        val size = (bounds.right - bounds.left).toLong() * (bounds.bottom - bounds.top)
         // Do not preserve Android chrome, rendered HUD, or a mis-sized calibration.
-        if (bounds.top < statusBarBottom || rect.width().toLong() * rect.height() * Int.SIZE_BYTES !in 1..MAX_FRAME_BYTES.toLong())
+        if (bounds.top < statusBarBottom || size * Int.SIZE_BYTES !in 1..MAX_FRAME_BYTES.toLong())
             return
         val provenance = BattleCropProvenance(contract.cropName, source.width, source.height, bounds)
         if (provenance.overlayBounds(overlay) != null) return
         val rgba = copy(bounds) ?: return
-        if (rgba.size != rect.width() * rect.height()) return
+        if (rgba.size.toLong() != size) return
         for (i in rgba.indices) rgba[i] = Integer.rotateRight(rgba[i], 8)
         buffer.add(source, Frame(at, wallTime, provenance, rgba))
     }

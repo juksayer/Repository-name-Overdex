@@ -47,6 +47,15 @@ class QteTypeIconSampling(
     private var lastCapturedAt: Long? = null
     @Volatile var region: AnchorRegion? = null
         private set
+    @Volatile private var manual = false
+
+    /** Copy an explicit draft at acquisition, never by consulting a newer window at read time. */
+    internal fun draftAt(at: Long): AnchorRegion? {
+        if (!manual) return null
+        return synchronized(this) {
+            region.takeIf { manual && accepting && at >= from && at < until && _status.value.saved < activeLimit }
+        }
+    }
     private val _status = MutableStateFlow(QteIconSamplingStatus())
     val status = _status.asStateFlow()
 
@@ -54,6 +63,7 @@ class QteTypeIconSampling(
     @Synchronized fun sample(draft: AnchorRegion): Boolean {
         if (!accepting || isEnabled()) return false
         open(now(), draft)
+        manual = true
         return true
     }
 
@@ -106,6 +116,7 @@ class QteTypeIconSampling(
     }
 
     @Synchronized internal fun beginSession() {
+        manual = false
         accepting = true
         from = Long.MIN_VALUE
         until = Long.MIN_VALUE
@@ -118,6 +129,7 @@ class QteTypeIconSampling(
     }
 
     @Synchronized internal fun endSession() {
+        manual = false
         expiry?.cancel()
         accepting = false
         until = Long.MIN_VALUE
@@ -130,6 +142,7 @@ class QteTypeIconSampling(
         until = at + duration
         activeLimit = limit; activeCadence = cadence; lastCapturedAt = null
         region = area
+        manual = false
         _status.value = QteIconSamplingStatus(sampling = true)
         expiry?.cancel()
         expiry = scope?.launch {

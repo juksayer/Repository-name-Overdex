@@ -122,7 +122,7 @@ internal class LiveActiveHpBarWitness(
     private val playerFrameHub: LiveActiveHpBarFrameHub,
     private val opponentFrameHub: LiveActiveHpBarFrameHub,
     private val onDepartureCheck: (ActivePokemonSide, Long) -> Unit = { _, _ -> },
-    private val chargedImpactHpRegion: AnchorRegion = com.example.overdex.data.BattleCalibration().chargedImpactHpRegion,
+    chargedImpactHpRegion: AnchorRegion = com.example.overdex.data.BattleCalibration().chargedImpactHpRegion,
     private val onBattlefieldReturn: (Long) -> Unit = {},
     private val onPlayerGradeVisualHint: (Long) -> Unit = {},
     private val onReceivingPromptVisualHint: (Long) -> Unit = {},
@@ -374,8 +374,12 @@ internal class LiveActiveHpBarWitness(
         return sample
     }
 
-    private fun lookbackSource(match: Match, frame: CapturedVisualFrame) = frame.publication?.let {
-        HpCropLookback.Source(it.streamId, match.observationAttemptStartedAtNanos, frame.bitmap.width, frame.bitmap.height)
+    private fun lookbackSource(match: Match, frame: CapturedVisualFrame): HpCropLookback.Source? {
+        val geometry = frame.geometry
+        if (geometry != null) return geometry.source.takeIf { frame.belongsTo(match) }
+        return frame.publication?.let {
+            HpCropLookback.Source(it.streamId, match.observationAttemptStartedAtNanos, frame.bitmap.width, frame.bitmap.height)
+        }
     }
 
     private fun checkCompleteFrame(match: Match, frame: CapturedVisualFrame, previousAt: Long) {
@@ -451,11 +455,12 @@ internal class LiveActiveHpBarWitness(
         }
         val cpuStarted = hpLocatorThreadCpuTimeNanos()
         val started = System.nanoTime()
-        val territory = BattleCropResolver.resolveRect(chargedImpactHpRegion, frame.bitmap.width, frame.bitmap.height)
-            ?.let { BattleCropBounds(it.left, it.top, it.right, it.bottom) }
+        val geometry = frame.geometry
+        val territory = if (geometry != null) geometry.bounds(BattleCropContracts.chargedImpactHp)
+            else BattleCropResolver.resolveBounds(hpLookback.impactRegion, frame.bitmap.width, frame.bitmap.height)
         val sharedTerritory = ChargedImpactHpBarMeasurer.sharedTerritory(
             frame.bitmap.width, frame.bitmap.height, territory,
-            tracker.hpTerritory(request.side, frame.bitmap.width, frame.bitmap.height))
+            tracker.hpTerritory(request.side, frame))
         val search = sharedTerritory?.let {
             ChargedImpactHpBarMeasurer.searchBounds(frame.bitmap.width, frame.bitmap.height, request.reference, it)
         }
@@ -910,7 +915,7 @@ internal class LiveActiveHpBarWitness(
                     val width = frame.bitmap.width
                     val height = frame.bitmap.height
                     hpLookback.seed(side, width, height, frame.capturedAtMonotonicTimeNanos, complete.anchor(),
-                        tracker.hpTerritory(side, width, height))
+                        tracker.hpTerritory(side, frame), frame.geometry?.source)
                 }
                 terminalWatch.seed(side, measurement, frame.bitmap.width, frame.bitmap.height,
                     frame.capturedAtMonotonicTimeNanos)

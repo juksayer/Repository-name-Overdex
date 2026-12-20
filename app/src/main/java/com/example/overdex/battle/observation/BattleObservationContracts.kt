@@ -23,6 +23,7 @@ import com.example.overdex.battle.custody.PlayerBenchHpMeasured
 import com.example.overdex.battle.custody.PlayerInactiveSpeciesSpriteFingerprintMeasured
 import com.example.overdex.data.BattleCalibration
 import com.example.overdex.model.AnchorRegion
+import com.example.overdex.model.observation.CapturedVisualFrame
 import kotlin.reflect.KClass
 
 /** Geographic territories in the published battle frame. */
@@ -126,17 +127,27 @@ data class BattleCropContract(
     val minimumSize: Int = 1,
     val areaInRegion: CropAreaInRegion = CropAreaInRegion()
 ) {
-    /** Retained badge pixels belong to our presentation, not a live game observation. */
-    fun resolve(calibration: BattleCalibration, frame: com.example.overdex.model.observation.CapturedVisualFrame): ResolvedBattleCrop? {
-        val located = TeamBadgeCropLocator.locate(region, calibration, frame)
+    internal fun measuredRegion(calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion =
+        measurementArea(TeamBadgeCropLocator.locate(region, calibration, frame))
+
+    internal fun measurementArea(located: AnchorRegion): AnchorRegion {
         // Ready buttons grow and push their names down. Retain a bounded lower
         // margin in the reading, with its actual geometry in crop provenance.
         // Saved coordinates and the calibration preview are never rewritten.
-        val measuredRegion = if (region == BattleRegionId.PLAYER_CHARGE_MOVE_NAME_LEFT ||
+        return if (region == BattleRegionId.PLAYER_CHARGE_MOVE_NAME_LEFT ||
             region == BattleRegionId.PLAYER_CHARGE_MOVE_NAME_RIGHT ||
             region == BattleRegionId.PLAYER_CHARGE_MOVE_NAME_CENTER) {
             located.copy(height = minOf(1f - located.y, located.height + minOf(located.height, 65f / 2400f)))
         } else located
+    }
+
+    internal fun bounds(calibration: BattleCalibration, frame: CapturedVisualFrame): BattleCropBounds? =
+        BattleCropResolver.resolveBounds(measuredRegion(calibration, frame), frame.bitmap.width, frame.bitmap.height,
+            minimumSize, areaInRegion)
+
+    /** Retained badge pixels belong to our presentation, not a live game observation. */
+    fun resolve(calibration: BattleCalibration, frame: CapturedVisualFrame): ResolvedBattleCrop? {
+        val measuredRegion = measuredRegion(calibration, frame)
         if (!frame.canObserve(measuredRegion)) return null
         return BattleCropResolver.resolve(cropName, measuredRegion, frame, minimumSize, areaInRegion)
     }

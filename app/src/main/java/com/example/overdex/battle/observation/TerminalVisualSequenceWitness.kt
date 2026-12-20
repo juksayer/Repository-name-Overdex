@@ -123,7 +123,7 @@ class TerminalVisualSequenceWitness(
                 if (generation != epoch || activeMatch !== match) { outcome = "STOPPED"; return }
             }
             val crop = contract.crop
-            val region = crop.region.regionIn(calibrationProvider())
+            val region = crop.measuredRegion(frame.geometry?.layout?.battle ?: calibrationProvider(), frame)
             val rect = BattleCropResolver.resolveRect(region, frame.bitmap.width, frame.bitmap.height,
                 crop.minimumSize, crop.areaInRegion)
             val readable = rect != null && frame.canObserve(BattleCropBounds(rect.left, rect.top, rect.right, rect.bottom)) &&
