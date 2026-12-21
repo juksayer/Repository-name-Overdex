@@ -1,5 +1,6 @@
 package com.example.overdex.battle.observation
 
+import android.os.Process
 import android.util.Log
 import com.example.overdex.battle.artifact.FileCropArtifactStore
 import com.example.overdex.battle.custody.ActivePokemonSide
@@ -11,8 +12,35 @@ import com.example.overdex.battle.timeline.observer.ObservationSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+
+// The icon fit is CPU-heavy. Lower priority only on this reader's own thread, never
+// on a pooled coroutine worker used for HP, audio or OCR. The indexed flow is the
+// backlog: one consumer, one verified bitmap at a time, no job per captured frame.
+internal fun opponentIconDispatcher() = Executors.newSingleThreadExecutor { task ->
+    Thread({
+        Process.setThreadPriority(Process.THREAD_PRIORITY_LOWEST)
+        task.run()
+    }, "OpponentTypeIcons")
+}.asCoroutineDispatcher()
+
+// The Pixel overlap trial put the other readers' p95 below 90 ms. Give work from
+// the same frame that head start before opening the PNG. No thread or bitmap is
+// held during the pause. The icon burst is already bounded at three captures.
+internal suspend fun deferOpponentIconFit() = delay(90L)
+
+// The PNG is durable at acceptance. Consume its indexed receipt exactly once, even
+// when the serial publisher is behind. The player's existing schedule is unaffected.
+internal fun Match.opponentTypeCrops() =
+    custody.acceptedCrops(BattleCropContracts.opponentActiveTypeIcons.cropName)
+        .filter { it.sourceId.id == BattleWitnessContracts.opponentActiveTypeIconsCapture.witnessId }
+        .map(::acceptedLiveEvidenceArticle)
 
 /** Reads one side's active Pokémon GO type badges only from verified crop artifacts. */
 class PersistedActivePokemonTypeWitness(
@@ -28,13 +56,19 @@ class PersistedActivePokemonTypeWitness(
     override fun start(match: Match) {
         if (scope != null) return
         val sourceId = SourceId(observerId.id)
-        scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { witnessScope ->
+        val worker = if (side == ActivePokemonSide.OPPONENT) opponentIconDispatcher() else null
+        scope = CoroutineScope((worker ?: Dispatchers.Default) + SupervisorJob()).also { witnessScope ->
             witnessScope.launch {
-                match.articles.collect { article ->
+                val inputs = if (side == ActivePokemonSide.OPPONENT) match.opponentTypeCrops() else match.articles
+                inputs.collect { article ->
                     val captured = article.payload as? CropCaptured ?: return@collect
                     if (captured.cropProvenance.cropName != crop.cropName) return@collect
                     val capturedAt = article.monotonicTimeNanos ?: return@collect
                     if (!needsReading(capturedAt)) return@collect
+                    if (side == ActivePokemonSide.OPPONENT) {
+                        deferOpponentIconFit()
+                        if (!match.claimOpponentIcon(article) || !needsReading(capturedAt)) return@collect
+                    }
                     val bitmap = artifactStore.loadVerifiedPng(captured.artifact, captured.cropProvenance) ?: return@collect
                     try {
                         if (!needsReading(capturedAt)) return@collect
@@ -53,14 +87,15 @@ class PersistedActivePokemonTypeWitness(
                                 emptyList()
                             }
                         val reading = ActiveTypeIconReading.from(matches) ?: return@collect
-                        match.custody.submitTestimony(
+                        val accepted = match.custody.submitTestimony(
                             sourceId, ActivePokemonTypesWitnessed(side, reading.types, reading.similarity),
                             article.perceivedAt, reading.similarity, listOf(article.id.value),
                             capturedAt
                         )
+                        if (side == ActivePokemonSide.OPPONENT) match.previewOpponentTypes(article, accepted)
                     } finally { bitmap.recycle() }
                 }
-            }
+            }.invokeOnCompletion { worker?.close() }
         }
     }
 

@@ -15,9 +15,10 @@ internal object ReplayImpactFinish {
 
     suspend fun read(archive: MatchArchive, directory: File, moves: Map<String, List<Move>>,
                      audio: ReplayAudioRecovery, openArchive: () -> InputStream?,
-                     readAsset: (String) -> ByteArray, cache: ReplayReviewCache? = null): ReplayImpactEvidence? {
+                     readAsset: (String) -> ByteArray, cache: ReplayReviewCache? = null,
+                     opponentFormAt: (Long, Int) -> String? = { _, _ -> null }): ReplayImpactEvidence? {
         val frame = ArchivedImpactFrameRecognizer.recognize(archive, directory, moves.values.flatten(), openArchive)
-            ?: return ReplaySoundMatchedBanner.read(archive, directory, moves, audio, openArchive, readAsset, cache)
+            ?: return ReplaySoundMatchedBanner.read(archive, directory, moves, audio, openArchive, readAsset, cache, opponentFormAt)
         val opponent = archive.articles.filter { it.matchId == archive.matchId && it.monotonicTimeNanos?.let { t -> t <= frame.at } == true &&
             (it.payload as? ArchivedActivePokemonSpeciesWitnessed)?.side == "OPPONENT" }
             .maxByOrNull { it.monotonicTimeNanos!! }?.payload as? ArchivedActivePokemonSpeciesWitnessed
@@ -26,7 +27,7 @@ internal object ReplayImpactFinish {
         val sounds = if (opponent?.speciesId != null && (audio.unavailableReferences.isNotEmpty() || audio.referenceCandidateNames.isEmpty())) {
             val equipped = frame.actor.chargedMoveNames + frame.actor.fastMoveName
             val playerMoves = moves[frame.actor.speciesName].orEmpty().filter { it.name in equipped }
-            val opponentMoves = moves[opponent.speciesName].orEmpty()
+            val opponentMoves = moves[opponentFormAt(frame.at, opponent.speciesId) ?: opponent.speciesName].orEmpty()
             val candidates = playerMoves + opponentMoves
             if (playerMoves.map { it.name }.toSet() != equipped.toSet() || opponentMoves.isEmpty()) audio else ArchivedEndingAudioRecognizer.recognize(archive, candidates,
                 setOf(frame.actor.speciesId, opponent.speciesId), openArchive,

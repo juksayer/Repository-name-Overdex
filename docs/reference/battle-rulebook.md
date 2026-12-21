@@ -825,6 +825,8 @@ frame, an exact intermediate damage trace, or an unobserved Fast Move.
 | --- | --- | --- | --- |
 | MOVE-01 | Configuration, references or accepted evidence identifies a Pokémon's Fast Move. | Retain its identity and basis to interpret separately supported uses. Use the configured card for the initial player move. Once measured timing corroborates it, keep that name through the appearance. A switch or faint requires checking the next appearance. If multiple cards match the species, use the identified slot. | Learning the move is not another attack or an energy gain. A legal move list is not proof of use. |
 | MOVE-02 | Independent impact evidence establishes a Fast Move use with appearance and phase guards satisfied. | Preserve the occurrence even if unnamed. An eligible identity learned later for the same historical appearance can support generated energy at the original use time. | The hit does not identify its move. A higher-energy tie-break is not measured fact; the replacement's move cannot label an earlier actor's use. Generated energy is not automatically exact remaining energy. |
+| MOVE-02a | The strip above the opponent’s tracked HP bar shows “Super effective” or “Not very effective” in ordinary play. Both appearances still match the source frame. | Compare the player’s eligible Fast Moves against the possible defender typings. Recheck measured cadence if several moves fit. A later charge or result can arrive before the OCR reading without invalidating the earlier frame. | Exclude charge and impact text, post-result frames and stale appearances. A blank does not mean neutral damage. The message alone adds no hit. Preserve competing move identities. |
+| MOVE-02b | More than one legal Fast Move still fits the evidence. | Keep configured and established moves first. A supported audio favorite outranks an energy guess. In completed review, two distinct, nonoverlapping comparisons aligned to separate measured HP losses can favor one name on that appearance. With no audio preference, assume the single highest energy gain only when all remaining moves share a type and duration and have distinct names. | Preserve alternatives. Equal energy leaves the choice open. A preference can label an existing event or change a forecast. It cannot create a hit, certify the move, grant measured energy or establish a KO. |
 | MOVE-03 | Complementary HP, border and independently paired audio/visual evidence describes the same occurrence in the same appearance/phase. | Count one use and retain the separate supporting Articles, in either delivery order. | Every recognition result is not a new attack. A second distinct measured loss or a hit against a replacement must not be swallowed into the first. |
 | HP-01 | A partial fill loses its classified color, but the next pixels do not visibly form depleted interior or an orange damage trail. | Leave that frame's HP unreadable. | Bright/white attack effects are not missing HP. Do not bridge the obscured portion or estimate its amount from color or move damage. |
 | HP-02 | An isolated nonzero HP reading is contradicted by three distinct, nearby, stable higher readings of the same geometry and identity, without any intervening or co-timed ownership/charge boundary. | Replay may exclude the contradicted fill and its derived damage while retaining the original Articles. | One higher reading, a distant sample, a new appearance, or a single terminal zero does not satisfy this rule. Independent attack/pulse evidence in that frame is not disproved by a wrong fill. |
@@ -1306,6 +1308,20 @@ the faint, Saved Match review can check for a later sound matching the attacker'
 supported Fast Move on the correct side. The same appearances must still own the
 exchange, and the move must meet its finishing window. Keep the faint if the sound
 cannot establish a move, with the earlier charge excluded from credit.
+
+When the last active Pokémon's departure cry already establishes a faint and
+the opposing attacker is known, check that attacker's sound even if no earlier
+use was reported for this appearance. The recipient's own Fast Move audio is
+still evidence of its actions, but cannot compete for credit for its own faint.
+If both sides could have made the same sound, leave its owner unresolved.
+Require a distinct onset before the cry within two move durations, matching
+original audio, unchanged appearances, and no conflicting charge or later
+survival. Revise the credit on the existing faint. Without a measured impact,
+the landing at the cry is inferred.
+
+A delayed charged-move announcement can release held Fast Move evidence
+from after the impact window. Keep the original times and sides of those
+hits. Leave individual ownership open during an unresolved badge check.
 
 When the fragment check cannot establish a terminal cry, the save reviewer can
 compare a complete cry in one original audio clip against the known participants.
@@ -2734,6 +2750,35 @@ opponent with no intervening conflicting identity, preserve the surviving
 replacement. The count still belongs to the outgoing opponent and does not
 supply an extra faint or an HP reading. The Dec. 5 Marowak/Melmetal check uses
 the one-ball count at GO+101.253 s.
+
+### Live HUD and Replay regional forms from the opponent’s type icons
+
+If two independent native opponent icon crops show the same pair of types
+during one established appearance, check the pair against all forms of that
+species. Use the Alolan reference only if it is the unique match by region
+and the matching variants agree on their move pools. One partial reading
+cannot select a form. A conflicting verified icon blocks the choice. Keep
+the raw name, Pokédex number and source references. The choice applies to
+that appearance’s artwork, type display and move candidates. It establishes
+neither Shadow status nor a move use. Re-evaluate after a switch.
+
+For the live HUD, wait for the opponent’s native badge and two matching
+readings from different capture times. Keep the existing three-crop limit.
+Once Custody accepts a native crop, the icon reader can verify its saved
+pixels while earlier articles await publication. Give time-sensitive readers
+first use of the frame. Two accepted readings can refine the artwork and
+move list in the same HUD slot without advancing the species or HP clock.
+When the Timeline catches up, use those same evidence IDs for the forecast
+and charge attribution. The preview creates no testimony or energy spend.
+A repeated bare badge keeps that appearance’s form.
+Check a late announcement against the appearance at the banner’s capture
+time, including when the type evidence arrives later. Count repeated banners
+for that move once. A replacement never inherits the outgoing icon evidence.
+
+In the December 20 Pixel recording, eight Ice/Fairy readings establish
+Alolan Ninetales. Two Chilling Water banners arrive in reverse capture order
+and describe one move. Corviknight’s separate Sand Attack receives the
+finishing credit at the departure cry.
 
 ### Replay last-ball return without a fresh native name
 

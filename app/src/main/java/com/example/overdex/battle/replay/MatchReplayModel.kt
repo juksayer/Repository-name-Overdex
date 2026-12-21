@@ -14,6 +14,8 @@ import com.example.overdex.battle.archive.ArchivedOutOfBattleMenuWitnessed
 import com.example.overdex.battle.archive.ArchivedForcedReplacementPromptWitnessed
 
 import com.example.overdex.battle.BattleSpeciesDisplay
+import com.example.overdex.battle.inference.FastMovePreference
+import com.example.overdex.battle.inference.FastMovePreferenceReview
 import com.example.overdex.battle.inference.LiveFinishingHitResolver
 import com.example.overdex.battle.archive.ArchivedStatChangeSoundMeasured
 import com.example.overdex.battle.archive.ArchivedStatChangeObserved
@@ -112,12 +114,13 @@ class MatchReplayModel(
     private val recoveredChargeBanners: List<ReplayRecoveredChargeBanner> = emptyList(),
     private val shieldCountReviews: List<ReplayShieldCountRejection> = emptyList(),
     private val earlyShieldedCharges: List<ReplayEarlyShieldedCharge> = emptyList(),
+    private val regionalForms: ReplayRegionalForms? = null,
 ) {
     internal fun pairedWith(evidence: PairedReplayEvidence) = MatchReplayModel(
         archive, speciesIdsByName, archivedCropIdentities, fastMoveTypesByName, fastMovesBySpeciesName,
         chargedMoveTypesByName, chargedMovesBySpeciesName, audioRecovery, impactEvidence, lastOpponentFastEvidence,
         retainedSliverEvidence, recoveredEndingAnnouncements, endingDarkCropIds, evidence.alignedIdentities, shieldPanelReadings, shieldImpactReadings, checkedVideoReview,
-        likelyConcessionContradicted, recoveredChargeBanners, shieldCountReviews, earlyShieldedCharges,
+        likelyConcessionContradicted, recoveredChargeBanners, shieldCountReviews, earlyShieldedCharges, regionalForms,
     ).also {
         it.peerChargeBanners = evidence.peerChargeBanners
         it.pairedAttackEvidence = evidence
@@ -318,13 +321,15 @@ class MatchReplayModel(
         opponentIdentityEvidence,
         battlePresentationStartNanos,
         matchStartNanos,
+        regionalForms = regionalForms,
     )
     internal val entranceWindows = baselineOpponentTrack.entranceWindows().mapNotNull { (gap, old, next) ->
         val id = next.speciesId ?: return@mapNotNull null
         val roster = configuredPlayerMembers
         if (roster.size != 3 || roster.map { it.slot }.toSet() != setOf(1, 2, 3) || roster.any { it.speciesId == id || it.speciesId == old.speciesId } ||
             playerIdentityTrack.appearances().any { it.speciesId == id || it.speciesId == old.speciesId }) return@mapNotNull null
-        val moves = fastMovesBySpeciesName.entries.firstOrNull { it.key.equals(next.speciesName, true) }
+        val reference = baselineOpponentTrack.formAt(next.atNanos)?.referenceName ?: next.speciesName
+        val moves = fastMovesBySpeciesName.entries.firstOrNull { it.key.equals(reference, true) }
             ?.value.orEmpty().map { it.name }.filterNot { name -> roster.any { it.fastMoveName.equals(name, true) } }
         ReplayEntranceWindow(gap, old, next, moves.toSet())
     }.take(6)
@@ -342,7 +347,8 @@ class MatchReplayModel(
     }
     private val opponentIdentityTrack = if (entrances.isEmpty() && archivedHpEntrances.isEmpty()) baselineOpponentTrack
     else ReplayIdentityTrack.from(replayArticles, "OPPONENT", opponentIdentityEvidence +
-        entrances.map { it.identity } + archivedHpEntrances, battlePresentationStartNanos, matchStartNanos)
+        entrances.map { it.identity } + archivedHpEntrances, battlePresentationStartNanos, matchStartNanos,
+        regionalForms = regionalForms)
     private val knockoutTrack = ReplayKnockoutTrack(replayArticles, mapOf(
         "PLAYER" to playerIdentityTrack.appearances(), "OPPONENT" to opponentIdentityTrack.appearances(),
     ), teamLossProjection.resolutionsByArticleId, hpFaintProjection.resolutionsByArticleId,
@@ -467,7 +473,7 @@ class MatchReplayModel(
     private val ordinaryFastCycles = scheduleFastMoves()
     private val exchangeArticles = actionArticles.filter { it.matchId == archive.matchId }
     private val sliverChanges = ReplaySliverExchange.changesOnBothSides(exchangeArticles, retainedSliverEvidence)
-    private fun availableFastMoves(side: String, at: Long) = combatantFor(side, at)?.speciesName
+    private fun availableFastMoves(side: String, at: Long) = combatantFor(side, at)?.referenceName
         ?.let { possibleFastMoves[normalizeSpeciesName(it)] }.orEmpty()
     private val sliverHits = ReplaySliverExchange.hits(
         exchangeArticles, sliverChanges, audioRecovery, ordinaryFastCycles, ::availableFastMoves, ::identifiedMoveFor,
@@ -1693,6 +1699,45 @@ class MatchReplayModel(
         } + pending + reviewed.map { it.effect.cycle }).sortedBy { it.impactAtNanos }
     }
 
+    private fun preferenceOwner(side: String, at: Long): FastMovePreferenceReview.Appearance? {
+        val actor = combatantFor(side, at) ?: return null
+        return FastMovePreferenceReview.Appearance(side, actor.speciesName, appearanceAt(side, at))
+    }
+
+    // Prepare hints separately from the supported cycles. A label must not become
+    // an input to damage, sounds, energy accounting or finishing associations.
+    private val fastMovePreferences by lazy {
+        val pools = fastMovePlaybackCycles.asSequence().filter { it.witness.moveName == null }
+            .flatMap { cycle -> listOf("PLAYER", "OPPONENT").mapNotNull { preferenceOwner(it, cycle.impactAtNanos) } }
+            .distinct().associateWith { availableFastMoves(it.side, it.since) }
+        val start = matchStartNanos ?: battlePresentationStartNanos
+        val end = combatEndNanos ?: recordingEndNanos
+        FastMovePreferenceReview.prepare(replayArticles, pools, ::preferenceOwner,
+            ordinary = { first, last -> first >= start && last < end &&
+                hpDisplayCuts.higher(first)?.let { it > last } != false && sameFastMoveExchange(first, last) },
+            validDamage = hpEvidence::accepts)
+    }
+
+    private fun markerWithPreference(marker: ReplayEventMarker, cycle: ReplayFastMoveCycle): ReplayEventMarker {
+        if (cycle.witness.moveName != null || cycle.witness.endsAtTerminalBoundary) return marker
+        val owner = preferenceOwner(cycle.witness.side, cycle.impactAtNanos) ?: return marker
+        val preference = fastMovePreferences[owner] ?: return marker
+        val key = normalizeSpeciesName(owner.species)
+        if (owner.side == "PLAYER" && key in configuredPlayerMovesBySpecies ||
+            identifiedFastMoves.any { it.side == owner.side && normalizeSpeciesName(it.speciesName) == key }) return marker
+        val period = ReplayFastMoveHpTiming.commonDuration(availableFastMoves(owner.side, cycle.impactAtNanos)) ?: return marker
+        if (cycle.witness.durationNanos != period) return marker
+        val audio = preference.basis == FastMovePreference.Basis.AUDIO_COMPARISON
+        val qualifier = if (audio) "audio favored" else "assumed"
+        val why = if (audio) "Separate audio clips aligned with two HP drops favor ${preference.moveName}. The name is unconfirmed."
+            else "These moves share a type and duration. ${preference.moveName} is assumed because it generates more energy."
+        val subject = if (cycle.hpDisplayStep != null) "HP step" else "Fast move"
+        return marker.copy(label = "$subject · ${preference.moveName} · $qualifier" +
+            (if (cycle.hpDisplayStep != null || cycle.timingAdjusted) " · timing estimated" else ""),
+            supportingArticleIds = (marker.supportingArticleIds + preference.evidenceIds).distinct(),
+            inferenceExplanation = listOfNotNull(why, marker.inferenceExplanation).joinToString(" "))
+    }
+
     private fun fastMovesAlreadyInFlightAtWarning(): List<ReplayPendingFastMove> {
         val preparations = sourceChargedMoveUses.filter { charge ->
             charge.isCompleted && charge.side == "OPPONENT" && charge.articleIds.any { id ->
@@ -2235,12 +2280,12 @@ class MatchReplayModel(
                         )
                     }.orEmpty()).joinToString(" ").takeIf { it.isNotBlank() }))
             }
-            addAll(ReplayEventMarkers.fastMoves(fastMovePlaybackCycles) { side, at -> combatantFor(side, at)?.displayName }.map { marker ->
+            addAll(ReplayEventMarkers.fastMoves(fastMovePlaybackCycles) { side, at -> combatantFor(side, at)?.displayName }.mapIndexed { index, marker ->
                 val link = finishingFastMoveAssociations.singleOrNull {
                     it.attackingSide == marker.side && it.impactAtNanos == marker.atNanos &&
                         marker.sourceArticleIds.any(it.moveArticleIds::contains)
                 }
-                if (link == null) marker else marker.copy(
+                if (link == null) markerWithPreference(marker, fastMovePlaybackCycles[index]) else marker.copy(
                     label = marker.label + if (link.basis in setOf(ReplayMissingTickFinish.BASIS, MatchEndAttackCredit.BASIS)) " · inferred KO" else " · KO",
                     inferenceExplanation = if (link.basis == ReplayMissingTickFinish.BASIS)
                         "Landing inferred from the preceding hits, the remaining HP changing color, and the recipient’s faint cry."
@@ -4717,11 +4762,11 @@ class MatchReplayModel(
     private fun audioReferencesMissingAt(at: Long): List<String> {
         val actors = listOfNotNull(combatantFor("PLAYER", at), combatantFor("OPPONENT", at))
         if (actors.size != 2 || actors.any { it.speciesId == null ||
-                possibleFastMoves[normalizeSpeciesName(it.speciesName)].isNullOrEmpty() ||
-                possibleChargedMoves[normalizeSpeciesName(it.speciesName)].isNullOrEmpty() }) return listOf("Unknown active move pool")
+                possibleFastMoves[normalizeSpeciesName(it.referenceName)].isNullOrEmpty() ||
+                possibleChargedMoves[normalizeSpeciesName(it.referenceName)].isNullOrEmpty() }) return listOf("Unknown active move pool")
         val relevant = (actors.flatMap { actor ->
-            possibleFastMoves[normalizeSpeciesName(actor.speciesName)].orEmpty().map { it.name } +
-                possibleChargedMoves[normalizeSpeciesName(actor.speciesName)].orEmpty().map { it.name } + "Cry ${actor.speciesId}"
+            possibleFastMoves[normalizeSpeciesName(actor.referenceName)].orEmpty().map { it.name } +
+                possibleChargedMoves[normalizeSpeciesName(actor.referenceName)].orEmpty().map { it.name } + "Cry ${actor.speciesId}"
         } + timedArticles.flatMap { a -> when (val p = a.payload) {
             is ArchivedPlayerTeamSlotConfigured -> if (actors.any { normalizeSpeciesName(it.speciesName) == normalizeSpeciesName(p.speciesName) }) p.chargedMoveNames + p.fastMoveName else emptyList()
             is ArchivedFastMoveIdentified -> if (actors.any { normalizeSpeciesName(it.speciesName) == normalizeSpeciesName(p.speciesName) }) listOf(p.moveName) else emptyList()
@@ -4739,7 +4784,7 @@ class MatchReplayModel(
             val at = sound.estimatedOnsetNanos
             val side = listOf("PLAYER", "OPPONENT").singleOrNull { side ->
                 val actor = combatantFor(side, at) ?: return@singleOrNull false
-                !actor.isFainted && possibleChargedMoves[normalizeSpeciesName(actor.speciesName)].orEmpty().any {
+                !actor.isFainted && possibleChargedMoves[normalizeSpeciesName(actor.referenceName)].orEmpty().any {
                     normalizeSpeciesName(it.name) == normalizeSpeciesName(sound.moveName)
                 }
             } ?: return@mapNotNull null
@@ -5076,7 +5121,7 @@ class MatchReplayModel(
                 continue
             }
             val candidates = combatants.flatMap { (side, combatant) ->
-                val pool = possibleChargedMoves[normalizeSpeciesName(combatant.speciesName)].orEmpty()
+                val pool = possibleChargedMoves[normalizeSpeciesName(combatant.referenceName)].orEmpty()
                 val reading = match.groupValues[2]
                 // Older OCR sometimes ran a second HUD label into the sentence
                 // after its exclamation mark. Only a complete, legal, exactly
@@ -5094,7 +5139,7 @@ class MatchReplayModel(
                 // A nickname may be resolved by a unique legal move only when
                 // both active movepools are known. A missing rival is not exclusion.
                 val bothKnown = combatants.size == 2 && combatants.all { (_, combatant) ->
-                    possibleChargedMoves[normalizeSpeciesName(combatant.speciesName)]?.isNotEmpty() == true
+                    possibleChargedMoves[normalizeSpeciesName(combatant.referenceName)]?.isNotEmpty() == true
                 }
                 candidates.takeIf { bothKnown && performer !in canonicalSpecies && performer !in possibleChargedMoves }
                     .orEmpty()
@@ -5176,7 +5221,7 @@ class MatchReplayModel(
 
         val stem = normalizeSpeciesName(move)
         val actorKey = normalizeSpeciesName(actor.speciesName)
-        val knownNames = possibleChargedMoves[actorKey].orEmpty().map { it.name }
+        val knownNames = possibleChargedMoves[normalizeSpeciesName(actor.referenceName)].orEmpty().map { it.name }
         val configured = configuredPlayerMembers.takeIf { side == "PLAYER" }.orEmpty()
             .filter { normalizeSpeciesName(it.speciesName) == actorKey }.flatMap { it.chargedMoveNames }
         if (knownNames.any { normalizeSpeciesName(it) == stem } || (knownNames + configured).any {
@@ -5325,8 +5370,8 @@ class MatchReplayModel(
                 !equipped.second.dropLast(1).equals(stem, true))) return null
         val ownerProof = if (badgeId != null) setOf(badge!!.articleId, badgeId)
         else if (phase?.first == "PLAYER") phase.second else {
-            val playerPool = possibleChargedMoves[normalizeSpeciesName(player.speciesName)].orEmpty()
-            val rivalPool = possibleChargedMoves[normalizeSpeciesName(opponent.speciesName)].orEmpty()
+            val playerPool = possibleChargedMoves[normalizeSpeciesName(player.referenceName)].orEmpty()
+            val rivalPool = possibleChargedMoves[normalizeSpeciesName(opponent.referenceName)].orEmpty()
             if (playerPool.none { it.name.equals(equipped.second, true) } || rivalPool.isEmpty() ||
                 rivalPool.any { it.name.equals(equipped.second, true) } ||
                 LegalChargedMoveTextResolver.bestMatches(stem, playerPool + rivalPool).isNotEmpty()) return null
@@ -5364,7 +5409,7 @@ class MatchReplayModel(
                 it.sourceId == "ANNOUNCEMENT_CROP_CAPTURE" && it.monotonicTimeNanos == at &&
                     (it.payload as? ArchivedCropCaptured)?.cropName == "AnnouncementCrop"
             }) return null
-        val moves = possibleChargedMoves[normalizeSpeciesName(actor.speciesName)].orEmpty()
+        val moves = possibleChargedMoves[normalizeSpeciesName(actor.referenceName)].orEmpty()
         if (LegalChargedMoveTextResolver.bestMatches(stem, moves).isNotEmpty()) return null
         val move = moves.distinctBy { normalizeSpeciesName(it.name) }.singleOrNull {
             it.name.equals(stem + "l", ignoreCase = true)
@@ -5416,7 +5461,7 @@ class MatchReplayModel(
     }
 
     private fun chargedMoveType(side: String, at: Long, name: String): PokemonType? =
-        chargedMoveTypesByName[normalizeSpeciesName(name)] ?: combatantFor(side, at)?.speciesName?.let { species ->
+        chargedMoveTypesByName[normalizeSpeciesName(name)] ?: combatantFor(side, at)?.referenceName?.let { species ->
             possibleChargedMoves[normalizeSpeciesName(species)]
                 ?.singleOrNull { MoveTextAliases.matches(name, it.name) }?.type
         }
@@ -5727,7 +5772,7 @@ class MatchReplayModel(
         val mixedColorHits = ReplayMixedColorHitRecovery.recover(replayArticles, audioRecovery.mixedCandidates,
             { at -> identifiedMoveFor("PLAYER", at) },
             { move, at ->
-                val species = combatantFor("OPPONENT", at)?.speciesName
+                val species = combatantFor("OPPONENT", at)?.referenceName
                 val possible = species?.let { possibleFastMoves[normalizeSpeciesName(it)] }
                 possible?.takeIf { it.isNotEmpty() }?.let { moves -> moves.any { normalizeSpeciesName(it.name) == normalizeSpeciesName(move) } }
             }, ::sameFastMoveExchange).filterNot { recovered ->
@@ -5747,7 +5792,7 @@ class MatchReplayModel(
                 val duration = name?.let { possibleMoveFor("PLAYER", at, it)?.turns?.toLong()?.times(REPLAY_TURN_NANOS) }
                 if (name != null && duration != null) name to duration else null
             }, { move, at ->
-                val species = combatantFor("OPPONENT", at)?.speciesName
+                val species = combatantFor("OPPONENT", at)?.referenceName
                 species?.let { possibleFastMoves[normalizeSpeciesName(it)] }
                     ?.takeIf { it.isNotEmpty() }
                     ?.let { moves -> moves.any { normalizeSpeciesName(it.name) == normalizeSpeciesName(move) } }
@@ -6070,13 +6115,7 @@ class MatchReplayModel(
      * same type, so replay may render that type without inventing a move name.
      */
     private fun unambiguousFastMoveType(side: String, atNanos: Long): PokemonType? {
-        val speciesName = when (side) {
-            "PLAYER" -> playerIdentityTrack.combatantAt(atNanos)?.speciesName
-            "OPPONENT" -> opponentIdentityTrack.combatantAt(atNanos)?.speciesName
-            else -> null
-        } ?: return null
-        return possibleFastMoves[normalizeSpeciesName(speciesName)]
-            .orEmpty()
+        return availableFastMoves(side, atNanos)
             .map { it.type }
             .distinct()
             .singleOrNull()
@@ -6090,9 +6129,9 @@ class MatchReplayModel(
      */
     private fun bufferedMoveFor(side: String, atNanos: Long): Move? {
         val combatant = combatantFor(side, atNanos) ?: return null
-        val cacheKey = "$side:${normalizeSpeciesName(combatant.speciesName)}:${combatant.identityEstablishedAtNanos}"
+        val cacheKey = "$side:${normalizeSpeciesName(combatant.referenceName)}:${combatant.identityEstablishedAtNanos}"
         return bufferedMoveCache.getOrPut(cacheKey) {
-            val moves = possibleFastMoves[normalizeSpeciesName(combatant.speciesName)].orEmpty()
+            val moves = possibleFastMoves[normalizeSpeciesName(combatant.referenceName)].orEmpty()
             if (moves.isEmpty()) return@getOrPut null
             REPLAY_CADENCE_BASIS_PRIORITY.firstNotNullOfOrNull { basis ->
                 val intervals = replayArticles.mapNotNull { article ->
@@ -6100,7 +6139,7 @@ class MatchReplayModel(
                     val cadence = replayCadence(article.payload) ?: return@mapNotNull null
                     if (cadence.side != side || cadence.basis != basis) return@mapNotNull null
                     val active = combatantFor(side, observedAt) ?: return@mapNotNull null
-                    if (normalizeSpeciesName(active.speciesName) != normalizeSpeciesName(combatant.speciesName)) {
+                    if (normalizeSpeciesName(active.referenceName) != normalizeSpeciesName(combatant.referenceName)) {
                         return@mapNotNull null
                     }
                     if (observedAt - cadence.intervalNanos < active.identityEstablishedAtNanos) {
@@ -6114,9 +6153,7 @@ class MatchReplayModel(
     }
 
     private fun possibleMoveFor(side: String, atNanos: Long, moveName: String): Move? {
-        val speciesName = combatantFor(side, atNanos)?.speciesName ?: return null
-        return possibleFastMoves[normalizeSpeciesName(speciesName)]
-            .orEmpty()
+        return availableFastMoves(side, atNanos)
             .firstOrNull { normalizeSpeciesName(it.name) == normalizeSpeciesName(moveName) }
     }
 
@@ -6128,7 +6165,8 @@ class MatchReplayModel(
 
     internal fun combatantAppearancesForSprites(): Pair<List<ReplayCombatant>, List<ReplayCombatant>> {
         fun sprites(track: ReplayIdentityTrack) = track.appearances().map { seen ->
-            ReplayCombatant(seen.speciesName, seen.speciesId, seen.atNanos, seen.basis, playerTeamSlot = seen.playerTeamSlot)
+            ReplayCombatant(seen.speciesName, seen.speciesId, seen.atNanos, seen.basis, playerTeamSlot = seen.playerTeamSlot,
+                regionalForm = track.formAt(seen.atNanos))
         }
         val opponentSprites = sprites(opponentIdentityTrack) + reviewedOpponentSwitches.flatMap { listOf(it.outgoing, it.incoming) }
         return sprites(playerIdentityTrack) to opponentSprites
@@ -6331,7 +6369,12 @@ private class ReplayIdentityTrack private constructor(
     private val visibleFromNanos: Long,
     private val unresolved: List<ReplayIdentityGap>,
     val priorAppearanceHpIds: Set<String>,
+    regionalForms: ReplayRegionalForms?,
 ) {
+    private val forms = regionalForms?.byAppearance({ at -> stableObservation(at, at) }, ::appearanceStartAt).orEmpty()
+
+    fun formAt(at: Long) = if (forms.isEmpty()) null else forms[appearanceStartAt(at)]
+
     fun stableObservation(from: Long, through: Long): ReplayIdentityObservation? {
         if (from < visibleFromNanos || unresolved.any { it.times.first <= through && it.times.last >= from }) return null
         // A backfilled opening sprite does not establish source-time ownership.
@@ -6437,6 +6480,7 @@ private class ReplayIdentityTrack private constructor(
             observation.atNanos,
             observation.basis,
             playerTeamSlot = observation.playerTeamSlot,
+            regionalForm = formAt(cursorNanos),
         )
     }
 
@@ -6448,6 +6492,7 @@ private class ReplayIdentityTrack private constructor(
             visibleFromNanos: Long,
             matchStartNanos: Long? = null,
             reviewedCameraHp: Set<String> = emptySet(),
+            regionalForms: ReplayRegionalForms? = null,
         ): ReplayIdentityTrack {
             val cropsById = articles.filter { it.payload is com.example.overdex.battle.archive.ArchivedCropCaptured }
                 .associateBy { it.articleId }
@@ -6535,7 +6580,7 @@ private class ReplayIdentityTrack private constructor(
                         combined.none { it.atNanos in gap.times.first..cryAt && it.speciesId != id }
                 }
             }
-            return ReplayIdentityTrack(combined, visibleFromNanos, gaps, priorAppearanceHpIds)
+            return ReplayIdentityTrack(combined, visibleFromNanos, gaps, priorAppearanceHpIds, regionalForms)
         }
 
         /** An old tracker can keep its appearance stamp after a confirmed switch. Its
@@ -7220,9 +7265,11 @@ data class ReplayCombatant(
     /** Explicit trainer attribution; not an automatically witnessed battle event. */
     val trainerFinishingMove: String? = null,
     val playerTeamSlot: Int? = null,
+    val regionalForm: ReplayRegionalForm? = null,
 ) {
-    /** Presentation only; speciesName remains the original form/reference lookup key. */
-    val displayName: String get() = BattleSpeciesDisplay.name(speciesName)
+    /** Match testimony by speciesName. Artwork and move legality use the resolved appearance. */
+    val referenceName: String get() = regionalForm?.referenceName ?: speciesName
+    val displayName: String get() = BattleSpeciesDisplay.name(referenceName)
 }
 
 private data class ReplayPendingFastMove(val cycle: ReplayFastMoveCycle, val cueAtNanos: Long, val soundArticleId: String)

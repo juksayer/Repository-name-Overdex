@@ -10,7 +10,6 @@ import com.example.overdex.battle.custody.AttackIncoming
 import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.custody.ActivePokemonSpeciesWitnessed
 import com.example.overdex.battle.custody.ActivePokemonFaintedWitnessed
-import com.example.overdex.battle.custody.ActivePokemonTypesWitnessed
 import com.example.overdex.battle.custody.FastMoveIdentified
 import com.example.overdex.battle.custody.ChargeMoveUsedAnnounced
 import com.example.overdex.battle.custody.GetReadyWitnessed
@@ -105,6 +104,7 @@ class Match(
 
     private val countdownMatchStartInference = com.example.overdex.battle.inference.CountdownMatchStartInference()
     private val opponentFormReferences = com.example.overdex.data.PokemonFormKnowledge(pokemonKnowledge)
+    @Volatile private var opponentForms = newOpponentForms()
     private val fastMoveCadenceInference = FastMoveCadenceInference(pokemonKnowledge, opponentFormReferences, rebuildCounter("cadence"), faintHistoryCache)
     private var lastOpponentCandidatePresentation: FastMoveCandidateSnapshot? = null
     private val playerInformationInference = com.example.overdex.battle.inference.PlayerBattleInformationInference(pokemonKnowledge)
@@ -160,7 +160,8 @@ class Match(
     // Fast Move sound analysis now follows the shared PCM stream independently.
     private val fastMoveUseInference = FastMoveUseInference(onRebuild = rebuildCounter("fast_move"), faintHistoryCache = faintHistoryCache)
     private val chargedMoveAnnouncementInference = ChargedMoveAnnouncementInference(
-        pokemonKnowledge, rebuildCounter("charge"), faintHistoryCache, ::battleHasStartedAt, ::selectedCardForNickname)
+        pokemonKnowledge, rebuildCounter("charge"), faintHistoryCache, ::battleHasStartedAt, ::selectedCardForNickname,
+        opponentReferenceAt = { name, at -> opponentForms.chargedMovesAt(name, at) })
     private val chargeMoveQteVibrationInference = ChargeMoveQteVibrationInference()
 
     /** Owned by this match and baselined by the session at the accepted start boundary. */
@@ -260,6 +261,38 @@ class Match(
 
     internal fun liveFaintEvidenceEnabled(): Boolean = opponentBallLookback != null
 
+    private fun newOpponentForms(since: Long = Long.MIN_VALUE) =
+        LiveOpponentForms(opponentFormReferences, since) { update ->
+            if (recordedEnd == null) update.publish(matchId)
+        }
+
+    private fun canPresentOpponentForm(update: LiveOpponentFormUpdate): Boolean =
+        speciesChecks.allowsOpponentForm(update.speciesName, update.observedAtNanos) &&
+            update.observedAtNanos >= (activeSpeciesAtBySide[ActivePokemonSide.OPPONENT] ?: Long.MIN_VALUE)
+
+    // A restarted observer replays the crop index from zero. A delayed predecessor
+    // must neither duplicate a reading nor spend CPU on an abandoned attempt.
+    private val opponentIconCursor = java.util.concurrent.atomic.AtomicLong(-1L)
+
+    internal fun claimOpponentIcon(crop: RealityArticle): Boolean {
+        val seq = crop.sequenceNumber ?: return false
+        if ((crop.monotonicTimeNanos ?: return false) < observationAttemptStartedAtNanos) return false
+        while (true) {
+            val previous = opponentIconCursor.get()
+            if (seq <= previous) return false
+            if (opponentIconCursor.compareAndSet(previous, seq)) return true
+        }
+    }
+
+    internal fun previewOpponentTypes(crop: RealityArticle, reading: TestimonyRecord) {
+        val forms = opponentForms
+        if (recordedEnd != null || (crop.monotonicTimeNanos ?: return) < observationAttemptStartedAtNanos) return
+        forms.preview(crop, acceptedLiveEvidenceArticle(reading)) { update ->
+            forms === opponentForms && recordedEnd == null &&
+                update.observedAtNanos >= observationAttemptStartedAtNanos && canPresentOpponentForm(update)
+        }
+    }
+
     internal fun acceptedLiveEvidenceArticle(receipt: TestimonyRecord): RealityArticle =
         receipt.asRawArticle(recordedAt = 0L)
 
@@ -278,6 +311,9 @@ class Match(
                 recordArticleId?.invoke(sequenceNumber) ?: LiveOpponentBallPublication.countId(matchId, evidenceReferences)
             sourceId.id in setOf("PLAYER_ACTIVE_SPECIES_TEXT_CAPTURE", "OPPONENT_ACTIVE_SPECIES_TEXT_CAPTURE",
                 "PLAYER_SPECIES_OVERLAY_PIPELINE", "OPPONENT_SPECIES_OVERLAY_PIPELINE",
+                BattleWitnessContracts.opponentActiveTypeIconsCapture.witnessId,
+                BattleWitnessContracts.opponentActiveTypeIcons.witnessId,
+                FastMoveEffectivenessSources.PLAYER_CAPTURE, FastMoveEffectivenessSources.OPPONENT_CAPTURE,
                 "LOCALIZED_CRY_AUDIO_CAPTURE", com.example.overdex.battle.audio.CryDepartureEvidence.SOURCE) ||
                 payload is com.example.overdex.battle.custody.ActiveHpBarMeasured ||
                 payload is com.example.overdex.battle.custody.CompleteHpBarObserved ||
@@ -652,6 +688,7 @@ class Match(
         observationAttemptStartedAtNanos = System.nanoTime()
         firstIndependentCombatNanos = null
         speciesChecks.restartObservationAttempt()
+        opponentForms = newOpponentForms(observationAttemptStartedAtNanos)
         playerRosterBySlot.clear()
         playerRosterIdBySlot.clear()
         playerRosterArticleBySlot.clear()
@@ -728,7 +765,7 @@ class Match(
                 }
                 if (name != null && name !in loadedSpecies) {
                     val references = opponentFormReferences.forObservedName(name)
-                    opponentEnergyForecast.registerMoves(name, references.fastMoves, references.chargedMoves)
+                    opponentEnergyForecast.registerInitialMoves(name, references.fastMoves, references.chargedMoves)
                     loadedSpecies += name
                 }
                 when (val move = article.payload) {
@@ -944,33 +981,19 @@ class Match(
                     DroidballService.emitSignal(DroidballSignal.BattleHudWitnessed)
                 }
                 processingSpan?.next("hud_references")
+                val forms = opponentForms
+                forms.accept(article) { forms === opponentForms && canPresentOpponentForm(it) }?.let { opponentUpdate ->
+                    opponentEnergyForecast.registerMoves(opponentUpdate.speciesName,
+                        opponentUpdate.references.fastMoves, opponentUpdate.references.chargedMoves)
+                }
                 (article.payload as? ActivePokemonSpeciesWitnessed)?.let { witnessed ->
-                    if (speciesChecks.needsNativeBadge(witnessed.side)) return@let
+                    if (witnessed.side != ActivePokemonSide.PLAYER || speciesChecks.needsNativeBadge(witnessed.side)) return@let
                     if ((article.monotonicTimeNanos ?: Long.MAX_VALUE) <
                         (activeSpeciesAtBySide[witnessed.side] ?: Long.MIN_VALUE)) return@let
-                    val referenceName = if (witnessed.side == ActivePokemonSide.PLAYER)
-                        playerIdentityInference.at(article.monotonicTimeNanos ?: Long.MIN_VALUE)?.payload?.speciesName
-                            ?: witnessed.speciesName else witnessed.speciesName
-                    if (witnessed.side == ActivePokemonSide.PLAYER) {
-                        val species = pokemonKnowledge.getPokemonByName(referenceName)
-                        DroidballOverlayPresentation.setActivePlayerTypes(species?.types.orEmpty())
-                    } else {
-                        // A bare badge cannot shrink a regional form to the
-                        // ordinary move pool in either the HUD or its forecast.
-                        val references = opponentFormReferences.forObservedName(referenceName, witnessed.speciesId)
-                        DroidballOverlayPresentation.recordOpponentSpecies(
-                            speciesName = witnessed.speciesName,
-                            speciesId = witnessed.speciesId ?: references.pokemon.filterNotNull()
-                                .map { it.id }.distinct().singleOrNull(),
-                            possibleFastMoves = references.fastMoves.map { it.name to it.type },
-                            possibleChargedMoves = references.chargedMoves.map { it.name to it.type },
-                            moveEnergy = (references.fastMoves + references.chargedMoves)
-                                .associate { it.name to it.energy },
-                            provisional = article.sourceId.id == "DECISIVE_BATTLE_CRY_SPECIES_WITNESS",
-                            observedAtNanos = article.monotonicTimeNanos,
-                            matchId = matchId,
-                        )
-                    }
+                    val referenceName = playerIdentityInference.at(article.monotonicTimeNanos ?: Long.MIN_VALUE)
+                        ?.payload?.speciesName ?: witnessed.speciesName
+                    val species = pokemonKnowledge.getPokemonByName(referenceName)
+                    DroidballOverlayPresentation.setActivePlayerTypes(species?.types.orEmpty())
                 }
                 processingSpan?.next("faint_reconciliation")
                 faintSignals.observe(article)
@@ -1098,6 +1121,7 @@ class Match(
                         derivedArticle.predecessorIds.singleOrNull() == article.id) {
                         speciesChecks.stop()
                         appendFastMoveUseDerivations(derivedArticle)
+                        appendFastMoveCadenceDerivations(derivedArticle)
                         publishHpObservationDiagnostics(HpDiagnosticSummaryReason.MATCH_END)
                         broadcastArticle(derivedArticle, alreadyAnnounced = true)
                         battleMemory.timeline.record(derivedArticle)
@@ -1368,7 +1392,8 @@ class Match(
             // changes prompt. Unrelated measurements reuse the cached snapshot.
             lastOpponentCandidatePresentation = candidates
             candidates?.let {
-                opponentEnergyForecast.restrictCandidates(candidates.speciesName, candidates.remainingMoveNames)
+                opponentEnergyForecast.restrictCandidates(candidates.speciesName, candidates.remainingMoveNames,
+                    candidates.audioPreference?.moveName)
                 DroidballOverlayPresentation.recordOpponentFastMoveCandidates(
                     speciesName = candidates.speciesName,
                     moveNames = candidates.remainingMoveNames,

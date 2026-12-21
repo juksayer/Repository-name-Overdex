@@ -17,6 +17,8 @@ class ActiveTypeSamplingGate : Observer {
         var armedAt: Long = Long.MIN_VALUE,
         var speciesAt: Long = Long.MIN_VALUE,
         var resolved: Boolean = false,
+        var firstPairAt: Long? = null,
+        var repeatedPair: Boolean = false,
     )
     private val states = ActivePokemonSide.entries.associateWith { State() }
     private var scope: CoroutineScope? = null
@@ -49,7 +51,12 @@ class ActiveTypeSamplingGate : Observer {
         val state = states.getValue(side)
         if (at < state.speciesAt) return
         state.speciesAt = at
-        if (!name.equals(state.species, ignoreCase = true)) { state.species = name; trigger(side, at) }
+        if (!name.equals(state.species, ignoreCase = true)) {
+            state.species = name
+            state.firstPairAt = null
+            state.repeatedPair = false
+            trigger(side, at)
+        }
     }
     @Synchronized internal fun resolved(side: ActivePokemonSide, at: Long) {
         val state = states.getValue(side)
@@ -57,11 +64,24 @@ class ActiveTypeSamplingGate : Observer {
         if (at >= state.armedAt) { state.remaining = 0; state.resolved = true }
     }
 
+    // Leave room for independent support within the existing three-crop budget.
+    // This is scheduling only. The form resolver checks the actual crop sources and agreement.
+    @Synchronized private fun observedTypes(reading: ActivePokemonTypesWitnessed, at: Long) {
+        val state = states.getValue(reading.side)
+        if (at < state.armedAt) return
+        if (reading.side == ActivePokemonSide.OPPONENT && reading.types.size == 2 && !state.repeatedPair) {
+            if (state.firstPairAt == null) state.firstPairAt = at
+            if (state.firstPairAt == at) return
+            state.repeatedPair = true
+        }
+        resolved(reading.side, at)
+    }
+
     internal fun observe(payload: TestimonyPayload, at: Long, sourceId: String = "") {
         when (payload) {
             is MatchStarted -> trigger(at = at)
             is ActivePokemonSpeciesWitnessed -> species(payload.side, payload.speciesName, at)
-            is ActivePokemonTypesWitnessed -> resolved(payload.side, at)
+            is ActivePokemonTypesWitnessed -> observedTypes(payload, at)
             is ActivePokemonFaintedWitnessed -> trigger(payload.side, at)
             GetReadyWitnessed, AttackIncoming, ChargeMoveUsedAnnounced,
             is ChargeMoveQteVibrationPatternInferred -> trigger(at = at)
@@ -90,6 +110,7 @@ class ActiveTypeSamplingGate : Observer {
         scope?.cancel(); scope = null
         synchronized(this) { states.values.forEach { it.apply {
             last = null; remaining = 3; species = null; armedAt = Long.MIN_VALUE; speciesAt = Long.MIN_VALUE; resolved = false
+            firstPairAt = null; repeatedPair = false
         } } }
     }
 

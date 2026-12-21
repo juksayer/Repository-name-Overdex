@@ -28,6 +28,25 @@ class ActiveTypeSamplingGateTest {
         assertTrue(gate.accepts(PLAYER, 600_000_000))
     }
 
+    @Test fun independentOpponentPairCanArriveBeforeTheReaderRests() {
+        val gate = ActiveTypeSamplingGate()
+        val pair = ActivePokemonTypesWitnessed(OPPONENT, listOf(PokemonType.ICE, PokemonType.FAIRY), .72f)
+        gate.species(OPPONENT, "Ninetales", 100)
+        gate.captured(OPPONENT, 100)
+        gate.observe(pair, 100)
+        gate.observe(pair, 100)
+        assertTrue(gate.accepts(OPPONENT, 200_000_100))
+        gate.captured(OPPONENT, 200_000_100)
+        gate.observe(pair, 200_000_100)
+        assertFalse(gate.accepts(OPPONENT, 400_000_100))
+        gate.trigger(OPPONENT, 500_000_000)
+        gate.observe(pair, 510_000_000)
+        assertFalse(gate.accepts(OPPONENT, 600_000_000))
+        gate.species(OPPONENT, "Raichu", 700_000_000)
+        gate.observe(pair, 710_000_000)
+        assertTrue(gate.accepts(OPPONENT, 900_000_000))
+    }
+
     @Test fun `a resolved type closes only its own side until a lifecycle cue`() {
         val gate = ActiveTypeSamplingGate()
         gate.observe(MatchStarted, 1_000_000_000L)

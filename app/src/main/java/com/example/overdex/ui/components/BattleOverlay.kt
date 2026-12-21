@@ -729,8 +729,9 @@ private fun RowScope.OpponentSpeciesCell(
 ) {
     val context = LocalContext.current
     val assets = context.assets
-    val spriteUrl = remember(assets, species?.speciesId) {
-        species?.speciesId?.let { LocalSpriteProvider(assets).getSpriteUrl(it) }
+    // A badge can establish the regional form after this dex number is already on screen.
+    val spriteUrl = remember(assets, species?.speciesId, species?.referenceName) {
+        species?.speciesId?.let { LocalSpriteProvider(assets).getReplaySpriteUrl(it, species.referenceName, back = false) }
             ?.takeIf(String::isNotBlank)
     }
     val spriteRequest = remember(context, spriteUrl) {
@@ -752,7 +753,7 @@ private fun RowScope.OpponentSpeciesCell(
             // The game badge names the active Pokémon. Retain the sprite name for accessibility.
             AsyncImage(
                 model = spriteRequest,
-                contentDescription = "${BattleSpeciesDisplay.name(species.speciesName)} sprite",
+                contentDescription = "${BattleSpeciesDisplay.name(species.referenceName)} sprite",
                 modifier = Modifier.size(minOf(40.dp, height)).alpha(if (species.isFainted || trainerReminder) 0.35f else 1f)
                     .semantics { stateDescription = when { species.isFainted -> "Fainted"; trainerReminder -> "Trainer marked fainted; tap to undo"; else -> "Not fainted; tap to mark" } },
                 contentScale = ContentScale.Fit,

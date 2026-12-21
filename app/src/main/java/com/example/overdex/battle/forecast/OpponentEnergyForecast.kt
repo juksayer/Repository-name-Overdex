@@ -49,13 +49,16 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
     private val events = mutableListOf<Event>()
     private val moves = mutableMapOf<String, List<Move>>()
     private val lowestChargeCosts = mutableMapOf<String, Int>()
-    private val candidates = mutableMapOf<String, Set<String>>()
+    private data class Candidates(val names: Set<String>, val audioFavorite: String?)
+    private val candidates = mutableMapOf<String, Candidates>()
     private val identities = mutableMapOf<String, Pair<Long, FastMoveIdentified>>()
     private val hpHistories = ActivePokemonSide.entries.associateWith { LiveVerifiedHpFaintHistory(it, onRebuild, faintHistoryCache) }.toMutableMap()
     private val terminalHistories = ActivePokemonSide.entries.associateWith {
         com.example.overdex.battle.inference.LiveTerminalChargedFaintHistory(it, onRebuild, faintHistoryCache) }.toMutableMap()
     private val battlefield = ForecastBattlefieldVisibility()
-    private val selectedMoves = mutableMapOf<String, Move>()
+    // Identical gains and timing can support a projection without naming a move.
+    private data class ForecastMove(val name: String?, val energy: Int, val turns: Int, val identified: Boolean)
+    private val selectedMoves = mutableMapOf<String, ForecastMove>()
     private var projection: Projection? = null
     private var projectionBuilds = 0L
     private var eventsApplied = 0L
@@ -73,6 +76,12 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         if (projection?.let { changedFrom <= it.lastEventAt } == true) projection = null
     }
 
+    // The asynchronous article collector can finish loading a bare name after a
+    // source-linked badge and icon pair has already refined the active pool.
+    @Synchronized internal fun registerInitialMoves(species: String, available: List<Move>, charged: List<Move>) {
+        if (key(species) !in moves) registerMoves(species, available, charged)
+    }
+
     @Synchronized fun registerMoves(species: String, available: List<Move>, charged: List<Move> = emptyList()) {
         val id = key(species)
         val cost = charged.asSequence().filter { !it.isFast && it.energy in 1..100 }.minOfOrNull { it.energy }
@@ -83,12 +92,18 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         updateSelectedMove(id)
     }
 
-    @Synchronized fun restrictCandidates(species: String, names: List<String>) {
-        if (names.isEmpty()) return
+    @Synchronized fun restrictCandidates(
+        species: String,
+        names: List<String>,
+        audioFavoredMoveName: String? = null,
+    ) {
         val id = key(species)
-        val allowed = names.map(::key).toSet()
-        if (candidates[id] == allowed) return
-        candidates[id] = allowed
+        // An unavailable pool cannot eliminate moves, but can expire a previous preference.
+        val allowed = names.map(::key).toSet().ifEmpty { candidates[id]?.names ?: return }
+        val favorite = audioFavoredMoveName?.let(::key)?.takeIf { names.isNotEmpty() && it in allowed }
+        val next = Candidates(allowed, favorite)
+        if (candidates[id] == next) return
+        candidates[id] = next
         updateSelectedMove(id)
     }
 
@@ -102,13 +117,12 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         }
         terminalHistories.values.forEach { history -> if (history.accept(article)) projection = null }
         if (p is FastMoveIdentified && p.side == ActivePokemonSide.OPPONENT) {
-            if (at >= (identities[key(p.speciesName)]?.first ?: Long.MIN_VALUE)) {
-                val id = key(p.speciesName)
-                val previous = identities.put(id, at to p)?.second
+            // A provisional label must never displace established identity evidence.
+            if (p.basis.contains("TIE_BREAK") || p.basis.contains("ASSUMPTION")) return
+            val id = key(p.speciesName)
+            if (at >= (identities[id]?.first ?: Long.MIN_VALUE)) {
+                identities[id] = at to p
                 updateSelectedMove(id)
-                // The identity flag is presentation state even when the move's
-                // energy/duration did not change (for example a resolved tie).
-                if (previous != p) projection = null
             }
             return
         }
@@ -138,7 +152,7 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         }
     }
 
-    private fun chosenMove(species: String): Move? = selectedMoves[key(species)]
+    private fun chosenMove(species: String): ForecastMove? = selectedMoves[key(species)]
 
     private fun updateSelectedMove(id: String) {
         val chosen = selectMove(id)
@@ -146,18 +160,28 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
         if (previous != chosen) projection = null
     }
 
-    private fun selectMove(id: String): Move? {
+    private fun selectMove(id: String): ForecastMove? {
         val pool = moves[id].orEmpty()
-        val identity = identities[id]?.second
-        val eligible = candidates[id]?.let { allowed -> pool.filter { key(it.name) in allowed } }
+        val options = candidates[id]
+        val eligible = options?.let { filter -> pool.filter { key(it.name) in filter.names } }
             ?.takeIf { it.isNotEmpty() } ?: pool
-        // A tie-break remains a hypothesis. Other compatible identity evidence
-        // can select the actual move, including one with less energy per turn.
-        if (identity != null && !identity.basis.contains("TIE_BREAK")) {
-            eligible.firstOrNull { key(it.name) == key(identity.moveName) }?.let { return it }
+        val identity = identities[id]?.second
+        val known = identity?.let { evidence -> pool.filter { key(it.name) == key(evidence.moveName) } }.orEmpty()
+        known.singleOrNull()?.let { return ForecastMove(it.name, it.energy, it.turns!!, identified = true) }
+        val remaining = known.ifEmpty { eligible }
+        options?.audioFavorite?.let { favorite ->
+            remaining.singleOrNull { key(it.name) == favorite }?.let {
+                return ForecastMove(it.name, it.energy, it.turns!!, identified = false)
+            }
         }
-        return eligible.minWithOrNull(compareByDescending<Move> { it.energy.toDouble() / it.turns!! }
-            .thenBy { it.name })
+        // Names shared across forms cannot choose between different mechanics.
+        if (remaining.size > 1 && remaining.map { key(it.name) }.distinct().size == 1 &&
+            remaining.map { it.turns to it.energy }.distinct().size > 1) return null
+        val best = remaining.minWithOrNull(compareByDescending<Move> { it.energy.toDouble() / it.turns!! }
+            .thenBy { it.name }) ?: return null
+        val tied = remaining.any { it !== best && it.type == best.type &&
+            it.turns == best.turns && it.energy == best.energy }
+        return ForecastMove(best.name.takeUnless { tied }, best.energy, best.turns!!, identified = false)
     }
 
     /** Number of events at or before this source time (an upper bound). */
@@ -234,7 +258,7 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
             val elapsed = battlefield.elapsed(segmentAt, at)
             b.activeNanos += elapsed - segmentMeasuredNanos
             segmentMeasuredNanos = elapsed
-            val uses = segmentInitialUses + battlefield.completedCycles(segmentAt, at, move.turns!! * TURN_NANOS)
+            val uses = segmentInitialUses + battlefield.completedCycles(segmentAt, at, move.turns * TURN_NANOS)
             val gain = (uses - segmentAwarded).coerceAtLeast(0)
             b.expected += gain
             b.energy = (b.energy + gain * move.energy).coerceAtMost(100)
@@ -373,16 +397,14 @@ class OpponentEnergyForecast(private val onRebuild: ((String, Int) -> Unit)? = n
             if (running && !ended && !b.fainted) {
                 val elapsed = battlefield.elapsed(segmentAt, now)
                 activeNanos += elapsed - segmentMeasuredNanos
-                val uses = segmentInitialUses + battlefield.completedCycles(segmentAt, now, move.turns!! * TURN_NANOS)
+                val uses = segmentInitialUses + battlefield.completedCycles(segmentAt, now, move.turns * TURN_NANOS)
                 val gain = (uses - segmentAwarded).coerceAtLeast(0)
                 expected += gain
                 energy = (energy + gain * move.energy).coerceAtMost(100)
             }
-            val identity = identities[key(name)]?.second
-            return OpponentEnergyEstimate(name, move.name, energy, expected, b.observed,
+            return OpponentEnergyEstimate(name, move.name ?: "an unidentified Fast Move", energy, expected, b.observed,
                 (activeNanos / TURN_NANOS).toInt(), !running || ended || b.fainted || !battlefield.contains(now), partial,
-                b.unexplained, identity != null && !identity.basis.contains("TIE_BREAK") &&
-                    key(identity.moveName) == key(move.name))
+                b.unexplained, move.identified)
         }
     }
 

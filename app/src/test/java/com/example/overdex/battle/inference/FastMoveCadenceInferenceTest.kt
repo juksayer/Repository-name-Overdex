@@ -463,10 +463,14 @@ class FastMoveCadenceInferenceTest {
         engine.accept(article("go", com.example.overdex.battle.custody.MatchStarted))
         engine.accept(borderCadence("cadence1", 1_000_000_000L).copy(monotonicTimeNanos = 2_000_000_000L))
         val assumed = engine.accept(borderCadence("cadence2", 1_000_000_000L).copy(monotonicTimeNanos = 3_000_000_000L))
-        assertTrue((assumed.single().payload as FastMoveIdentified).basis.contains("TIE_BREAK"))
+        // Quick Attack and Spark differ in type. Energy cannot choose between them.
+        assertTrue(assumed.isEmpty())
+        assertNull(engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!.preference)
         assertTrue(engine.accept(referenceSound("spark", "Spark", 4_000_000_000L)).isEmpty())
         val snapshot = engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!
-        assertEquals("Quick Attack", snapshot.identifiedMoveName) // The labeled forecast has not been revised.
+        assertNull(snapshot.identifiedMoveName)
+        assertEquals("Spark", snapshot.preference?.moveName)
+        assertEquals(FastMovePreference.Basis.AUDIO_COMPARISON, snapshot.preference?.basis)
         assertEquals(setOf("Quick Attack", "Spark"), snapshot.remainingMoveNames.toSet())
         assertEquals("Spark", snapshot.audioPreference?.moveName)
     }
@@ -898,13 +902,10 @@ class FastMoveCadenceInferenceTest {
 
     @Test
     fun `equal duration candidates prefer the uniquely higher energy move`() {
-        assertEquals(
-            "Move B",
-            inference.resolveUniqueMove(
-                listOf(move("Move A", 2, 7), move("Move B", 2, 9)),
-                listOf(980_000_000L, 1_010_000_000L)
-            )?.name
-        )
+        val pool = listOf(move("Move A", 2, 7), move("Move B", 2, 9))
+        assertNull(inference.resolveUniqueMove(pool, listOf(980_000_000L, 1_010_000_000L)))
+        assertEquals("Move B", FastMovePreference.choose(pool, null)?.moveName)
+        assertEquals("Move B", FastMovePreference.choose(pool.reversed(), null)?.moveName)
     }
 
     @Test
@@ -920,14 +921,18 @@ class FastMoveCadenceInferenceTest {
 
         engine.accept(borderCadence("tie1", 1_000_000_000L))
         val assumed = engine.accept(borderCadence("tie2", 1_000_000_000L))
-            .first { it.payload is FastMoveIdentified }.payload as FastMoveIdentified
-        assertEquals("High Energy Tie", assumed.moveName)
-        assertTrue(assumed.basis.endsWith("HIGHER_ENERGY_TIE_BREAK_ASSUMPTION"))
+        assertTrue(assumed.isEmpty())
+        val tied = engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!
+        assertNull(tied.identifiedDefinition)
+        assertEquals(setOf("High Energy Tie", "Low Energy Tie"), tied.remainingMoveNames.toSet())
+        assertEquals("High Energy Tie", tied.preference?.moveName)
+        assertEquals(FastMovePreference.Basis.HIGHER_ENERGY_TIE_BREAK_ASSUMPTION, tied.preference?.basis)
 
         engine.accept(borderCadence("slow1", 1_500_000_000L))
         val refuted = engine.accept(borderCadence("slow2", 1_500_000_000L))
             .first { it.payload is FastMoveIdentified }.payload as FastMoveIdentified
         assertEquals("Slower Move", refuted.moveName)
+        assertNull(engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!.preference)
         assertTrue(!refuted.basis.contains("ASSUMPTION"))
     }
 

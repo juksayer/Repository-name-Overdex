@@ -42,6 +42,14 @@ class SpeciesCheckCoordinator(
 
     @Synchronized fun needsNativeBadge(side: ActivePokemonSide) = states.getValue(side).verifySince != null
 
+    /** A replacement badge may already be accepted while its article is still queued. */
+    @Synchronized internal fun allowsOpponentForm(species: String, at: Long): Boolean {
+        val state = states.getValue(ActivePokemonSide.OPPONENT)
+        if (state.verifySince != null) return false
+        val badge = state.acceptedBadge ?: return true
+        return !badge.nativeBadge || badge.capturedAt < at || badge.species.equals(species, ignoreCase = true)
+    }
+
     @Synchronized fun confirmedVerification(side: ActivePokemonSide, at: Long) = states.getValue(side).verifiedAt == at
 
     /** Independent suspicion. Keep the read side-local and keep trying when a camera hides its badge. */

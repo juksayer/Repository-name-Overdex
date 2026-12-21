@@ -5,6 +5,7 @@ import com.example.overdex.battle.custody.MatchStarted
 import com.example.overdex.battle.custody.ChargeMoveUsedAnnounced
 import com.example.overdex.battle.custody.ActiveHpBarDamageTickMeasured
 import com.example.overdex.battle.custody.ActivePokemonSpeciesWitnessed
+import com.example.overdex.battle.custody.ActivePokemonTypesWitnessed
 import com.example.overdex.battle.custody.ChargedMoveEnergySpent
 import com.example.overdex.battle.custody.RawTestimony
 import com.example.overdex.battle.custody.PlayerChargeButtonTouchWitnessed
@@ -38,6 +39,10 @@ class ChargedMoveAnnouncementInference(
     private val faintHistoryCache: FaintHistoryCache? = null,
     private val battleUnderwayAt: ((Long?) -> Boolean)? = null,
     private val selectedCardForNickname: ((String, Long) -> RealityArticle?)? = null,
+    // Null leaves the ordinary species lookup in force. An empty scoped pool
+    // means the form is unresolved and cannot be used to exclude an actor.
+    private val opponentReferenceAt: (suspend (speciesName: String, observedAtNanos: Long) ->
+        Pair<List<Move>, List<ArticleId>>?)? = null,
 ) {
     private val activeSpeciesHistory = ArrayDeque<RealityArticle>()
     private var knownSpeciesNames: Set<String>? = null
@@ -57,11 +62,12 @@ class ChargedMoveAnnouncementInference(
         val updatesControls = article.payload is PlayerChargeButtonTouchWitnessed || article.payload is PlayerChargeMoveLabelRead ||
             article.payload is GetReadyWitnessed || article.payload is AttackIncoming || article.payload is ActivePokemonFaintedWitnessed
         val isAnnouncement = article.sourceId.id == ANNOUNCEMENT_SOURCE && article.payload is RawTestimony
-        val retryAfterPhaseProof = pendingAnnouncements.isNotEmpty() &&
+        val retryPending = pendingAnnouncements.isNotEmpty() &&
             (article.payload is ChargeMoveUsedAnnounced ||
                 article.payload is MatchStarted ||
-                article.payload is ActiveHpBarDamageTickMeasured)
-        if (!updatesControls && !isAnnouncement && article.payload !is ActivePokemonSpeciesWitnessed && !retryAfterPhaseProof) return null
+                article.payload is ActiveHpBarDamageTickMeasured ||
+                (opponentReferenceAt != null && (article.payload as? ActivePokemonTypesWitnessed)?.side == ActivePokemonSide.OPPONENT))
+        if (!updatesControls && !isAnnouncement && article.payload !is ActivePokemonSpeciesWitnessed && !retryPending) return null
         (article.payload as? ActivePokemonSpeciesWitnessed)?.let {
             if (it.appearanceStartedAtNanos != null) activeSpeciesHistory.removeAll { previous ->
                 (previous.payload as? ActivePokemonSpeciesWitnessed)?.side == it.side &&
@@ -104,6 +110,18 @@ class ChargedMoveAnnouncementInference(
         val activeSpeciesBySide = activeAtUse.mapValues { (_, appearance) ->
             (appearance.payload as ActivePokemonSpeciesWitnessed).speciesName
         }
+        // A delayed icon read can resolve a previously seen banner. Consult
+        // the original appearance on every retry, never the current HUD slot
+        // or a form cached under the bare species name.
+        var opponentReference: Pair<List<Move>, List<ArticleId>>? = null
+        suspend fun activeMoves(side: ActivePokemonSide, active: Pokemon): List<Move>? {
+            if (side != ActivePokemonSide.OPPONENT) return active.chargedMoves
+            val name = activeSpeciesBySide[side] ?: return active.chargedMoves
+            val reference = opponentReferenceAt?.invoke(name, at) ?: return active.chargedMoves
+            if (reference.first.isEmpty() || reference.second.isEmpty()) return null
+            opponentReference = reference
+            return reference.first
+        }
         val performerText = match.groupValues[1]
         val performerKey = normalize(performerText)
         val speciesName = if (speciesByReading.containsKey(performerKey)) speciesByReading[performerKey] else {
@@ -142,9 +160,14 @@ class ChargedMoveAnnouncementInference(
                 com.example.overdex.battle.observation.TeamRosterSpeciesAttributor.speciesKey(it) ==
                     com.example.overdex.battle.observation.TeamRosterSpeciesAttributor.speciesKey(speciesName)
             }.keys
-            if (activeSides.size == 1 && performerKey == normalize(activeSpeciesBySide.getValue(activeSides.single()))) {
-                val active = pokemon(activeSpeciesBySide.getValue(activeSides.single())) ?: return null
-                moveName = normalize(LegalChargedMoveTextResolver.namedAnnouncementReading(match.groupValues[2], active.chargedMoves))
+            val namedSide = activeSides.singleOrNull()
+            val namedMoves = namedSide?.let {
+                val name = activeSpeciesBySide.getValue(it)
+                val moves = activeMoves(it, pokemon(name) ?: return null) ?: return null
+                if (performerKey == normalize(name)) {
+                    moveName = normalize(LegalChargedMoveTextResolver.namedAnnouncementReading(match.groupValues[2], moves))
+                }
+                moves
             }
             val selection = if (ActivePokemonSide.PLAYER in activeSides) {
                 val player = pokemon(activeSpeciesBySide.getValue(ActivePokemonSide.PLAYER)) ?: return null
@@ -156,8 +179,11 @@ class ChargedMoveAnnouncementInference(
                 activeSides.isNotEmpty() -> null // Mirrors still need independent direction evidence.
                 else -> rosterSideForSpecies(speciesName)
             } ?: return null
+            // A roster can locate the trainer, but a different active species
+            // must not spend energy for the named performer during a handoff.
+            if (activeSides.isEmpty() && activeSpeciesBySide[side] != null) return null
             pokemon = pokemon(activeSpeciesBySide[side] ?: speciesName) ?: return null
-            val exact = LegalChargedMoveTextResolver.bestMatches(moveName, pokemon.chargedMoves).singleOrNull()?.move
+            val exact = LegalChargedMoveTextResolver.bestMatches(moveName, namedMoves ?: pokemon.chargedMoves).singleOrNull()?.move
             move = exact ?: selection?.move ?: return null
             if (exact == null || activeSides.size > 1) {
                 supportingIds = selection?.ids ?: return null
@@ -174,7 +200,8 @@ class ChargedMoveAnnouncementInference(
             val candidates = mutableListOf<Triple<ActivePokemonSide, Pokemon, LegalChargedMoveTextResolver.Match>>()
             for ((activeSide, name) in activeSpeciesBySide) {
                 val active = pokemon(name) ?: return null
-                LegalChargedMoveTextResolver.bestMatches(moveName, active.chargedMoves).forEach {
+                val moves = activeMoves(activeSide, active) ?: return null
+                LegalChargedMoveTextResolver.bestMatches(moveName, moves).forEach {
                     candidates += Triple(activeSide, active, it)
                 }
             }
@@ -184,13 +211,23 @@ class ChargedMoveAnnouncementInference(
             supportingIds = activeAtUse.values.map { it.id }
             basis = "ANNOUNCED_CHARGED_MOVE_AND_UNIQUE_ACTIVE_MOVEPOOL"
         }
+        if (side == ActivePokemonSide.OPPONENT) opponentReference?.first?.let { moves ->
+            // Text recognition groups equal labels. A label still cannot
+            // choose between distinct mechanical definitions.
+            if (moves.filter { normalize(it.name) == normalize(move.name) }.distinct().size != 1) return null
+        }
         // OCR can publish the same on-screen announcement with and without
         // punctuation. Preserve both raw readings, but debit this use only once.
         val spend = Spend(side, normalize(pokemon.name), normalize(move.name), at)
         if (recentSpends.any {
                 it.side == spend.side && it.species == spend.species && it.move == spend.move &&
                     kotlin.math.abs(it.at - at) <= ANNOUNCEMENT_EPISODE_NANOS
-            }) return null
+            }) {
+            // This reading already has an episode. Keep its raw testimony
+            // but stop re-resolving it on every later type or HP update.
+            pendingAnnouncements.remove(article)
+            return null
+        }
         recentSpends.addLast(spend)
         while (recentSpends.size > 64) recentSpends.removeFirst()
         return ChargedMoveAnnouncementDerivation(
@@ -204,7 +241,7 @@ class ChargedMoveAnnouncementInference(
                         .singleOrNull()?.repairBasis?.let { "_$it" }.orEmpty()
                 }
             ),
-            predecessorIds = listOf(article.id) + supportingIds,
+            predecessorIds = (listOf(article.id) + supportingIds + opponentReference?.second.orEmpty()).distinct(),
             observedArticle = article
         )
     }

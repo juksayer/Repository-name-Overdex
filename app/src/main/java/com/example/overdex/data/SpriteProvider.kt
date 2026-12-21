@@ -69,12 +69,9 @@ class LocalSpriteProvider(private val assetManager: AssetManager) : SpriteProvid
         return getSpriteUrl(id)
     }
 
-    /** Regional forms share a dex number; never substitute ordinary Raichu artwork. */
+    /** Use the resolved form for both camera angles while keeping the shared dex number. */
     fun getReplaySpriteUrl(id: Int, speciesName: String, back: Boolean): String {
-        if (id == 26 && speciesName.contains("(Alolan)", ignoreCase = true)) {
-            val view = if (back) "back/" else ""
-            return "file:///android_asset/sprites/pokemon/forms/${view}26-alolan.png"
-        }
+        replayFormSpriteUrl(id, speciesName, back)?.let { return it }
         return if (back) getBackSpriteUrl(id) else getSpriteUrl(id)
     }
 
@@ -104,4 +101,11 @@ class LocalSpriteProvider(private val assetManager: AssetManager) : SpriteProvid
     }
 
     private fun getPlaceholderUrl(): String = ""
+}
+
+internal fun replayFormSpriteUrl(id: Int, speciesName: String, back: Boolean): String? {
+    if (id != 26 && id != 38) return null
+    if (!speciesName.contains("(Alolan)", ignoreCase = true)) return null
+    val view = if (back) "back/" else ""
+    return "file:///android_asset/sprites/pokemon/forms/${view}$id-alolan.png"
 }

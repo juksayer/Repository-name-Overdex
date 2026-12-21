@@ -6,6 +6,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SpeciesCheckCoordinatorTest {
+    @Test fun acceptedReplacementBlocksStaleFormUntilItsOwnArticleArrives() {
+        val prior = time
+        time += 100_000_000L
+        checks.verifyAppearance(side, "DEPARTURE", "leaving", time)
+        assertFalse(checks.allowsOpponentForm("Ninetales", prior))
+        val fresh = checks.windowFor(side, time)!!
+        assertNotNull(checks.acceptImmediate(side, fresh.id, "Gallade", "new", time, true))
+        assertFalse(checks.needsNativeBadge(side))
+        assertFalse(checks.allowsOpponentForm("Ninetales", prior))
+        assertFalse(checks.allowsOpponentForm("Ninetales", time))
+        assertTrue(checks.allowsOpponentForm("Gallade", time))
+        assertTrue(checks.allowsOpponentForm("Ninetales", time + 1))
+        checks.restartObservationAttempt()
+        assertTrue(checks.allowsOpponentForm("Ninetales", prior))
+    }
+
     @Test fun hiddenBadgeStaysPendingAndOldGalladeReadCannotCloseJumpluffCheck() {
         checks.request(side, "CHARGE", "camera")
         val old = checks.windowFor(side, time)!!

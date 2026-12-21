@@ -245,7 +245,8 @@ class FastMoveUseInference(private val onRebuild: ((String, Int) -> Unit)? = nul
                 phase.held.clear()
                 resumed.forEach { held ->
                     val time = held.evidence.article.monotonicTimeNanos ?: return@forEach
-                    if (!isDecisionPaused(time)) enqueueEvidence(held.side, held.appearance, held.evidence)
+                    if (!isDecisionPaused(time) && chargedPauses.none { time in it.start..it.end })
+                        enqueueEvidence(held.side, held.appearance, held.evidence)
                 }
                 return flushExpired(watermarkNanos)
             }
@@ -304,7 +305,7 @@ class FastMoveUseInference(private val onRebuild: ((String, Int) -> Unit)? = nul
                     val phase = chargedPauses.lastOrNull { atNanos in it.start..it.end }
                     when {
                         phase == null -> enqueueEvidence(side, appearanceAt(side, atNanos), measured)
-                        !phase.confirmedEnd && watermarkNanos <= phase.end + DELIVERY_GRACE_NANOS -> {
+                        !phase.confirmedEnd && watermarkNanos <= phase.end + CHARGE_RECEIPT_GRACE_NANOS -> {
                             if (phase.held.none { it.evidence.article.id == article.id })
                                 phase.held += HeldEvidence(side, appearanceAt(side, atNanos), measured)
                             if (phase.held.size > MAX_HELD_CHARGE_EVIDENCE) phase.held.removeAt(0)
@@ -629,7 +630,7 @@ class FastMoveUseInference(private val onRebuild: ((String, Int) -> Unit)? = nul
 
     private fun flushExpired(atNanos: Long): List<FastMoveUseDerivation> {
         reconcileRecipientAudio()
-        chargedPauses.filter { atNanos > it.end + DELIVERY_GRACE_NANOS }.forEach { it.held.clear() }
+        chargedPauses.filter { atNanos > it.end + CHARGE_RECEIPT_GRACE_NANOS }.forEach { it.held.clear() }
         val ready = resolvePending(pending).filter { resolved ->
             val use = resolved.use
             // A repeat remains a newly received pulse even while provisionally
@@ -837,6 +838,10 @@ class FastMoveUseInference(private val onRebuild: ((String, Int) -> Unit)? = nul
         const val MAX_HP_HISTORY = 160
         const val MAX_IMPACT_HISTORY = 96
         const val CHARGED_MAX_PHASE_NANOS = 12_000_000_000L
+        // An unrelated reader can pass the provisional phase end long before the
+        // announcement arrives. Keep only bounded evidence for one extra phase.
+        // This neither extends the play pause nor delays ordinary hit fusion.
+        const val CHARGE_RECEIPT_GRACE_NANOS = CHARGED_MAX_PHASE_NANOS
         const val MAX_HELD_CHARGE_EVIDENCE = 128
         const val CHARGED_IMPACT_TAIL_NANOS = 750_000_000L
         val EVIDENCE_ORDER = listOf(

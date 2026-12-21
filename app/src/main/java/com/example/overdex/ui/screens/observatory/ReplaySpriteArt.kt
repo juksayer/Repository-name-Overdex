@@ -20,7 +20,7 @@ internal data class ReplaySpriteArt(val image: ImageBitmap, val bounds: ReplaySp
 internal fun ReplayCombatant?.spriteArtKey(back: Boolean): ReplaySpriteArtKey? {
     val combatant = this ?: return null
     val id = combatant.speciesId ?: return null
-    return ReplaySpriteArtKey(id, combatant.speciesName, back)
+    return ReplaySpriteArtKey(id, combatant.referenceName, back)
 }
 
 internal fun replaySpriteRequest(context: Context, url: String): ImageRequest =

@@ -2,6 +2,7 @@ package com.example.overdex.battle.inference
 
 import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.custody.ActivePokemonSpeciesWitnessed
+import com.example.overdex.battle.custody.ActivePokemonTypesWitnessed
 import com.example.overdex.battle.custody.RawTestimony
 import com.example.overdex.battle.custody.SourceId
 import com.example.overdex.battle.reality.ArticleId
@@ -46,6 +47,102 @@ class ChargedMoveAnnouncementInferenceTest {
         )
     )
     private val inference = ChargedMoveAnnouncementInference(SinglePokemonKnowledge(pokemon))
+
+    private val ninetales = pokemon.copy(
+        id = 38, name = "Ninetales", types = listOf(PokemonType.FIRE),
+        chargedMoves = listOf(Move("Overheat", PokemonType.FIRE, 130, 55, false)),
+    )
+    private val chillingWater = Move("Chilling Water", PokemonType.WATER, 60, 45, false)
+    private val foxBadge = article("fox", SourceId("OPPONENT_SPECIES_OVERLAY_PIPELINE"),
+        ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, "Ninetales", 38))
+        .copy(monotonicTimeNanos = 87_456_731_369L)
+    private val iceFairy = article("icons", SourceId("OPPONENT_ACTIVE_TYPE_ICONS_WITNESS"),
+        ActivePokemonTypesWitnessed(ActivePokemonSide.OPPONENT, listOf(PokemonType.ICE, PokemonType.FAIRY), .7258652f))
+        .copy(monotonicTimeNanos = 88_820_807_494L)
+    private val waterBanner = announcement("water", "Ninetales used Chilling Water!")
+        .copy(monotonicTimeNanos = 115_423_742_801L)
+
+    @Test fun `Pixel opponent form scopes both out-of-order banners to one Chilling Water spend`() = runBlocking {
+        val lookups = mutableListOf<Long>()
+        val resolver = ChargedMoveAnnouncementInference(SinglePokemonKnowledge(ninetales),
+            opponentReferenceAt = { name, at ->
+                assertEquals("Ninetales", name)
+                lookups += at
+                if (at < 120_000_000_000L) listOf(chillingWater) to listOf(iceFairy.id) else null
+            })
+        resolver.accept(foxBadge, ::noRosterSide)
+        resolver.accept(iceFairy, ::noRosterSide)
+        val spend = requireNotNull(resolver.accept(waterBanner, ::noRosterSide))
+        assertEquals(waterBanner, spend.observedArticle)
+        assertEquals(ActivePokemonSide.OPPONENT, spend.payload.side)
+        assertEquals("Ninetales", spend.payload.speciesName)
+        assertEquals("Chilling Water", spend.payload.moveName)
+        assertEquals(45, spend.payload.energyCost)
+        assertEquals(listOf(waterBanner.id, foxBadge.id, iceFairy.id), spend.predecessorIds)
+        resolver.accept(foxBadge.copy(id = ArticleId("repeat-badge"), monotonicTimeNanos = 115_073_758_287L), ::noRosterSide)
+        assertNull(resolver.accept(waterBanner.copy(id = ArticleId("earlier"), monotonicTimeNanos = 115_073_758_287L), ::noRosterSide))
+        assertNull(resolver.accept(iceFairy.copy(id = ArticleId("repeat-icons")), ::noRosterSide))
+        assertEquals(listOf(115_423_742_801L, 115_073_758_287L), lookups)
+        val fire = announcement("fire", "Ninetales used Overheat!")
+        assertNull(resolver.accept(fire.copy(monotonicTimeNanos = 118_000_000_000L), ::noRosterSide))
+        // A new appearance may have the same bare label but a different pool.
+        resolver.accept(species("switch", ActivePokemonSide.OPPONENT).copy(monotonicTimeNanos = 120_000_000_000L), ::noRosterSide)
+        resolver.accept(foxBadge.copy(id = ArticleId("return"), monotonicTimeNanos = 130_000_000_000L), ::noRosterSide)
+        assertNull(resolver.accept(waterBanner.copy(id = ArticleId("later-water"), monotonicTimeNanos = 135_000_000_000L), ::noRosterSide))
+        assertEquals("Overheat", resolver.accept(fire.copy(id = ArticleId("later-fire"), monotonicTimeNanos = 136_000_000_000L), ::noRosterSide)?.payload?.moveName)
+    }
+
+    @Test fun `late opponent form evidence resolves the original banner even after a switch`() = runBlocking {
+        var confirmed = false
+        val resolver = ChargedMoveAnnouncementInference(SinglePokemonKnowledge(ninetales),
+            opponentReferenceAt = { _, at ->
+                assertEquals(waterBanner.monotonicTimeNanos, at)
+                if (confirmed) listOf(chillingWater) to listOf(iceFairy.id) else emptyList<Move>() to emptyList<ArticleId>()
+            })
+        resolver.accept(foxBadge, ::noRosterSide)
+        assertNull(resolver.accept(waterBanner, ::noRosterSide))
+        resolver.accept(species("switch", ActivePokemonSide.OPPONENT).copy(monotonicTimeNanos = 120_000_000_000L), ::noRosterSide)
+        confirmed = true
+        val spend = requireNotNull(resolver.accept(iceFairy, ::noRosterSide))
+        assertEquals(waterBanner, spend.observedArticle)
+        assertEquals("Ninetales", spend.payload.speciesName)
+        assertEquals("Chilling Water", spend.payload.moveName)
+        assertEquals(listOf(waterBanner.id, foxBadge.id, iceFairy.id), spend.predecessorIds)
+        assertNull(resolver.accept(iceFairy, ::noRosterSide))
+    }
+
+    @Test fun `scoped pool cannot select a conflicting cost or select an opponent in a mirror`() = runBlocking {
+        val resolver = ChargedMoveAnnouncementInference(SinglePokemonKnowledge(ninetales),
+            opponentReferenceAt = { _, _ ->
+                listOf(chillingWater, chillingWater.copy(energy = 55)) to listOf(iceFairy.id)
+            })
+        resolver.accept(foxBadge, ::noRosterSide)
+        assertNull(resolver.accept(waterBanner, ::noRosterSide))
+        val mirror = ChargedMoveAnnouncementInference(SinglePokemonKnowledge(ninetales),
+            opponentReferenceAt = { _, _ -> listOf(chillingWater) to listOf(iceFairy.id) })
+        mirror.accept(foxBadge, ::noRosterSide)
+        mirror.accept(article("player", SourceId("SPECIES"),
+            ActivePokemonSpeciesWitnessed(ActivePokemonSide.PLAYER, "Ninetales", 38)), ::noRosterSide)
+        assertNull(mirror.accept(waterBanner, ::noRosterSide))
+    }
+
+    @Test fun `an unresolved opponent pool cannot eliminate a possible user or borrow another species banner`() = runBlocking {
+        val knowledge = object : PokemonKnowledge {
+            override suspend fun getPokemonByName(name: String) = listOf(ninetales, pokemon).find { it.name == name }
+            override suspend fun getPokemonById(id: Int) = listOf(ninetales, pokemon).find { it.id == id }
+            override suspend fun getAllSpeciesNames() = setOf(ninetales.name, pokemon.name)
+        }
+        val resolver = ChargedMoveAnnouncementInference(knowledge,
+            opponentReferenceAt = { _, _ -> emptyList<Move>() to emptyList<ArticleId>() })
+        resolver.accept(foxBadge, ::noRosterSide)
+        val other = announcement("other", "Turtonator used Overheat!").copy(monotonicTimeNanos = 110_000_000_000L)
+        assertNull(resolver.accept(other) { ActivePokemonSide.OPPONENT })
+        resolver.accept(species("player", ActivePokemonSide.PLAYER), ::noRosterSide)
+        val nickname = announcement("nickname", "used Dragon Pulse!").copy(monotonicTimeNanos = 115_000_000_000L)
+        assertNull(resolver.accept(nickname, ::noRosterSide))
+        val player = nickname.copy(id = ArticleId("named-player"), payload = RawTestimony("Turtonator used Dragon Pulse!"))
+        assertEquals(ActivePokemonSide.PLAYER, resolver.accept(player, ::noRosterSide)?.payload?.side)
+    }
 
     @Test fun `late publication of an earlier badge resolves a pending move with original time and both links`() = runBlocking {
         val raw = announcement("pending", "Turtonator used Dragon Pulse!").copy(monotonicTimeNanos = 20L)

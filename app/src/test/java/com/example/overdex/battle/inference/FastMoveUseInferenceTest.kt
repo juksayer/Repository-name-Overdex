@@ -364,6 +364,25 @@ class FastMoveUseInferenceTest {
         assertTrue(inference.flush().isEmpty())
     }
 
+    @Test fun `a later result frame cannot expire resumed hits before the delayed charge release arrives`() {
+        val inference = startedInference()
+        inference.accept(article("player", 107_181_000_000L,
+            ActivePokemonSpeciesWitnessed(ActivePokemonSide.PLAYER, "Corviknight", 823)))
+        inference.accept(article("incoming", 108_174_000_000L, AttackIncoming))
+        inference.accept(article("impact", 115_800_000_000L,
+            ActiveHpBarDamageTickMeasured(ActivePokemonSide.PLAYER, .9f, .7f, .2f)))
+        inference.accept(article("status", 121_457_000_000L, RawTestimony("other reader")))
+        val hits = listOf(118_512_000_000L, 119_966_000_000L)
+        for (at in hits) inference.accept(article("tick-$at", at,
+            ActiveHpBarDamageTickMeasured(ActivePokemonSide.OPPONENT, .05f, .02f, .03f)))
+        assertTrue(inference.accept(article("result-frame", 126_916_000_000L, RawTestimony("frame"))).isEmpty())
+        assertTrue(inference.flush().isEmpty())
+        val release = article("release", 115_424_000_000L, ChargeMoveUsedAnnounced).copy(recordedAt = 128_021L)
+        val uses = inference.accept(release) + inference.accept(release) + inference.flush()
+        assertEquals(hits, uses.map { it.observedArticle.monotonicTimeNanos })
+        assertTrue(uses.all { it.payload.attackerSpeciesName == "Corviknight" })
+    }
+
     @Test fun `missing charge announcement cannot suppress every later hit`() {
         val inference = startedInference()
         inference.accept(article("qte", 1_000_000_000L, com.example.overdex.battle.custody.GetReadyWitnessed))

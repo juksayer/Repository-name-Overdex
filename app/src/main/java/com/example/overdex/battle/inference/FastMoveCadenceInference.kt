@@ -77,7 +77,10 @@ data class FastMoveCandidateSnapshot(
     val referencePool: FormMoveCandidates,
     val remainingDefinitions: List<Move>,
     val identifiedDefinition: Move?,
-)
+) {
+    val preference: FastMovePreference? = if (identifiedDefinition == null && referencePool.complete)
+        FastMovePreference.choose(remainingDefinitions, audioPreference) else null
+}
 
 /** Resolves measured cadence only when the evidence distinguishes one definition. */
 class FastMoveCadenceInference(
@@ -197,6 +200,8 @@ class FastMoveCadenceInference(
     private val pendingReferenceSounds = mutableListOf<RealityArticle>()
     private val audioEntryCues = mutableMapOf<ActivePokemonSide, Pair<Long, ArticleId>>()
     private val chargedEffectivenessWindow = ChargedMoveEffectivenessWindow()
+    private var effectivenessStart = Long.MIN_VALUE
+    private var effectivenessEnd = Long.MAX_VALUE
     private data class CandidatePresentation(
         val remainingMoveKeys: Set<String>,
         var snapshot: FastMoveCandidateSnapshot,
@@ -272,6 +277,15 @@ class FastMoveCadenceInference(
             rawImpactArticles.clear()
             states.values.forEach { it.referenceSounds.clear() }
         }
+        when (article.payload) {
+            is MatchEnded -> article.monotonicTimeNanos?.let { effectivenessEnd = minOf(effectivenessEnd, it) }
+            com.example.overdex.battle.custody.ObservationRestartedByUser -> {
+                effectivenessStart = article.monotonicTimeNanos ?: latestEvidenceAtNanos
+                effectivenessEnd = Long.MAX_VALUE
+                pendingEffectiveness.clear()
+            }
+            else -> Unit
+        }
         val announcedText = (article.payload as? com.example.overdex.battle.custody.RawTestimony)?.data as? String
         if (article.payload is ChargeMoveUsedAnnounced ||
             article.payload is com.example.overdex.battle.custody.ChargedMoveEnergySpent ||
@@ -287,6 +301,7 @@ class FastMoveCadenceInference(
         }
         if (chargeGuard != null) {
             val sourceAt = article.monotonicTimeNanos ?: return emptyList()
+            chargedEffectivenessWindow.observeGuard(sourceAt, chargeGuard)
             // The two transient OCR crops have independent admission delays.
             // A retained Get Ready frame can arrive after its used-move cue;
             // keep that historical testimony without resetting the cadence
@@ -303,7 +318,10 @@ class FastMoveCadenceInference(
                 it.referenceSounds.clear()
             }
             pending.clear()
-            pendingEffectiveness.clear()
+            // Keep pre-charge opponent strips waiting for species confirmation.
+            pendingEffectiveness.removeAll {
+                (it.payload as FastMoveEffectivenessWitnessed).damagedSide != ActivePokemonSide.OPPONENT
+            }
             recentUses.clear()
             rawImpactArticles.clear()
             pendingReferenceSounds.clear()
@@ -1025,8 +1043,13 @@ class FastMoveCadenceInference(
         article: RealityArticle,
         witnessed: FastMoveEffectivenessWitnessed
     ): List<FastMoveCadenceDerivation> {
-        if ((article.monotonicTimeNanos ?: Long.MAX_VALUE) < cadenceFloorNanos) return emptyList()
-        if (article.monotonicTimeNanos?.let(chargedEffectivenessWindow::contains) == true) return emptyList()
+        val observedAt = article.monotonicTimeNanos ?: return emptyList()
+        if (observedAt < effectivenessStart || observedAt >= effectivenessEnd ||
+            chargedEffectivenessWindow.excludesText(observedAt)) return emptyList()
+        // Only the opponent strip can recover our move across a later charge.
+        // Incoming attacks and unsided messages retain the current cadence boundary.
+        val opponentStrip = witnessed.damagedSide == ActivePokemonSide.OPPONENT
+        if (!opponentStrip && observedAt < cadenceFloorNanos) return emptyList()
         val attackingSides = witnessed.damagedSide?.let { listOf(it.opposite()) }
             ?: alignedUses(article, witnessed)
                 .map { (it.payload as FastMoveUseObserved).attackingSide }
@@ -1043,44 +1066,39 @@ class FastMoveCadenceInference(
             attacker.possibleMoves.any { effectivenessCompatible(it.type, defender.typeOptions, witnessed.effectiveness) }
         }
         // Unsided text during simultaneous hits cannot narrow both combatants.
-        if (witnessed.damagedSide == null && attributableSides.size != 1) return emptyList()
-        val candidates = attributableSides.flatMap { attackingSide ->
-            val attacker = states[attackingSide] ?: return@flatMap emptyList()
-            val defender = states[attackingSide.opposite()] ?: return@flatMap emptyList()
-            if (attacker.confirmedConfiguredMove) return@flatMap emptyList()
-            val observedAt = article.monotonicTimeNanos
-            if (observedAt != null &&
-                (observedAt < attacker.activeSinceNanos || observedAt < defender.activeSinceNanos)
-            ) {
-                // OCR may finish after a switch. Never apply an older phrase to
-                // the newer pair merely because its article arrived later.
-                return@flatMap emptyList()
-            }
-            if (attacker.effectivenessEvidence.none { it.article.id == article.id }) {
-                // Keep the first and newest read of a run, so repeated text
-                // cannot evict the constraints learned against earlier defenders.
-                val lastTwo = attacker.effectivenessEvidence.takeLast(2)
-                if (lastTwo.size == 2 && lastTwo.all {
-                    it.effectiveness == witnessed.effectiveness && it.defenderTypeOptions == defender.typeOptions
-                }) attacker.effectivenessEvidence.removeAt(attacker.effectivenessEvidence.lastIndex)
-                attacker.effectivenessEvidence += EffectivenessEvidence(
-                    article = article,
-                    effectiveness = witnessed.effectiveness,
-                    defenderTypeOptions = defender.typeOptions,
-                    defenderArticleId = defender.speciesArticleId,
-                    defenderAppearance = defender.appearanceEvidence,
-                )
-                if (attacker.effectivenessEvidence.size > MAX_EFFECTIVENESS_HISTORY) {
-                    attacker.effectivenessEvidence.removeAt(0)
-                }
-            }
-            candidateMovesFromEffectiveness(attacker)
-                .filter { move -> effectivenessCompatible(move.type, defender.typeOptions, witnessed.effectiveness) }
-                .map { move -> attacker to move }
+        val side = attributableSides.singleOrNull() ?: return emptyList()
+        val attacker = states.getValue(side)
+        val defender = states.getValue(side.opposite())
+        if (observedAt < attacker.activeSinceNanos || observedAt < defender.activeSinceNanos) return emptyList()
+        if (attacker.confirmedConfiguredMove) return emptyList()
+
+        val history = attacker.effectivenessEvidence
+        if (history.any { it.article.id == article.id }) return emptyList()
+        history += EffectivenessEvidence(article, witnessed.effectiveness, defender.typeOptions,
+            defender.speciesArticleId, defender.appearanceEvidence)
+        // OCR may finish out of order. Compare contradictory readings in source order
+        // and keep only the first and last frames of each uninterrupted run.
+        history.sortBy { it.article.monotonicTimeNanos }
+        for (index in history.lastIndex - 1 downTo 1) {
+            val middle = history[index]
+            if (history[index - 1].sameReading(middle) && history[index + 1].sameReading(middle))
+                history.removeAt(index)
         }
-        val (attacker, move) = candidates.singleOrNull() ?: return emptyList()
-        return identifyFromEffectiveness(attacker, move, article)
+        if (history.size > MAX_EFFECTIVENESS_HISTORY) history.removeAt(0)
+
+        val compatible = candidateMovesFromEffectiveness(attacker).filter {
+            effectivenessCompatible(it.type, defender.typeOptions, witnessed.effectiveness)
+        }
+        if (compatible.isEmpty()) return emptyList()
+        val unique = compatible.singleOrNull()
+        if (unique != null) return identifyFromEffectiveness(attacker, unique, article)
+        // The phrase can be the last missing constraint. Do not wait for a
+        // further hit, or use a provisional HUD ranking as a move identity.
+        return if (opponentStrip) publishCadenceIdentity(article, attacker) else emptyList()
     }
+
+    private fun EffectivenessEvidence.sameReading(other: EffectivenessEvidence): Boolean =
+        effectiveness == other.effectiveness && defenderArticleId == other.defenderArticleId
 
     private fun identifyFromEffectiveness(
         attacker: SideState,

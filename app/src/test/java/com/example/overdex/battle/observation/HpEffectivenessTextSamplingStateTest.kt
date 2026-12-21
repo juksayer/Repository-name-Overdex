@@ -53,6 +53,24 @@ class HpEffectivenessTextSamplingStateTest {
         assertNotNull(sampling.request(sample(SECOND), SECOND + 500_000_000L))
     }
 
+    @Test fun `a future HP lock cannot position an earlier frame`() {
+        val sampling = HpEffectivenessTextSamplingState()
+        assertNull(sampling.request(sample(SECOND + 1), SECOND))
+        assertNotNull(sampling.request(sample(SECOND), SECOND))
+    }
+
+    @Test fun `a future hit cannot accelerate or be cited by an earlier crop`() {
+        val sampling = HpEffectivenessTextSamplingState()
+        sampling.observeCue("future-hit", SECOND + 200_000_000L)
+        assertNull(requireNotNull(sampling.request(sample(SECOND), SECOND)).cueArticleId)
+        sampling.queued(SECOND)
+        val early = SECOND + 100_000_000L
+        assertNull(sampling.request(sample(early), early))
+        val hit = SECOND + 200_000_000L
+        sampling.observeCue("older-cue-delivered-late", SECOND)
+        assertEquals("future-hit", sampling.request(sample(hit), hit)?.cueArticleId)
+    }
+
     @Test fun `new match reset clears charge exclusion and old hit cue`() {
         val sampling = HpEffectivenessTextSamplingState()
         sampling.observeCue("old-hit", 2 * SECOND)

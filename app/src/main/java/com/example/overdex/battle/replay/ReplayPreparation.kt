@@ -193,7 +193,7 @@ internal suspend fun prepareReplay(
         }
         switchReview.archive
     } else savedArchive
-    val savedWithCredit = MatchEndAttackCredit.review(context, switchArchive)
+    val savedWithCredit = MatchEndAttackCredit.review(context, switchArchive, openArchive)
     val resultReviewMs = elapsed()
     val cache = if (uri != null && savedWithCredit.mediaIncluded && loadAudio == null && loadCrops == null) {
         val installedAt = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
@@ -201,7 +201,7 @@ internal suspend fun prepareReplay(
     } else null
     val withSavedEntry = if (uri != null && savedWithCredit.mediaIncluded && sharedReadings == null) {
         val withEntry = reviewArchivedOpponentEntry(context, savedWithCredit, openArchive, cache)
-        if (withEntry === savedWithCredit) savedWithCredit else MatchEndAttackCredit.review(context, withEntry)
+        if (withEntry === savedWithCredit) savedWithCredit else MatchEndAttackCredit.review(context, withEntry, openArchive)
     } else savedWithCredit
     val archive = if (withSavedEntry.mediaIncluded && (uri != null || openSavedRevision != null) &&
         ReplaySavedReplacementReader.hasCandidates(withSavedEntry)) {
@@ -226,7 +226,7 @@ internal suspend fun prepareReplay(
     val reviewKey = if (openSavedRevision != null && cache != null) {
         val retainedFrames = withContext(Dispatchers.IO) { retainedEndingFramesKey(archive, frames) }
         val entryIds = archive.articles.drop(savedWithCredit.articles.size).map { it.articleId }
-        cache.key(listOf("prepared-review-v28") + entryIds + retainedFrames)
+        cache.key(listOf("prepared-review-v29") + entryIds + retainedFrames)
     } else null
     val previous = if (sharedReadings == null) reviewKey?.let { cache?.read<CachedReplayReview>(it) } else null
     val diskReview = previous?.takeIf {
@@ -251,6 +251,8 @@ internal suspend fun prepareReplay(
     }
     val cacheLookupMs = elapsed() - resultReviewMs
     val names = MatchReplayModel.referencedSpeciesNames(archive).toSet()
+    val master by lazy { GameMasterLoader(context) }
+    val regionalForms = ReplayRegionalForms.read(archive) { master.allPokemon() }
     val ids = mutableMapOf<String, Int>()
     val fast = mutableMapOf<String, List<Move>>()
     val charged = mutableMapOf<String, List<Move>>()
@@ -258,8 +260,10 @@ internal suspend fun prepareReplay(
         for (name in newNames) {
             ensureActive()
             lookup.speciesId(name)?.let { ids[name] = it }
-            fast[name] = lookup.fastMoves(name)
-            charged[name] = lookup.chargedMoves(name)
+            for (reference in listOf(name) + regionalForms?.referencesFor(name).orEmpty()) {
+                fast[reference] = lookup.fastMoves(reference)
+                charged[reference] = lookup.chargedMoves(reference)
+            }
         }
     }
     resolveNames(names + cached?.identities.orEmpty().map { it.speciesName })
@@ -289,7 +293,7 @@ internal suspend fun prepareReplay(
             videoReview = videoReview, likelyConcessionContradicted = contradicted,
             recoveredChargeBanners = evidence.endingReview.recoveredChargeBanners,
             shieldCountReviews = evidence.endingReview.shieldCountReviews,
-            earlyShieldedCharges = evidence.endingReview.earlyShieldedCharges)
+            earlyShieldedCharges = evidence.endingReview.earlyShieldedCharges, regionalForms = regionalForms)
         model.eventMarkers
         model.attackSoundEvents
         model.matchEndNanos?.let(model::sceneAt)
@@ -342,7 +346,8 @@ internal suspend fun prepareReplay(
     }
     // Keep the previous entrance-audio inputs, but never publish these internal models.
     val originalView = MatchReplayModel(archive, ids.toMap(), fastMoveTypesByName = fastTypes,
-        fastMovesBySpeciesName = fast.toMap(), chargedMoveTypesByName = chargedTypes, chargedMovesBySpeciesName = charged.toMap())
+        fastMovesBySpeciesName = fast.toMap(), chargedMoveTypesByName = chargedTypes, chargedMovesBySpeciesName = charged.toMap(),
+        regionalForms = regionalForms)
     val entranceView = if (
         (endingReview.announcements.isNotEmpty() || endingReview.darkCropIds.isNotEmpty() ||
             endingReview.shieldImpacts.isNotEmpty() || endingReview.recoveredChargeBanners.isNotEmpty() ||
@@ -354,7 +359,7 @@ internal suspend fun prepareReplay(
             recoveredEndingAnnouncements = endingReview.announcements, endingDarkCropIds = endingReview.darkCropIds,
             shieldPanelReadings = endingReview.shieldPanels, shieldImpactReadings = endingReview.shieldImpacts,
             recoveredChargeBanners = endingReview.recoveredChargeBanners, shieldCountReviews = endingReview.shieldCountReviews,
-            earlyShieldedCharges = endingReview.earlyShieldedCharges)
+            earlyShieldedCharges = endingReview.earlyShieldedCharges, regionalForms = regionalForms)
     } else originalView
     progress(ReplayCropProgress("CHECKING SAVED SPECIES CROPS"))
     val crops = try {
@@ -387,15 +392,17 @@ internal suspend fun prepareReplay(
         ReplaySliverExchange.changesOnBothSides(
         archive.articles.filter { it.matchId == archive.matchId }, retained = retainedHp,
     ).filter { change -> change.departure != null || retainedHp.profiles.any { it.cropArticleId == change.damage.articleId } }
-    val audioView = if (slivers.isEmpty() || crops.isEmpty()) entranceView else
+    val audioView = if (crops.isEmpty() || (slivers.isEmpty() && regionalForms == null)) entranceView else
         MatchReplayModel(archive, ids, crops, recoveredEndingAnnouncements = endingReview.announcements, shieldPanelReadings = endingReview.shieldPanels,
             endingDarkCropIds = endingReview.darkCropIds, shieldImpactReadings = endingReview.shieldImpacts,
             recoveredChargeBanners = endingReview.recoveredChargeBanners, shieldCountReviews = endingReview.shieldCountReviews,
-            earlyShieldedCharges = endingReview.earlyShieldedCharges)
+            earlyShieldedCharges = endingReview.earlyShieldedCharges, regionalForms = regionalForms)
+    fun opponentFormAt(at: Long, dex: Int): String? = audioView.combatantFor("OPPONENT", at)
+        ?.takeIf { it.speciesId == dex }?.regionalForm?.referenceName
     val fastSearches = slivers.mapNotNull { change ->
         val scene = audioView.sceneAt(change.at)
-        val player = fast[scene.player?.speciesName].orEmpty()
-        val opponent = fast[scene.opponent?.speciesName].orEmpty()
+        val player = fast[scene.player?.referenceName].orEmpty()
+        val opponent = fast[scene.opponent?.referenceName].orEmpty()
         if (player.isEmpty() || opponent.isEmpty()) null
         else change.at to (player + opponent).mapTo(mutableSetOf()) { it.name }
     }.groupBy({ it.first }, { it.second }).mapValues { (_, pools) -> pools.flatten().toSet() }
@@ -403,7 +410,10 @@ internal suspend fun prepareReplay(
     progress(ReplayCropProgress("CHECKING ENDING AUDIO"))
     val audio = try {
         val participants = MatchReplayModel.audioParticipantNames(archive, crops)
-        val moves = participants.flatMap { fast[it].orEmpty() + charged[it].orEmpty() }.distinct()
+        val (players, opponents) = audioView.combatantAppearancesForSprites()
+        val references = (players + opponents).groupBy({ it.speciesName }, { it.referenceName })
+        val moves = participants.flatMap { references[it] ?: listOf(it) }.distinct()
+            .flatMap { fast[it].orEmpty() + charged[it].orEmpty() }.distinct()
         val speciesIds = participants.mapNotNull(ids::get).toSet()
         val blockIds = endingReview.announcements.mapNotNull { it.blockedCropId }.toSet()
         val blocks = archive.articles.filter { it.articleId in blockIds }.mapNotNull { it.monotonicTimeNanos }.toSet()
@@ -421,7 +431,7 @@ internal suspend fun prepareReplay(
         uri?.let {
             ReplayImpactFinish.read(archive, frames,
                 (fast.keys + charged.keys).associateWith { fast[it].orEmpty() + charged[it].orEmpty() },
-                audio, openArchive, readAsset, cache)
+                audio, openArchive, readAsset, cache, ::opponentFormAt)
         }
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -432,7 +442,7 @@ internal suspend fun prepareReplay(
     }
     progress(ReplayCropProgress("CHECKING FAST MOVE FINISH"))
     val fastFinish = try {
-        uri?.let { ReplayLastOpponentFastFinish.read(archive, GameMasterLoader(context), openArchive, readAsset, cache) }
+        uri?.let { ReplayLastOpponentFastFinish.read(archive, master, openArchive, readAsset, cache, ::opponentFormAt) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {

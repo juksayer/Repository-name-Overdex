@@ -37,6 +37,7 @@ internal object ReplayLastOpponentFastFinish {
     suspend fun read(
         archive: MatchArchive, catalog: GameMasterLoader,
         open: () -> InputStream?, asset: (String) -> ByteArray, cache: ReplayReviewCache?,
+        opponentFormAt: (Long, Int) -> String? = { _, _ -> null },
     ): ReplayLastOpponentFastEvidence? = withContext(Dispatchers.Default) {
         val rows = archive.articles.filter { it.matchId == archive.matchId && it.monotonicTimeNanos != null }
             .sortedBy { it.monotonicTimeNanos }
@@ -55,15 +56,16 @@ internal object ReplayLastOpponentFastFinish {
         }
         val badge = rows.lastOrNull { it.monotonicTimeNanos!! <= at && it.remainingBalls(recipient) != null }
         if (badge?.remainingBalls(recipient) != 1) return@withContext null
-        // A bare species badge leaves form open. Include every indexed form on both sides.
-        fun moves(id: Int): Map<String, Move>? {
-            val ids = catalog.allPokemon().filter { it.dex == id }.flatMap { it.fastMoves }.distinct()
+        // Keep all forms in the sound comparison until the appearance has its own form evidence.
+        fun moves(id: Int, form: String? = null): Map<String, Move>? {
+            val ids = catalog.allPokemon().filter { it.dex == id && (form == null || it.speciesName == form) }
+                .flatMap { it.fastMoves }.distinct()
             return ids.map { moveId -> catalog.getMove(moveId) ?: return null }.associate { m ->
                 m.name to Move(m.name, PokemonType.valueOf(m.type.uppercase()), m.power, m.energyGain, true, m.turns)
             }
         }
         val playerMoves = moves(player) ?: return@withContext null
-        val opponentMoves = moves(opponent) ?: return@withContext null
+        val opponentMoves = moves(opponent, opponentFormAt(at, opponent)) ?: return@withContext null
         if (playerMoves.isEmpty() || opponentMoves.isEmpty()) return@withContext null
         val audio = ArchivedEndingAudioRecognizer.recognize(archive, (playerMoves + opponentMoves).values.toList(),
             setOf(player, opponent), open, (at - 6*S)..at, null, asset, cache)

@@ -10,6 +10,7 @@ import com.example.overdex.battle.audio.WavPcm16
 import com.example.overdex.battle.audio.statSoundSha256
 import com.example.overdex.battle.inference.DepartureCryFaint
 import com.example.overdex.battle.inference.FastMoveUseEvidence
+import com.example.overdex.battle.inference.LiveFinishingHitResolver
 import com.example.overdex.battle.inference.VerifiedHpFaintResolver
 import com.example.overdex.battle.observation.ChargedImpactHpWatchPolicy
 import com.example.overdex.battle.observation.TeamRosterSpeciesAttributor
@@ -21,6 +22,7 @@ import com.example.overdex.battle.replay.ReplayPartialCryCandidate
 import com.example.overdex.battle.replay.ReplayPartialCryRecovery
 import com.example.overdex.battle.replay.ReplayRecoveredCry
 import java.io.File
+import java.io.InputStream
 
 /** Completed-match inference. Never use simulated swings as attack occurrences. */
 internal object MatchEndAttackCredit {
@@ -57,7 +59,7 @@ internal object MatchEndAttackCredit {
     private const val AUDIO_WINDOW = 15_000_000_000L
     private const val CRY_ENTRY_WINDOW = 3_000_000_000L
 
-    fun review(context: Context, archive: MatchArchive): MatchArchive {
+    fun review(context: Context, archive: MatchArchive, openArchive: (() -> InputStream?)? = null): MatchArchive {
         fun read(audio: ArchivedAudioCaptured): ByteArray? {
             if (!audio.sha256.matches(Regex("[0-9a-f]{64}"))) return null
             val file = File(context.filesDir, "artifacts/audio/sha256/${audio.sha256}.wav")
@@ -88,7 +90,10 @@ internal object MatchEndAttackCredit {
             }
         }
         return resolve(archive, laterSound = { rows, known, use, cry ->
-            laterMatchEndSound(rows, known, use, cry, ::loadMove, ::read)
+            laterMatchEndSound(rows, known, use, cry, ::loadMove) { audio ->
+                read(audio) ?: if (archive.mediaIncluded && openArchive != null)
+                    retainedFastMoveClip(audio, openArchive) else null
+            }
         }, checkWholeCry = { clips, participants, victim, window ->
             val lineup = references(participants)
             if (lineup.size != participants.size) null else wholeCryFromClips(clips, lineup, victim, window, ::read)
@@ -216,26 +221,35 @@ internal object MatchEndAttackCredit {
         val faint = exchange.lastOrNull { (it.payload as? ArchivedActivePokemonFaintedWitnessed)?.let { p ->
             p.side == losing && p.speciesName.equals(target.speciesName, true) } == true }
         if (faint != null && (faint.payload as ArchivedActivePokemonFaintedWitnessed).basis == BASIS) return archive
-        if (faint != null && archive.articles.filter { it.matchId == archive.matchId }.mapNotNull { it.payload as? ArchivedFinishingHitCredited }
-                .lastOrNull { it.faintArticleId == faint.articleId }?.let { it.valid && it.moveKind != "UNKNOWN" } == true) return archive
-        val move = exchange.lastOrNull { row ->
+        val priorDecision = faint?.let { loss -> archive.articles.lastOrNull {
+            it.matchId == archive.matchId && (it.payload as? ArchivedFinishingHitCredited)?.faintArticleId == loss.articleId
+        } }
+        val previous = priorDecision?.payload as? ArchivedFinishingHitCredited
+        if (previous != null && previous.valid && previous.moveKind != "UNKNOWN") return archive
+        val lastAttack = exchange.lastOrNull { row ->
             (faint == null || row.monotonicTimeNanos!! <= faint.monotonicTimeNanos!!) && when (val p = row.payload) {
                 is ArchivedFastMoveUseObserved -> p.attackingSide == winning && p.damagedSide == losing
                 is ArchivedChargedMoveEnergySpent -> p.side == winning
                 else -> false
             }
-        } ?: return archive
+        }
+        // A prior combatant's attack can precede an entire charge sequence. Start
+        // the sound check from the independently credited appearance in that case.
+        val upgrade = if (priorDecision != null && previous?.basis == LiveFinishingHitResolver.FINAL_CRY_OWNER)
+            ownerSound(before, faint, priorDecision, previous, winning, target, lastAttack, laterSound)
+        else null
+        val move = upgrade?.decision ?: lastAttack ?: return archive
         val use = move.payload as? ArchivedFastMoveUseObserved
         val charge = move.payload as? ArchivedChargedMoveEnergySpent
-        if (hasLaterChargeCue(exchange, move.monotonicTimeNanos!!, end, if (charge == null) "FAST" else "CHARGED"))
+        if (upgrade == null && hasLaterChargeCue(exchange, move.monotonicTimeNanos!!, end, if (charge == null) "FAST" else "CHARGED"))
             return archive
-        val owner = charge?.speciesName ?: use?.attackerSpeciesName ?: before.asReversed().asSequence()
+        val owner = upgrade?.owner ?: charge?.speciesName ?: use?.attackerSpeciesName ?: before.asReversed().asSequence()
             .filter { it.monotonicTimeNanos!! <= move.monotonicTimeNanos!! }
             .mapNotNull { activeIdentity(it.payload, winning)?.speciesName }.firstOrNull() ?: return archive
         // The final ball remains lit. Keep unusable readings in the archive, outside the lookback decision.
         val count = exchange.lastOrNull { nativeBallCount(it, losing) != null }
         val lastBall = count?.let { nativeBallCount(it, losing) } == 1
-        val useAt = move.monotonicTimeNanos!!
+        val useAt = upgrade?.sound?.measured?.excerptAtNanos ?: move.monotonicTimeNanos!!
         val targetId = identities.asSequence().drop(prior + 1).mapNotNull { it.second.speciesId }.lastOrNull()
         val participants = before.mapNotNull { (it.payload as? ArchivedActivePokemonSpeciesWitnessed)?.speciesId }.toSet()
         val recovered: ReplayCryMatch? = if (faint == null && targetId != null && lastBall && participants.size in 2..6) {
@@ -265,12 +279,13 @@ internal object MatchEndAttackCredit {
             survivedCharge(exchange.takeWhile { it.monotonicTimeNanos!! <= at }, losing, target.speciesName, useAt)
         }
         val identity = when {
+            upgrade != null -> upgrade.identity
             chargeSurvival != null -> fastIdentityAfterCharge(before, winning, owner, useAt)
             use != null -> fastMoveIdentity(before, winning, owner)
             else -> null
         }
         val known = identity?.payload as? ArchivedFastMoveIdentified
-        val existingCry = if (chargeSurvival != null && faint != null && hasTimedFaint(faint)) {
+        val existingCry = upgrade?.cry ?: if (chargeSurvival != null && faint != null && hasTimedFaint(faint)) {
             faint.evidenceReferences.orEmpty().mapNotNull(byId::get).singleOrNull { row ->
                 val cry = row.payload as? ArchivedBattleCryLocalized
                 cry != null && cry.speciesId == targetId && row.monotonicTimeNanos == at
@@ -279,7 +294,7 @@ internal object MatchEndAttackCredit {
         val stableExchange = chargeSurvival == null ||
             (!changedAppearance(exchange, winning, owner, useAt, at) &&
                 !changedAppearance(exchange, losing, target.speciesName, useAt, at))
-        val later = if ((recovered != null || existingCry != null) && known != null && stableExchange) {
+        val later = upgrade?.sound ?: if ((recovered != null || existingCry != null) && known != null && stableExchange) {
             laterSound(exchange, known, useAt, at)?.takeIf { sound ->
                 val onset = sound.measured.excerptAtNanos
                 chargeSurvival == null || (sound.measured.moveName.equals(known.moveName, true) &&
@@ -318,6 +333,56 @@ internal object MatchEndAttackCredit {
             evidence + listOfNotNull(loss.articleId, measured?.articleId, chargeSurvival?.articleId, identity?.articleId.takeIf { fast }),
             "FINISHING_HIT_INTERPRETER")
         return archive.copy(articles = archive.articles + newRows)
+    }
+
+    private data class OwnerSound(val decision: ArchivedRealityArticle, val owner: String,
+        val identity: ArchivedRealityArticle, val cry: ArchivedRealityArticle, val sound: MatchEndFastSound)
+
+    /** Upgrade a confirmed departure, never infer a departure from the winning attack. */
+    private fun ownerSound(rows: List<ArchivedRealityArticle>, faint: ArchivedRealityArticle,
+        decision: ArchivedRealityArticle, credit: ArchivedFinishingHitCredited, winning: String,
+        target: ArchivedActivePokemonSpeciesWitnessed, priorAttack: ArchivedRealityArticle?,
+        listen: (List<ArchivedRealityArticle>, ArchivedFastMoveIdentified, Long, Long) -> MatchEndFastSound?
+    ): OwnerSound? {
+        val at = faint.monotonicTimeNanos ?: return null
+        val victim = faint.payload as ArchivedActivePokemonFaintedWitnessed
+        val id = victim.speciesId ?: return null
+        val owner = credit.attackerSpeciesName
+        if (!credit.valid || credit.moveKind != "UNKNOWN" || decision.sourceId != "FINISHING_HIT_INTERPRETER" ||
+            credit.attackingSide != winning || credit.damagedSide != victim.side ||
+            credit.recipientSpeciesName != victim.speciesName || victim.basis != DepartureCryFaint.LAST ||
+            !wholeCryHasNoContradiction(rows, victim.side, winning, target, id, at)) return null
+        val cry = rows.singleOrNull { it.articleId == credit.cryArticleId && it.monotonicTimeNanos == at &&
+            it.articleId in faint.evidenceReferences.orEmpty() && (it.payload as? ArchivedBattleCryLocalized)?.speciesId == id
+        } ?: return null
+        val identity = rows.lastOrNull { it.monotonicTimeNanos!! <= at &&
+            (it.payload as? ArchivedFastMoveIdentified)?.side == winning } ?: return null
+        val known = identity.payload as ArchivedFastMoveIdentified
+        if (!known.speciesName.equals(owner, true) || known.moveDurationNanos !in 1..2_500_000_000L) return null
+        val since = identity.monotonicTimeNanos!!
+        if (changedAppearance(rows, winning, owner, since, at) ||
+            changedAppearance(rows, victim.side, target.speciesName, at, rows.last().monotonicTimeNanos!!)) return null
+        val priorAt = priorAttack?.monotonicTimeNanos ?: 0L
+        // Do not compete with a plausible supported hit or a pending charge.
+        if (priorAttack != null && priorAt >= since && (priorAttack.payload is ArchivedChargedMoveEnergySpent ||
+                ReplayMissingTickFinish.eligible(priorAt, at, known.moveDurationNanos))) return null
+        val sound = listen(rows, known, priorAt, at) ?: return null
+        val onset = sound.measured.excerptAtNanos
+        if (!sound.measured.moveName.equals(known.moveName, true) || onset < since || onset <= priorAt ||
+            !ReplayMissingTickFinish.eligible(onset, at, known.moveDurationNanos) || onset >= at ||
+            hasLaterChargeCue(rows, onset, rows.last().monotonicTimeNanos!!, "FAST") ||
+            changedAppearance(rows, victim.side, target.speciesName, onset, at)) return null
+        // A cue before the sound can still own the exchange if its release is missing.
+        val lastRelease = rows.lastOrNull { it.monotonicTimeNanos!! <= onset &&
+            it.payload == ArchivedChargeMoveUsedAnnounced }?.monotonicTimeNanos ?: Long.MIN_VALUE
+        if (hasLaterChargeCue(rows, maxOf(lastRelease, onset - 12_000_000_000L), onset, "FAST")) return null
+        for (side in listOf(winning, victim.side)) {
+            val actor = rows.lastOrNull { it.monotonicTimeNanos!! <= onset && activeIdentity(it.payload, side) != null }
+                ?.let { activeIdentity(it.payload, side) } ?: return null
+            if (!actor.speciesName.equals(if (side == winning) owner else target.speciesName, true)) return null
+        }
+        if (survivingRecipient(rows, victim.side, target.speciesName, onset + known.moveDurationNanos) != null) return null
+        return OwnerSound(decision, owner, identity, cry, sound)
     }
 
     private fun wholeCryWindow(rows: List<ArchivedRealityArticle>, entry: ArchivedRealityArticle,

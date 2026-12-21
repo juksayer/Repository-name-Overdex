@@ -31,6 +31,14 @@ class OpponentEnergyForecastTest {
         id, side, if (side == opponent) ActivePokemonSide.PLAYER else opponent,
         attackerSpeciesName = species, evidenceKinds = listOf("HP_BORDER_PULSE"))
 
+    @Test fun lateBareNameLoadCannotReplaceRefinedReferences() {
+        val forecast = engine(water)
+        forecast.registerInitialMoves("Sealeo", listOf(water, snow), emptyList())
+        assertEquals("Water Gun", forecast.estimate(nanos(5.0))!!.assumedMoveName)
+        forecast.registerMoves("Sealeo", listOf(snow))
+        assertEquals("Powder Snow", forecast.estimate(nanos(5.0))!!.assumedMoveName)
+    }
+
     @Test fun `five active seconds accrue expected energy even with no captured hit`() {
         val state = engine().estimate(nanos(5.0))!!
         assertEquals("Powder Snow", state.assumedMoveName)
@@ -43,6 +51,67 @@ class OpponentEnergyForecastTest {
         val quick = water.copy(name = "Quick", energy = 5)
         val slow = snow.copy(name = "Slow", energy = 20, turns = 5)
         assertEquals("Quick", engine(quick, slow).estimate(nanos(5.0))!!.assumedMoveName)
+    }
+
+    @Test fun `audio preference revises the estimate without creating a hit or promoting a guess`() {
+        val low = Move("Counter", PokemonType.FIGHTING, 8, 6, true, 2)
+        val high = Move("Low Kick", PokemonType.FIGHTING, 5, 8, true, 2)
+        val names = listOf(low.name, high.name)
+        val f = OpponentEnergyForecast().apply {
+            visible()
+            registerMoves("Annihilape", listOf(low, high))
+            add("species", -1.0, ActivePokemonSpeciesWitnessed(opponent, "Annihilape"))
+            add("go", 0.0, MatchStarted)
+        }
+        f.restrictCandidates("Annihilape", names)
+        assertEquals(56, f.estimate(nanos(7.0))!!.energy)
+        f.restrictCandidates("Annihilape", names, "counter")
+        val preferred = f.estimate(nanos(7.0))!!
+        assertEquals("Counter", preferred.assumedMoveName)
+        assertEquals(42, preferred.energy)
+        assertEquals(0, preferred.observedUses)
+        assertFalse(preferred.moveIdentified)
+        val before = f.projectionWork()
+        f.restrictCandidates("Annihilape", names.reversed(), "Counter")
+        assertEquals(preferred, f.estimate(nanos(7.0)))
+        assertEquals(before, f.projectionWork())
+        f.restrictCandidates("Annihilape", names)
+        assertEquals(56, f.estimate(nanos(7.0))!!.energy)
+        f.restrictCandidates("Annihilape", names, "Counter")
+        f.restrictCandidates("Annihilape", listOf("Low Kick"), "Counter")
+        assertEquals("Low Kick", f.estimate(nanos(7.0))!!.assumedMoveName)
+        f.restrictCandidates("Annihilape", names, "Counter")
+        f.restrictCandidates("Annihilape", emptyList())
+        assertEquals(56, f.estimate(nanos(7.0))!!.energy)
+    }
+
+    @Test fun `established identity beats an audio favorite and later energy assumption`() {
+        val f = engine()
+        val confirmed = FastMoveIdentified(opponent, "Sealeo", water.name, nanos(.5), null, 0, "EFFECTIVENESS_TEXT")
+        f.add("known", 2.0, confirmed)
+        f.restrictCandidates("Sealeo", listOf(water.name, snow.name), snow.name)
+        f.add("guess", 3.0, confirmed.copy(moveName = snow.name, basis = "HIGHER_ENERGY_TIE_BREAK_ASSUMPTION"))
+        val state = f.estimate(nanos(5.0))!!
+        assertTrue(state.moveIdentified)
+        assertEquals(water.name, state.assumedMoveName)
+        assertEquals(30, state.energy)
+    }
+
+    @Test fun `shared label cannot establish mechanics and equal gains do not name an arbitrary winner`() {
+        for (options in listOf(listOf(snow, snow.copy(energy = 6)), listOf(snow.copy(energy = 6), snow))) {
+            val f = engine(*options.toTypedArray())
+            f.restrictCandidates("Sealeo", listOf(snow.name), snow.name)
+            assertNull(f.estimate(nanos(5.0)))
+        }
+        val other = snow.copy(name = "Other")
+        val f = engine(snow, other)
+        val estimate = f.estimate(nanos(5.0))!!
+        assertEquals(40, estimate.energy)
+        assertFalse(estimate.moveIdentified)
+        assertFalse(estimate.assumedMoveName in setOf(snow.name, other.name))
+        f.restrictCandidates("Sealeo", listOf(snow.name, other.name), snow.name)
+        assertEquals(snow.name, f.estimate(nanos(5.0))!!.assumedMoveName)
+        assertFalse(f.estimate(nanos(5.0))!!.moveIdentified)
     }
 
     @Test fun `late identity revises projection without rewriting or double counting hits`() {

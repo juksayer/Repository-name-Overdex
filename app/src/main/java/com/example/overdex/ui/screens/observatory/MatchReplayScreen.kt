@@ -886,9 +886,9 @@ private fun ReadyReplayContent(
             val combatants = sceneTimes.flatMap { at ->
                 val exchange = model.sceneAt(at)
                 listOfNotNull(exchange.player, exchange.opponent)
-            }.distinctBy { it.speciesName }
-            val moves = combatants.flatMap { fastMovesBySpecies[it.speciesName].orEmpty() +
-                chargedMovesBySpecies[it.speciesName].orEmpty() }.distinctBy { it.name }
+            }.distinctBy { it.referenceName }
+            val moves = combatants.flatMap { fastMovesBySpecies[it.referenceName].orEmpty() +
+                chargedMovesBySpecies[it.referenceName].orEmpty() }.distinctBy { it.name }
             val species = combatants.mapNotNull { combatant ->
                 (combatant.speciesId ?: resolveSpeciesId(combatant.speciesName))?.let { it to combatant.displayName }
             }.toMap()
@@ -1571,7 +1571,7 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                 var playerDecodedFront by remember(playerArtworkCombatant?.speciesId, playerArtworkCombatant?.speciesName) {
                     mutableStateOf<ReplaySpriteVisibleBounds?>(null)
                 }
-                var opponentDecodedArt by remember(opponentArtworkCombatant?.speciesId, opponentArtworkCombatant?.speciesName) {
+                var opponentDecodedArt by remember(opponentArtworkCombatant?.speciesId, opponentArtworkCombatant?.referenceName) {
                     mutableStateOf<ReplaySpriteVisibleBounds?>(null)
                 }
                 val playerArt = playerPreparedArt?.bounds ?: if (playerDrawsBack) playerDecodedBack else playerDecodedFront
@@ -1977,7 +1977,8 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                         ?: scene.opponentResources
                     ReplayResourceBadge(opponentResources, "Opponent",
                         scene.opponentEnergy.takeIf { opponentArtworkMatchesState }, mirrored = true,
-                        types = typesFor(replacement?.badgeSpecies ?: opponentArtworkCombatant?.speciesName))
+                        types = if (replacement != null) typesFor(replacement.badgeSpecies)
+                            else opponentArtworkCombatant?.regionalForm?.types ?: typesFor(opponentArtworkCombatant?.speciesName))
                 }
                 val controlsOpacity = replacement?.controlsOpacity ?: 1f
                 if (controlsOpacity > 0f && playerArtworkMatchesState && scene.player != null && scene.playerSendInPose == null && !scene.player.isFainted && !scene.combatEnded && scene.outcome == null && scene.trainerConcession == null &&
@@ -2686,7 +2687,7 @@ internal fun ReplayCombatantSlot(
         contentAlignment = Alignment.Center
     ) {
         combatant?.speciesId?.takeIf { drawBody && (faintVisualInterval == null || endPose?.opacity != 0f) }?.let { speciesId ->
-            var decodedBounds by remember(speciesId, combatant.speciesName, drawBackSprite) {
+            var decodedBounds by remember(speciesId, combatant.referenceName, drawBackSprite) {
                 mutableStateOf<ReplaySpriteVisibleBounds?>(null)
             }
             val bounds = preparedArt?.bounds ?: decodedBounds
@@ -2752,8 +2753,8 @@ internal fun ReplayCombatantSlot(
             if (preparedArt != null) {
                 Image(preparedArt.image, description, imageModifier, contentScale = ContentScale.Fit, colorFilter = tint)
             } else {
-                val request = remember(context, speciesId, combatant.speciesName, drawBackSprite) {
-                    val url = LocalSpriteProvider(context.assets).getReplaySpriteUrl(speciesId, combatant.speciesName, drawBackSprite)
+                val request = remember(context, speciesId, combatant.referenceName, drawBackSprite) {
+                    val url = LocalSpriteProvider(context.assets).getReplaySpriteUrl(speciesId, combatant.referenceName, drawBackSprite)
                     replaySpriteRequest(context, url)
                 }
                 AsyncImage(

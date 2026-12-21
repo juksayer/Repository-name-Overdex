@@ -145,7 +145,7 @@ internal class ReplayTrainerProjection(
             if (!sameName(combatant.speciesName, entry.speciesName) || combatant.identityEstablishedAtNanos > impact)
                 return@mapNotNull null
             val isFast = entry.kind == ReplayCorrectionKind.FAST_MOVE
-            val scoped = moves.entries.firstOrNull { sameName(it.key, entry.speciesName) }?.value
+            val scoped = moves.entries.firstOrNull { sameName(it.key, combatant.referenceName) }?.value
                 ?.firstOrNull { it.isFast == isFast && sameName(it.name, entry.moveName.orEmpty()) }
             // The trainer may supply a valid move absent from the species' current
             // catalogue. A unique type from the match's other references can still

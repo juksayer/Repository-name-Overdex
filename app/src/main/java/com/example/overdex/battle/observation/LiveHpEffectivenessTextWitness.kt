@@ -26,7 +26,6 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -182,7 +181,9 @@ internal class LiveHpEffectivenessTextWitness(
                                         evidenceReferences = cueReferences,
                                         monotonicTimeNanos = sample.capturedAtMonotonicTimeNanos,
                                     )
-                                    rawReferences = cueReferences + "custody:${cropAccepted.sequenceNumber}"
+                                    // Compact archives follow article IDs. The receipt can cite
+                                    // the same crop immediately, even before Timeline publication.
+                                    rawReferences = cueReferences + match.acceptedLiveEvidenceArticle(cropAccepted).id.value
                                 }
                             }
                             lastEmittedAtByReading[readingKey] = sample.capturedAtMonotonicTimeNanos
@@ -271,35 +272,37 @@ internal class LiveHpEffectivenessTextWitness(
 internal class HpEffectivenessTextSamplingState {
     data class Request(val cueArticleId: String?)
 
-    private var burstUntilNanos = Long.MIN_VALUE
+    private var cueAtNanos = Long.MIN_VALUE
     private var currentCueId: String? = null
     private var lastQueuedNanos = Long.MIN_VALUE
     private var excludedThroughNanos = Long.MIN_VALUE
 
     @Synchronized
     fun observeCue(articleId: String, at: Long) {
-        if (at <= excludedThroughNanos) return
+        if (at <= excludedThroughNanos || at < cueAtNanos) return
         currentCueId = articleId
-        burstUntilNanos = at + BURST_WINDOW_NANOS
+        cueAtNanos = at
     }
 
     @Synchronized
     fun request(barSample: LiveActiveHpBarSample, capturedAt: Long): Request? {
+        // The HP and OCR collectors may receive different frames in either order.
+        if (barSample.capturedAtMonotonicTimeNanos > capturedAt) return null
         if (!barSample.fastMoveEvidenceAllowed) {
             // Check before throttling: even an intervening charge-camera frame
             // must invalidate the old hit cue. Its SUPER EFFECTIVE text belongs
             // to the charged move and must never enter the Fast Move OCR lane.
             excludedThroughNanos = maxOf(excludedThroughNanos, capturedAt,
                 barSample.capturedAtMonotonicTimeNanos)
-            burstUntilNanos = Long.MIN_VALUE
+            cueAtNanos = Long.MIN_VALUE
             currentCueId = null
             lastQueuedNanos = Long.MIN_VALUE
             return null
         }
         if (capturedAt <= excludedThroughNanos ||
-            abs(capturedAt - barSample.capturedAtMonotonicTimeNanos) > MAX_BAR_LOCK_AGE_NANOS
+            capturedAt - barSample.capturedAtMonotonicTimeNanos > MAX_BAR_LOCK_AGE_NANOS
         ) return null
-        val inBurst = capturedAt <= burstUntilNanos
+        val inBurst = currentCueId != null && capturedAt - cueAtNanos in 0..BURST_WINDOW_NANOS
         val interval = if (inBurst) BURST_SAMPLE_INTERVAL_NANOS else CONTINUOUS_SAMPLE_INTERVAL_NANOS
         if (lastQueuedNanos != Long.MIN_VALUE && capturedAt - lastQueuedNanos < interval) return null
         return Request(currentCueId.takeIf { inBurst })
@@ -312,7 +315,7 @@ internal class HpEffectivenessTextSamplingState {
 
     @Synchronized
     fun reset() {
-        burstUntilNanos = Long.MIN_VALUE
+        cueAtNanos = Long.MIN_VALUE
         currentCueId = null
         lastQueuedNanos = Long.MIN_VALUE
         excludedThroughNanos = Long.MIN_VALUE

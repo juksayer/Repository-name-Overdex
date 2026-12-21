@@ -9,11 +9,6 @@ import com.example.overdex.battle.inference.qualifiedHandoffCry
 internal object ReplayLastBallReturn {
     const val SOURCE = "REPLAY_LAST_BALL_RETURN"
     private const val SECOND = 1_000_000_000L
-    private data class Types(val row: ArchivedRealityArticle, val crop: ArchivedRealityArticle, val names: Set<String>) {
-        val at get() = requireNotNull(row.monotonicTimeNanos)
-        val ids get() = listOf(row.articleId, crop.articleId)
-    }
-
     data class Handoff(val identity: ReplayIdentityObservation, val resolution: TeamLossResolution)
 
     fun recover(archive: MatchArchive, losses: List<TeamLossResolution>): Handoff? {
@@ -69,18 +64,7 @@ internal object ReplayLastBallReturn {
                     p is ArchivedActivePokemonSpeciesWitnessed && p.side == "PLAYER" && p.speciesId in crySpecies
             }) return null
 
-        val types = rows.mapNotNull { row ->
-            val p = row.payload as? ArchivedActivePokemonTypesWitnessed ?: return@mapNotNull null
-            if (byId[row.articleId] != row || row.sourceId != "OPPONENT_ACTIVE_TYPE_ICONS_WITNESS" || p.side != "OPPONENT" ||
-                p.basis != "POKEMON_GO_TYPE_ICON_REFERENCE_MATCH" || p.similarity !in .70f..1f ||
-                p.types.size != 2 || p.types.distinct().size != 2) return@mapNotNull null
-            val crop = refs(row).mapNotNull(byId::get).singleOrNull { captured ->
-                val c = captured.payload as? ArchivedCropCaptured
-                captured.sourceId == "OPPONENT_ACTIVE_TYPE_ICONS_CAPTURE" && at(captured) == at(row) &&
-                    c?.cropName == "OpponentActiveTypeIconsCrop" && c.overlayBounds == null
-            } ?: return@mapNotNull null
-            Types(row, crop, p.types.toSet())
-        }
+        val types = verifiedOpponentTypes(rows, byId).filter { it.names.size == 2 }
         val changed = types.singleOrNull { lossAt - it.at in 1..SECOND } ?: return null
         val old = types.lastOrNull { changed.at - it.at in 1..3 * SECOND } ?: return null
         if (changed.names == old.names || at(countBefore) >= changed.at) return null

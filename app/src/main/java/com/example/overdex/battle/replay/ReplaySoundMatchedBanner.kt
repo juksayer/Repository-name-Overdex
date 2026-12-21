@@ -27,7 +27,8 @@ internal object ReplaySoundMatchedBanner {
     private fun letters(s: String) = s.filter(Char::isLetter).lowercase()
 
     suspend fun read(archive: MatchArchive, directory: File, moves: Map<String, List<Move>>,
-                     audio: ReplayAudioRecovery, open: () -> InputStream?, asset: (String) -> ByteArray, cache: ReplayReviewCache? = null
+                     audio: ReplayAudioRecovery, open: () -> InputStream?, asset: (String) -> ByteArray, cache: ReplayReviewCache? = null,
+                     opponentFormAt: (Long, Int) -> String? = { _, _ -> null },
     ): ReplayImpactEvidence? = withContext(Dispatchers.IO) {
         if (!archive.mediaIncluded || !directory.isDirectory) return@withContext null
         val rows = archive.articles.filter { it.matchId == archive.matchId && it.monotonicTimeNanos != null }
@@ -73,7 +74,7 @@ internal object ReplaySoundMatchedBanner {
         val (file, actor, name) = reads.singleOrNull() ?: return@withContext null
         val equipped = actor.chargedMoveNames + actor.fastMoveName
         val player = moves[actor.speciesName].orEmpty().filter { it.name in equipped }
-        val opposing = moves[target.speciesName].orEmpty()
+        val opposing = moves[opponentFormAt(at, cry.speciesId) ?: target.speciesName].orEmpty()
         if (player.map { it.name }.toSet() != equipped.toSet() || opposing.isEmpty()) return@withContext null
         val sounds = ArchivedEndingAudioRecognizer.recognize(archive, player + opposing,
             setOf(actor.speciesId, cry.speciesId), open, at-8*S..at+2*S, name, asset, cache)

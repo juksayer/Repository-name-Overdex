@@ -37,7 +37,11 @@ data class ObservedOpponentSpecies(
     val isProvisional: Boolean = false,
     val observedAtNanos: Long? = null,
     val lastHpPercent: Int? = null,
-)
+    val resolvedFormName: String? = null,
+) {
+    // Keep roster, HP and faint keys in the language of the original badge.
+    val referenceName: String get() = resolvedFormName ?: speciesName
+}
 
 data class OpponentMovePossibilities(
     val speciesName: String,
@@ -425,6 +429,7 @@ object DroidballOverlayPresentation {
         observedAtNanos: Long? = null,
         moveEnergy: Map<String, Int> = emptyMap(),
         matchId: String? = null,
+        resolvedFormName: String? = null,
     ) {
         if (matchId != null && (energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT)) return
         // An older badge can finish OCR after the replacement already has a confirmed move.
@@ -451,6 +456,7 @@ object DroidballOverlayPresentation {
                         isProvisional = false,
                         isFainted = TeamLossResolver.speciesKey(speciesName) in faintedSpeciesNames,
                         observedAtNanos = observedAtNanos,
+                        resolvedFormName = resolvedFormName,
                     )
                 }
             } else if (_opponentSpecies.value.size < 3) {
@@ -460,6 +466,7 @@ object DroidballOverlayPresentation {
                     isProvisional = false,
                     isFainted = TeamLossResolver.speciesKey(speciesName) in faintedSpeciesNames,
                     observedAtNanos = observedAtNanos,
+                    resolvedFormName = resolvedFormName,
                 )
             }
         } else if (existing == null && _opponentSpecies.value.size < 3) {
@@ -469,6 +476,7 @@ object DroidballOverlayPresentation {
                 isProvisional = true,
                 isFainted = TeamLossResolver.speciesKey(speciesName) in faintedSpeciesNames,
                 observedAtNanos = observedAtNanos,
+                resolvedFormName = resolvedFormName,
             )
         } else {
             _opponentSpecies.value = _opponentSpecies.value.map { observed ->
@@ -477,6 +485,7 @@ object DroidballOverlayPresentation {
                     // faint. Repeated identity evidence must not revive it.
                     observed.copy(
                         speciesId = speciesId ?: observed.speciesId,
+                        resolvedFormName = resolvedFormName,
                         isProvisional = observed.isProvisional && provisional,
                         observedAtNanos = observedAtNanos ?: observed.observedAtNanos,
                     )
