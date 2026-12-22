@@ -71,21 +71,23 @@ internal object ReplayMixedAudioRecovery {
     }
 
     fun measure(audio: Pcm16Audio, articleId: String, capturedAtNanos: Long, audioSha256: String,
-                references: List<ReplayAudioReference>, shortFragments: Boolean = false): List<ReplayMixedAudioCandidate> {
+                references: List<ReplayAudioReference>, shortFragments: Boolean = false): List<ReplayMixedAudioCandidate> =
+        measure(audio, articleId, capturedAtNanos, audioSha256, references, shortFragments, ReplayAudioFragmentPreparation())
+
+    fun measure(audio: Pcm16Audio, articleId: String, capturedAtNanos: Long, audioSha256: String,
+                references: List<ReplayAudioReference>, shortFragments: Boolean = false,
+                preparation: ReplayAudioFragmentPreparation): List<ReplayMixedAudioCandidate> {
         val length = if (shortFragments) RATE / 5 else FRAGMENT
         val query = StatChangeSoundMatcher.mono8k(audio)
         if (query.size !in length..(RATE * 4) || articleId.isBlank() || audioSha256.isBlank()) return emptyList()
         val window by lazy(LazyThreadSafetyMode.NONE) { CryWaveformMatcher.Query(query) }
         return references.asSequence().filter { !it.charged && it.speciesId == null }
             .distinctBy { it.name to it.sha256 }.flatMap { reference ->
-                val samples = StatChangeSoundMatcher.mono8k(reference.audio)
+                val samples = preparation.samples(reference)
                 if (samples.size !in (length * 2)..(RATE * 8)) return@flatMap emptyList()
                 val offsets = (0..samples.size - length step (length / 2)).toList()
                 if (offsets.size > CryWaveformMatcher.MAX_REFERENCES) return@flatMap emptyList()
-                val matcher = CryWaveformMatcher(offsets.mapIndexed { i, off ->
-                    CryWaveformReference(i + 1, reference.sha256,
-                        Pcm16Audio(RATE, 1, samples.copyOfRange(off, off + length)))
-                })
+                val matcher = preparation.matcher(reference, length, offsets)
                 val fragments = matcher.measureMono8k(window).map { fit ->
                     ReplayAudioFragment(articleId, capturedAtNanos, audioSha256, reference.sha256,
                         fit.offsetNanos, offsets[fit.speciesId - 1].toLong() * 1_000_000_000L / RATE,

@@ -69,8 +69,7 @@ internal object ReplayShieldPanel {
         val w = crop.cropRight - crop.cropLeft
         val h = crop.cropBottom - crop.cropTop
         if (w < 80 || h < 20) return null
-        val edges = (0..6).map { step ->
-            val y = (h - 1) * step / 6
+        fun edge(y: Int): Pair<Int, Int>? {
             var left = -1
             var right = -1
             var count = 0
@@ -87,13 +86,20 @@ internal object ReplayShieldPanel {
             }
             if (count !in (w * 16 / 100)..(w * 42 / 100) || count * 20 < (right - left + 1) * 19 ||
                 abs(left + right + 2 * crop.cropLeft - crop.sourceWidth) > crop.sourceWidth / 25) return null
-            left to right
+            return left to right
         }
-        if (edges.zipWithNext().any { (a, b) ->
-                val stepY = (h - 1) / 6
-                a.first - b.first !in (stepY * 35 / 100)..(stepY * 80 / 100 + 1) ||
-                    b.second - a.second !in (stepY * 35 / 100)..(stepY * 80 / 100 + 1)
-            }) return null
+        // A thin band of sky sometimes occupies the top of the strip. Only retry
+        // a missing top edge. Require seven full, centered rows in either view.
+        val top = edge(0)
+        val start = if (top == null) h / 6 else 0
+        var previous = top ?: edge(start) ?: return null
+        val dy = (h - 1 - start) / 6
+        val slope = (dy * 35 / 100)..(dy * 80 / 100 + 1)
+        for (step in 1..6) {
+            val current = edge(start + (h - 1 - start) * step / 6) ?: return null
+            if (previous.first - current.first !in slope || current.second - previous.second !in slope) return null
+            previous = current
+        }
         return ReplayShieldPanelReading(row.articleId, crop.sha256)
     }
 }

@@ -2,7 +2,6 @@ package com.example.overdex.battle.replay
 
 import kotlinx.serialization.Serializable
 import com.example.overdex.battle.audio.CryWaveformMatcher
-import com.example.overdex.battle.audio.CryWaveformReference
 import com.example.overdex.battle.audio.Pcm16Audio
 import com.example.overdex.battle.audio.StatChangeSoundMatcher
 import kotlin.math.abs
@@ -28,12 +27,21 @@ internal object ReplayPartialCryRecovery {
     data class Window(val pcm: ShortArray, val articleId: String, val at: Long, val hash: String)
 
     fun measure(audio: Pcm16Audio, articleId: String, capturedAtNanos: Long, audioSha256: String,
-                references: List<ReplayAudioReference>): List<ReplayPartialCryCandidate> {
-        return measureWindows(listOf(Window(StatChangeSoundMatcher.mono8k(audio), articleId, capturedAtNanos, audioSha256)), references)
+                references: List<ReplayAudioReference>): List<ReplayPartialCryCandidate> =
+        measure(audio, articleId, capturedAtNanos, audioSha256, references, ReplayAudioFragmentPreparation())
+
+    fun measure(audio: Pcm16Audio, articleId: String, capturedAtNanos: Long, audioSha256: String,
+                references: List<ReplayAudioReference>,
+                preparation: ReplayAudioFragmentPreparation): List<ReplayPartialCryCandidate> {
+        return measureWindows(listOf(Window(StatChangeSoundMatcher.mono8k(audio), articleId, capturedAtNanos, audioSha256)), references, preparation)
     }
 
     /** Fit distinct reference fragments on the source clock, including across a clip boundary. */
-    fun measureWindows(windows: List<Window>, references: List<ReplayAudioReference>): List<ReplayPartialCryCandidate> {
+    fun measureWindows(windows: List<Window>, references: List<ReplayAudioReference>): List<ReplayPartialCryCandidate> =
+        measureWindows(windows, references, ReplayAudioFragmentPreparation())
+
+    fun measureWindows(windows: List<Window>, references: List<ReplayAudioReference>,
+                       preparation: ReplayAudioFragmentPreparation): List<ReplayPartialCryCandidate> {
         if (windows.size !in 1..2 || references.size > 128 || windows.any {
                 it.pcm.size !in SEGMENT..(RATE * 4) || it.articleId.isBlank() || it.hash.isBlank()
             }) return emptyList()
@@ -47,14 +55,11 @@ internal object ReplayPartialCryRecovery {
             windows.map { it to CryWaveformMatcher.Query(it.pcm) }
         }
         fun fit(reference: ReplayAudioReference): Fit? {
-            val pcm = StatChangeSoundMatcher.mono8k(reference.audio)
+            val pcm = preparation.samples(reference)
             if (pcm.size !in SEGMENT * 2..RATE * 8) return null
             val offsets = (0..pcm.size - SEGMENT step STRIDE).toList()
             val fragments = offsets.chunked(CryWaveformMatcher.MAX_REFERENCES).flatMap { batch ->
-                val matcher = CryWaveformMatcher(batch.mapIndexed { i, off ->
-                    CryWaveformReference(i + 1, reference.sha256,
-                        Pcm16Audio(RATE, 1, pcm.copyOfRange(off, off + SEGMENT)))
-                })
+                val matcher = preparation.matcher(reference, SEGMENT, batch)
                 queries.flatMap { (window, query) -> matcher.measureMono8k(query).map { match ->
                     ReplayAudioFragment(window.articleId, window.at, window.hash, reference.sha256,
                         match.offsetNanos, batch[match.speciesId - 1].toLong() * 1_000_000_000L / RATE,
@@ -75,7 +80,7 @@ internal object ReplayPartialCryRecovery {
         val competitors = unique.filter { it.speciesId == null }.mapNotNull(::fit) + cryFits
         return cries.mapNotNull { cry ->
             val comparable = unique.filter { (it.speciesId != cry.reference.speciesId || it.name != cry.reference.name) &&
-                StatChangeSoundMatcher.mono8k(it.audio).size in SEGMENT * 2..RATE * 8 }
+                preparation.samples(it).size in SEGMENT * 2..RATE * 8 }
             if (comparable.isEmpty()) return@mapNotNull null
             val others = competitors.filter { it !== cry && (it.reference.speciesId != cry.reference.speciesId || it.reference.name != cry.reference.name) }
             // A searched competitor with no coherent pair is not an unavailable reference.

@@ -375,8 +375,10 @@ internal class ReplayHpTrack(
     sameBattlefieldAppearances: (Long, Long) -> Boolean = { _, _ -> false },
     projectedChargeReturns: Map<String, Long> = emptyMap(),
     private val liveChargeImpacts: List<ReplayIncomingChargePan.LiveImpact> = emptyList(),
+    chargedBarImpacts: List<ReplayChargedBarTiming.Impact> = emptyList(),
     uninterrupted: (Long, Long) -> Boolean = { _, _ -> true },
 ) {
+    private val chargedBars = chargedBarImpacts.associateBy { it.at }
     private val hpObservations = articles.filter { (it.payload as? ArchivedActiveHpBarMeasured)?.side == side }
         .sortedBy { it.monotonicTimeNanos }
     private val hpEvidence = evidence
@@ -604,6 +606,9 @@ internal class ReplayHpTrack(
         liveChargeImpacts.forEach { hit ->
             add(Sample(hit.at, hit.live, aligned = true, projectedUntil = hit.until))
         }
+        chargedBars.values.forEach { hit ->
+            add(Sample(hit.at, hit.live, before = hit.orangeEnd, projectedUntil = hit.clearBy))
+        }
         pendingRestorations.forEach { (at, fraction) -> add(Sample(at, fraction, settledFraction = fraction)) }
     }.groupBy { it.at }.map { (at, samples) ->
         // A draining bar can produce several readings for the same hit. Use the
@@ -669,6 +674,12 @@ internal class ReplayHpTrack(
                     measured = true
                     continue
                 }
+                // The paired numeric readings corroborate this one edge. A column
+                // of rounding at the camera return must not restart the orange.
+                if (damage?.let { chargedBars[it.at] }?.let { sample.at <= it.clearBy } == true) {
+                    fraction = minOf(fraction, sample.fraction)
+                    continue
+                }
                 // The orange trail starts at the fraction actually displayed,
                 // including the full-health convention before the first hit.
                 val before = fraction.takeIf { measured || sample.aligned } ?: sample.before
@@ -682,24 +693,26 @@ internal class ReplayHpTrack(
                 measured = true
             }
         }
+        val chargedBar = damage?.takeIf { it.at >= current.start }?.let { chargedBars[it.at] }
         val recentDamage = damage?.takeIf {
             val pending = pendingTrails[it.at]
             it.at >= current.start &&
                 pending?.contradictedAtNanos?.let { at -> cursor < at } != false &&
-                (cursor - it.at < DAMAGE_TRAIL_NANOS || pending?.let { trail -> cursor <= trail.visibleThroughNanos } == true)
+                (if (chargedBar != null) cursor < chargedBar.estimatedClear else
+                    cursor - it.at < DAMAGE_TRAIL_NANOS || pending?.let { trail -> cursor <= trail.visibleThroughNanos } == true)
         }
         val pulse = pulses.lastOrNull { it in maxOf(current.start, matchStart ?: Long.MIN_VALUE)..cursor }
         return ReplayHpState(
             filledFraction = fraction,
             damageTrailFraction = recentDamage?.let { hit ->
-                liveChargeImpacts.singleOrNull { it.at == hit.at }?.orangeEnd ?: hit.before
+                chargedBar?.orangeEnd ?: liveChargeImpacts.singleOrNull { it.at == hit.at }?.orangeEnd ?: hit.before
             }?.takeIf { it > fraction },
             lastDamageSourceAtNanos = damage?.takeUnless { it.aligned }?.at,
             borderPulse = pulse != null && cursor - pulse < BORDER_PULSE_NANOS,
             assumedInitialFull = !measured && hpObservations.none {
                 it.monotonicTimeNanos?.let { time -> time in maxOf(current.start, matchStart ?: current.start)..cursor } == true
             },
-            damageTimingReconstructed = recentDamage?.aligned == true,
+            damageTimingReconstructed = recentDamage?.aligned == true || (chargedBar != null && cursor < chargedBar.clearBy),
             estimatedBetweenMeasurements = projectedUntil?.let { cursor < it } == true,
             currentHpConfirmed = projectedUntil?.let { cursor >= it } != false && hpObservations.lastOrNull {
                 it.monotonicTimeNanos?.let { time -> time in maxOf(current.start, matchStart ?: current.start)..cursor } == true

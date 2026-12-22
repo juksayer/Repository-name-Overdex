@@ -30,6 +30,17 @@ internal class CryWaveformMatcher(
         constructor(samples: ShortArray) : this(samples, false)
 
         private val bounds: List<DoubleArray>
+        // Exact completed fits belong to this query and this prepared reference only.
+        // Do not cache a threshold-screened rejection as an exact score.
+        private val exactFits = if (screenHalfWindows)
+            java.util.IdentityHashMap<Any, CryWaveformFit>() else null
+
+        internal val rememberedFitCount get() = exactFits?.size ?: 0
+        internal fun exactFit(reference: Any): CryWaveformFit? = exactFits?.get(reference)
+        internal fun rememberFit(reference: Any, fit: CryWaveformFit) {
+            // Bounded even if callers share a query among many independent pools.
+            if (exactFits != null && exactFits.size < 384) exactFits[reference] = fit
+        }
         val length = samples.size
         val spectrumSize: Int
         val real: DoubleArray
@@ -188,6 +199,7 @@ internal class CryWaveformMatcher(
         val productR = query.productR
         val productI = query.productI
         return eligible.mapNotNull { ref ->
+            query.exactFit(ref)?.let { return@mapNotNull it }
             val n = ref.samples.size
             val spectrum = ref.spectrum?.takeIf { it.real.size == size } ?: run {
                 val r = DoubleArray(size) { if (it < n) ref.samples[n - 1 - it] else 0.0 }
@@ -236,6 +248,7 @@ internal class CryWaveformMatcher(
             }
             CryWaveformFit(ref.reference.speciesId, ref.reference.sha256, best.toFloat(),
                 offset.toLong() * 1_000_000_000L / RATE, n.toLong() * 1_000_000_000L / RATE)
+                .also { if (minimum != null) query.rememberFit(ref, it) }
         }.sortedWith(compareByDescending<CryWaveformFit> { it.correlation }.thenBy { it.speciesId }.thenBy { it.referenceSha256 })
     }
 

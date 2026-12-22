@@ -92,6 +92,20 @@ internal object ReplayRecordedFinishingCredits {
         if (revisions.isEmpty()) return emptyList()
         val latest = revisions.associateBy { (it.payload as ArchivedFinishingHitCredited).faintArticleId }
         val byId = archive.articles.filter { it.matchId == archive.matchId }.associateBy { it.articleId }
+        val firstCry = knockouts.filter { it.basis == MatchEndSimultaneousFaint.BASIS }.minOfOrNull { it.recordedAtNanos }
+        // The first generation of paired saves used the cry as a landing proxy.
+        // Fit those from exactly the same testimony as a fresh save, without rewriting them.
+        val joint = firstCry?.let {
+            val pair = latest.values.map { row -> row.payload as ArchivedFinishingHitCredited }
+                .filter { hit -> hit.valid && hit.basis == MatchEndSimultaneousFaint.BASIS }
+            val soundsMatch = pair.all { hit ->
+                val sound = byId[hit.moveArticleId]
+                val measured = sound?.payload as? ArchivedDepartureFastMoveSoundMeasured
+                sound?.sourceId == "MATCH_END_AUDIO_REVIEW" && measured?.moveName == hit.moveName &&
+                    measured.excerptAtNanos == hit.moveSourceAtNanos && hit.faintArticleId in sound.evidenceReferences.orEmpty()
+            }
+            if (soundsMatch) SimultaneousFastImpact.estimate(byId.values, pair, it) else null
+        }
         return latest.values.mapNotNull { decision ->
             val hit = decision.payload as ArchivedFinishingHitCredited
             if (!hit.valid || hit.moveKind == "UNKNOWN" || setOf(hit.damagedSide, hit.attackingSide) != setOf("PLAYER", "OPPONENT")) return@mapNotNull null
@@ -117,7 +131,9 @@ internal object ReplayRecordedFinishingCredits {
                     it >= hit.landingAtNanos && appearanceAt(hit.damagedSide, it) == appearanceAt(hit.damagedSide, hit.landingAtNanos)
                 } ?: return@mapNotNull null
             } else null
-            val landingAt = terminalImpact ?: hit.landingAtNanos
+            val simultaneous = hit.basis == MatchEndSimultaneousFaint.BASIS
+            val fit = joint.takeIf { simultaneous }
+            val landingAt = fit?.landing ?: terminalImpact ?: hit.landingAtNanos
             val target = actorAt(hit.damagedSide, landingAt) ?: return@mapNotNull null
             if (!hit.attackerSpeciesName.equals(owner.speciesName, true) ||
                 !hit.recipientSpeciesName.equals(target.speciesName, true)) return@mapNotNull null
@@ -127,7 +143,7 @@ internal object ReplayRecordedFinishingCredits {
                 it.speciesName.equals(target.speciesName, true) &&
                 (hit.faintArticleId in it.sourceArticleIds || it.recordedAtNanos == faint.monotonicTimeNanos) } ?: return@mapNotNull null
             val faintIds = (ko.sourceArticleIds + hit.faintArticleId).distinct()
-            val support = refs + decision.articleId
+            val support = (refs + decision.articleId + fit?.sources.orEmpty()).distinct()
             val cry = hit.cryArticleId?.let { id ->
                 val row = byId[id]?.takeIf { it.articleId in refs } ?: return@mapNotNull null
                 val onset = row.monotonicTimeNanos ?: return@mapNotNull null
@@ -135,11 +151,10 @@ internal object ReplayRecordedFinishingCredits {
                     appearanceAt(hit.damagedSide, onset) != targetAt) return@mapNotNull null
                 ReplayTimeBound(onset, id)
             }
-            val simultaneous = hit.basis == MatchEndSimultaneousFaint.BASIS
             if (simultaneous && (move.payload !is ArchivedDepartureFastMoveSoundMeasured ||
                     ko.basis != hit.basis || cry == null || (ko.timing as? ReplayFaintTiming.Cry)?.onset != cry ||
-                    hit.landingAtNanos != knockouts.filter { it.basis == hit.basis }.minOfOrNull { it.recordedAtNanos } ||
-                    hit.moveSourceAtNanos >= hit.landingAtNanos)) return@mapNotNull null
+                    (hit.landingAtNanos != firstCry && hit.landingAtNanos != fit?.landing) ||
+                    hit.moveSourceAtNanos >= landingAt)) return@mapNotNull null
             when (val source = move.payload) {
                 is ArchivedAudioCaptured, is ArchivedFastMoveUseObserved, is ArchivedFastMoveSoundMeasured, is ArchivedDepartureFastMoveSoundMeasured -> {
                     if (source is ArchivedDepartureFastMoveSoundMeasured && (
@@ -169,7 +184,7 @@ internal object ReplayRecordedFinishingCredits {
                         move.articleId in it.moveArticleIds && it.recipientAppearanceAtNanos == targetAt &&
                             it.attackerAppearanceAtNanos == ownerAt && it.attackingSide == hit.attackingSide }
                     ReplayFinishingFastAssociation(hit.attackingSide, owner.speciesName, hit.damagedSide, target.speciesName,
-                        targetAt, hit.moveName, hit.landingAtNanos, same?.moveSourceAtNanos ?: hit.moveSourceAtNanos,
+                        targetAt, hit.moveName, landingAt, same?.moveSourceAtNanos ?: hit.moveSourceAtNanos,
                         ko.recordedAtNanos, same?.moveArticleIds ?: listOf(move.articleId), support, faintIds, ownerAt,
                         reception = same?.reception, basis = hit.basis, departedBy = cry)
                 }

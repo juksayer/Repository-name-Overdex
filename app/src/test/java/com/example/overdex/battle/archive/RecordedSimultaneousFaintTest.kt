@@ -85,6 +85,22 @@ class RecordedSimultaneousFaintTest {
             fromDisk
         }
         checkReplay(saved)
+        checkReplay(saved.forExport(MatchArchiveExportMode.COMPACT_CITED_EVIDENCE))
+        // A pre-cadence draw has the same testimony and only the earlier cry for impact.
+        val cry = saved.articles.mapNotNull { row ->
+            row.monotonicTimeNanos?.takeIf {
+                (row.payload as? ArchivedActivePokemonFaintedWitnessed)?.basis == MatchEndSimultaneousFaint.BASIS
+            }
+        }.min()
+        val prior = saved.copy(articles = saved.articles.map { row ->
+            val hit = row.payload as? ArchivedFinishingHitCredited ?: return@map row
+            row.copy(payload = hit.copy(landingAtNanos = cry))
+        })
+        checkReplay(prior)
+        val red = prior.articles.last { (it.payload as? ArchivedActiveHpBarMeasured)?.fillColor == "RED" }
+        val later = red.copy(articleId = "later-live", monotonicTimeNanos = cry - 100_000_000L)
+        val fallback = MatchReplayModel(prior.copy(articles = prior.articles + later))
+        assertEquals(listOf(cry, cry), fallback.finishingAttributions.map { it.landingAtNanos })
     }
 
     private fun checkSaved(archive: MatchArchive) {
@@ -117,8 +133,12 @@ class RecordedSimultaneousFaintTest {
             val audio = byId.getValue(hit.moveArticleId)
             assertEquals(hit.moveSourceAtNanos, (audio.payload as ArchivedDepartureFastMoveSoundMeasured).excerptAtNanos)
             assertTrue(audio.evidenceReferences.orEmpty().any { byId[it]?.payload is ArchivedAudioCaptured })
-            assertEquals(199.290, (hit.landingAtNanos - start) / 1e9, .001)
-            println("Saved DRAW · $owner $name → $target · sound ${(hit.moveSourceAtNanos-start)/1e9} · faint ${(loss.monotonicTimeNanos-start)/1e9}")
+            // The video brackets the disappearance of both live edges independently of the cries.
+            assertTrue("landing ${(hit.landingAtNanos - start) / 1e9}",
+                hit.landingAtNanos - start in 198_209_040_000L..198_240_040_000L)
+            val sources = rows.single { it.payload == hit }.evidenceReferences.orEmpty()
+            assertEquals(2, sources.count { byId[it]?.payload is ArchivedActiveHpBarDamageTickMeasured })
+            println("Saved DRAW · $owner $name → $target · sound ${(hit.moveSourceAtNanos-start)/1e9} · impact ${(hit.landingAtNanos-start)/1e9} · faint ${(loss.monotonicTimeNanos-start)/1e9}")
         }
     }
 
@@ -136,7 +156,31 @@ class RecordedSimultaneousFaintTest {
         assertEquals(allFaints.map { it.label }.toString(), 6, allFaints.size)
         assertTrue(allFaints.map { it.label }.toString(), allFaints.any { it.label.startsWith("Faint · Oranguru") })
         val at = links.map { it.landingAtNanos }.distinct().single()
+        assertTrue(at - model.matchStartNanos!! in 198_209_040_000L..198_240_040_000L)
+        val last = model.sceneAt(at - 1)
+        assertTrue(last.playerHp!!.filledFraction!! > 0f)
+        assertTrue(last.opponentHp!!.filledFraction!! > 0f)
         val scene = model.sceneAt(at)
+        for (bar in listOf(scene.playerHp!!, scene.opponentHp!!)) {
+            assertEquals(0f, bar.filledFraction)
+            assertTrue(bar.damageTrailFraction!! > 0f)
+            assertTrue(bar.damageTimingReconstructed)
+        }
+        assertEquals(2, scene.fastMoveActions.size)
+        val between = model.sceneAt(at + 500_000_000)
+        assertFalse(between.player!!.isFainted || between.opponent!!.isFainted)
+        assertTrue(between.fastMoveActions.isEmpty())
+        for (t in listOf(at + 500_000_000, links.maxOf { it.faintSourceAtNanos })) {
+            val sample = model.sceneAt(t)
+            for (bar in listOf(sample.playerHp!!, sample.opponentHp!!)) {
+                assertEquals(0f, bar.filledFraction)
+                assertNull(bar.damageTrailFraction)
+                assertFalse(bar.borderPulse)
+            }
+        }
+        // The independently credited attack occupies the next beat. No filler kick.
+        val before = model.sceneAt(at - 350_000_000)
+        assertFalse(before.fastMoveActions.any { it.side == "PLAYER" && it.finishingAssociation == null })
         for ((side, owner, move, target) in expected) {
             val link = links.single { it.attackingSide == side }
             assertEquals(listOf(owner, move, target), listOf(link.attackerSpeciesName, link.moveName, link.recipientSpeciesName))

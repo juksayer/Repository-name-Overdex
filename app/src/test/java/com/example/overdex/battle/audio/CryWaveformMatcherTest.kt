@@ -84,6 +84,23 @@ class CryWaveformMatcherTest {
         assertEquals(full.measureMono8k(ShortArray(1600)), packed.measureMono8k(ShortArray(1600)))
     }
 
+    @Test fun `screened query retains exact scores but recomputes unmeasured rivals`() {
+        val ref = signal(50, 4800)
+        val samples = signal(51, 9600)
+        ref.copyInto(samples, 123)
+        val winner = CryWaveformMatcher(listOf(CryWaveformReference(1, "same", audio(ref))), true)
+        val rival = CryWaveformMatcher(listOf(CryWaveformReference(1, "same", audio(signal(52, 4800)))), true)
+        val query = CryWaveformMatcher.Query(samples, screenHalfWindows = true)
+        assertTrue(query.canScreen(4800))
+        assertTrue(winner.reaches(query, .95f))
+        assertEquals(1, query.rememberedFitCount)
+        assertFalse(rival.reaches(query, .95f))
+        assertEquals(winner.measureMono8k(samples), winner.measureMono8k(query))
+        assertEquals(rival.measureMono8k(samples), rival.measureMono8k(query))
+        assertNotEquals(winner.measureMono8k(query), rival.measureMono8k(query))
+        assertEquals(0, CryWaveformMatcher.Query(samples).rememberedFitCount)
+    }
+
     @Test(expected=IllegalArgumentException::class) fun `rejects an unbounded analysis window`() {
         CryWaveformMatcher(emptyList()).measureMono8k(ShortArray(32001))
     }

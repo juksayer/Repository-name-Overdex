@@ -114,8 +114,9 @@ object ReplayRetainedAudioRecovery {
         if (references.size > 128) return ReplayAudioRecovery(unavailableReferences = listOf("Reference pool exceeds recovery bound"))
         data class Prepared(val ref: ReplayAudioReference, val offsets: List<Int>, val duration: Long, val matcher: CryWaveformMatcher)
         data class Hit(val ref: ReplayAudioReference, val duration: Long, val fragment: ReplayAudioFragment)
+        val specialized = ReplayAudioFragmentPreparation()
         val prepared = references.distinctBy { Triple(it.name, it.speciesId, it.sha256) }.mapNotNull { ref ->
-            val mono = StatChangeSoundMatcher.mono8k(ref.audio)
+            val mono = specialized.samples(ref)
             if (mono.size !in 800..(8 * 8000)) return@mapNotNull null
             // Keep the actual tail, even when duration is not a multiple of the stride.
             val length = minOf(FRAGMENT_SAMPLES, mono.size)
@@ -173,12 +174,12 @@ object ReplayRetainedAudioRecovery {
                 val nearSliver = changes.any { article.monotonicTimeNanos!! in (it.at - 4 * SECOND)..(it.at + 2 * SECOND) }
                 if (nearSliver || end != null && article.monotonicTimeNanos!! >= end - 20 * SECOND) {
                     val candidates = ReplayPartialCryRecovery.measure(normalized, article.articleId,
-                        article.monotonicTimeNanos!!, p.sha256, references)
+                        article.monotonicTimeNanos!!, p.sha256, references, specialized)
                     partialCries += if (bannerMove == null) candidates else candidates.mapNotNull { candidate ->
                         // Verify the entire available clip against the cry. Keep its missing onset explicit.
                         val ref = prepared.singleOrNull { it.ref.speciesId == candidate.speciesId &&
                             it.ref.sha256 == candidate.fragments.first().referenceSha256 }?.ref ?: return@mapNotNull null
-                        val reference = StatChangeSoundMatcher.mono8k(ref.audio)
+                        val reference = specialized.samples(ref)
                         if (mono.size < 8000 || mono.size * 3 < reference.size * 2 || reference.size > 32000)
                             return@mapNotNull null
                         val fit = CryWaveformMatcher(listOf(CryWaveformReference(1, p.sha256, normalized)))
@@ -196,16 +197,16 @@ object ReplayRetainedAudioRecovery {
                 val eligible = references.filter { !it.charged && it.speciesId == null &&
                     it.name.uppercase().filter(Char::isLetterOrDigit) in names }
                 if (captureWindow == null && eligible.size <= 8) mixed += ReplayMixedAudioRecovery.measure(normalized,
-                    article.articleId, article.monotonicTimeNanos!!, p.sha256, eligible)
+                    article.articleId, article.monotonicTimeNanos!!, p.sha256, eligible, preparation = specialized)
                 if (captureWindow == null && nearSliver && eligible.size <= 8) mixed += ReplayMixedAudioRecovery.measure(
-                    normalized, article.articleId, article.monotonicTimeNanos!!, p.sha256, eligible, shortFragments = true)
+                    normalized, article.articleId, article.monotonicTimeNanos!!, p.sha256, eligible, shortFragments = true, preparation = specialized)
                 val nearbyNames = fastSearches.filterKeys { at ->
                     article.monotonicTimeNanos!! in (at - 3 * SECOND)..at
                 }.values.flatten().toSet()
                 if (nearbyNames.size in 1..8) {
                     val pool = references.filter { it.speciesId == null && !it.charged && it.name in nearbyNames }
                     mixed += ReplayMixedAudioRecovery.measure(normalized, article.articleId, article.monotonicTimeNanos!!,
-                        p.sha256, pool, shortFragments = true).filter { match ->
+                        p.sha256, pool, shortFragments = true, preparation = specialized).filter { match ->
                         match.fragments.all { it.correlation >= .8f }
                     }
                 }
@@ -216,7 +217,7 @@ object ReplayRetainedAudioRecovery {
                 val pool = references.filter { !it.charged && it.speciesId == null }
                 if (pool.size <= 16 && pool.distinctBy { it.name }.size <= 8) {
                     mixed += ReplayMixedAudioRecovery.measure(normalized, article.articleId,
-                        article.monotonicTimeNanos!!, p.sha256, pool, shortFragments = true)
+                        article.monotonicTimeNanos!!, p.sha256, pool, shortFragments = true, preparation = specialized)
                 }
             }
             // A 1.2 s window keeps cached FFTs bounded for the full reference

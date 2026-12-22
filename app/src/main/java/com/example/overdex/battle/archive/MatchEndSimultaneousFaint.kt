@@ -126,6 +126,17 @@ internal object MatchEndSimultaneousFaint {
                     BASIS, sound.measured.excerptAtNanos, at, victim.cry.articleId),
                 evidence + faint.articleId + measured.articleId)
         }
+        // Only time the two new credits together. Keep the decision rows and both
+        // faint clocks at the departures, even when the impact can be placed earlier.
+        val hits = added.mapNotNull { it.payload as? ArchivedFinishingHitCredited }.filter { it.valid }
+        SimultaneousFastImpact.estimate(battle, hits, at)?.let { fit ->
+            for ((i, row) in added.withIndex()) {
+                val hit = row.payload as? ArchivedFinishingHitCredited ?: continue
+                if (hit.valid) added[i] = row.copy(payload = hit.copy(landingAtNanos = fit.landing),
+                    predecessorIds = (row.predecessorIds + fit.sources).distinct(),
+                    evidenceReferences = (row.evidenceReferences.orEmpty() + fit.sources).distinct())
+            }
+        }
         if (added.any { it.articleId in byId }) return null
         return archive.copy(articles = archive.articles.map { row ->
             if (row.matchId == archive.matchId) revised[row.articleId] ?: row else row

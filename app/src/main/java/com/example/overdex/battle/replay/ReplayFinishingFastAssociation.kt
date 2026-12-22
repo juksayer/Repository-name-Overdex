@@ -26,7 +26,8 @@ data class ReplayFinishingFastAssociation(
     override val landingAtNanos get() = impactAtNanos
     override val corroboratingArticleIds get() = audioArticleIds
     internal fun faintPoseAt(): Long = when (basis) {
-        ReplaySliverExchange.BASIS, ReplayMissingTickFinish.BASIS, ReplayLastOpponentFastFinish.MIXED_NEAR_DEPARTURE ->
+        MatchEndSimultaneousFaint.BASIS, ReplaySliverExchange.BASIS, ReplayMissingTickFinish.BASIS,
+        ReplayLastOpponentFastFinish.MIXED_NEAR_DEPARTURE ->
             departedBy?.atNanos ?: impactAtNanos
         else -> impactAtNanos
     }
