@@ -1,6 +1,28 @@
 package com.example.overdex.battle.observation
 
 import com.example.overdex.battle.custody.*
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+
+// The verified crop is already durable when custody accepts it. Only phase and
+// confirmation signals need the ordinary stream. Serialize both inputs into
+// the same gate, with no second crop queue or re-read on the later broadcast.
+internal fun Match.gradeInputs() = merge(
+    custody.acceptedCrops(BattleCropContracts.qteProgressText.cropName)
+        .filter { it.sourceId.id == BattleWitnessContracts.qteProgressTextCapture.witnessId }
+        .map(::acceptedLiveEvidenceArticle),
+    articles.filter { row ->
+        when (row.payload) {
+            GetReadyWitnessed, is PlayerChargeButtonTouchWitnessed, is QteMoveTypeWitnessed,
+            ChargeMoveUsedAnnounced, AttackIncoming, is FastMoveUseObserved, is MatchEnded -> true
+            is ActiveHpBarMeasured -> ChargedImpactHpSource.matches(row.sourceId.id)
+            is RawTestimony -> row.sourceId.id == "QTE_PROGRESS_TEXT_WITNESS"
+            else -> false
+        }
+    },
+).buffer(0)
 
 /** Scheduling only. Source times belong to the input crops and are never rewritten. */
 internal class QteGradeReadGate {

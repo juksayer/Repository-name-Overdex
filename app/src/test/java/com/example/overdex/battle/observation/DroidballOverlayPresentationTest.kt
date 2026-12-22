@@ -635,6 +635,111 @@ class DroidballOverlayPresentationTest {
         )
     }
 
+    @Test fun `pending banner can be corrected without using a charged slot or erasing a newer preview`() {
+        val hud = DroidballOverlayPresentation
+        hud.beginEnergyForecast("pixel")
+        hud.recordOpponentSpecies("Lopunny", 428, emptyList(), listOf(
+            "Triple Axel" to PokemonType.ICE, "Thunder Punch" to PokemonType.ELECTRIC,
+            "Fire Punch" to PokemonType.FIRE,
+        ), observedAtNanos = 95L)
+        fun moves() = hud.activeOpponentMovePossibilities.value!!.chargedMoves
+        fun preview() = moves().singleOrNull { it.isAnnouncementPreview }?.name
+        hud.previewOpponentChargedMove("Lopunny", "Fire Punch", 96L, "pixel")
+        assertEquals("Fire Punch", preview())
+        assertTrue(moves().none { it.isConfirmed })
+        hud.retireOpponentChargePreview(96L, "pixel")
+        hud.previewOpponentChargedMove("Lopunny", "Fire Punch", 96L, "pixel")
+        assertNull(preview())
+        hud.previewOpponentChargedMove("Lopunny", "Triple Axel", 118L, "pixel")
+        hud.previewOpponentChargedMove("Lopunny", "Thunder Punch", 145L, "pixel")
+        hud.previewOpponentChargedMove("Lopunny", "Triple Axel", 119L, "pixel")
+        hud.recordOpponentChargedMove("Lopunny", "Triple Axel", 118L, "pixel")
+        hud.retireOpponentChargePreview(119L, "pixel")
+        hud.retireOpponentChargePreview(200L, "other")
+        assertEquals("Thunder Punch", preview())
+        assertEquals("Triple Axel", moves().single { it.isConfirmed }.name)
+        assertEquals(3, moves().size)
+        hud.recordOpponentChargedMove("Lopunny", "Thunder Punch", 145L, "pixel")
+        assertNull(preview())
+        assertEquals(listOf("Triple Axel", "Thunder Punch"), moves().map { it.name })
+        assertTrue(moves().all { it.isConfirmed })
+        hud.previewOpponentChargedMove("Lopunny", "Thunder Punch", 155L, "pixel")
+        assertEquals("Thunder Punch", preview())
+        hud.recordOpponentChargedMove("Lopunny", "Thunder Punch", 145L, "pixel")
+        assertEquals(155L, moves().single { it.isAnnouncementPreview }.lastAnnouncementNanos)
+        hud.recordOpponentChargedMove("Lopunny", "Thunder Punch", 155L, "pixel")
+        assertNull(preview())
+        hud.previewOpponentChargedMove("Lopunny", "Triple Axel", 120L, "pixel")
+        assertNull(preview())
+    }
+
+    @Test fun `preview needs one current row and cannot cross a switch faint or match boundary`() {
+        val hud = DroidballOverlayPresentation
+        hud.beginEnergyForecast("pixel")
+        val moves = listOf("Triple Axel" to PokemonType.ICE)
+        fun show(at: Long, rows: List<Pair<String, PokemonType>> = moves) =
+            hud.recordOpponentSpecies("Lopunny", 428, emptyList(), rows, observedAtNanos = at)
+        fun preview(at: Long) = hud.previewOpponentChargedMove("Lopunny", "Triple Axel", at, "pixel")
+        fun visible() = hud.activeOpponentMovePossibilities.value?.chargedMoves.orEmpty().any { it.isAnnouncementPreview }
+        show(90L, moves + moves)
+        preview(91L)
+        assertFalse(visible())
+        show(95L)
+        hud.previewOpponentChargedMove("Lopunny", "Flame Charge", 96L, "pixel")
+        hud.previewOpponentChargedMove("Other", "Triple Axel", 97L, "pixel")
+        hud.previewOpponentChargedMove("Lopunny", "Triple Axel", 98L, "other")
+        assertFalse(visible())
+        preview(100L)
+        assertTrue(visible())
+        hud.recordOpponentSpecies("Mimikyu", 778, emptyList(), moves, observedAtNanos = 120L)
+        assertFalse(visible())
+        show(130L)
+        preview(119L)
+        assertFalse(visible())
+        preview(135L)
+        assertTrue(visible())
+        hud.markOpponentFainted("Lopunny")
+        hud.reconcileOpponentFaints(emptySet())
+        assertFalse(visible())
+        preview(140L)
+        assertTrue(visible())
+        hud.showSessionPhase(DroidballSessionPhase.RESULT)
+        assertFalse(visible())
+        hud.beginEnergyForecast("next")
+        hud.showSessionPhase(DroidballSessionPhase.BATTLE_ACTIVE)
+        show(180L)
+        preview(190L)
+        assertFalse(visible())
+    }
+
+    @Test fun `older repeats cannot take the visible charge slot from a later announcement`() {
+        val hud = DroidballOverlayPresentation
+        val moves = listOf("Triple Axel" to PokemonType.ICE, "Thunder Punch" to PokemonType.ELECTRIC)
+        hud.beginEnergyForecast("pixel")
+        hud.recordOpponentSpecies("Lopunny", 428, emptyList(), moves)
+        fun times() = hud.activeOpponentMovePossibilities.value!!.chargedMoves.map { it.lastAnnouncementNanos }
+        hud.recordOpponentChargedMove("Lopunny", "Thunder Punch", 145L, "pixel")
+        hud.recordOpponentChargedMove("Lopunny", "Triple Axel", 118L, "pixel")
+        hud.recordOpponentChargedMove("Lopunny", "Thunder Punch", 155L, "pixel")
+        hud.recordOpponentChargedMove("Lopunny", "Thunder Punch", 145L, "pixel")
+        hud.recordOpponentChargedMove("Lopunny", "Triple Axel")
+        hud.recordOpponentChargedMove("Lopunny", "Triple Axel", 180L, "other")
+        assertEquals(listOf(118L, 155L), times())
+        assertTrue(hud.activeOpponentMovePossibilities.value!!.chargedMoves.all { it.isConfirmed })
+        hud.recordOpponentSpecies("Mimikyu", 778, emptyList(), listOf("Shadow Sneak" to PokemonType.GHOST))
+        hud.recordOpponentChargedMove("Lopunny", "Triple Axel", 119L, "pixel")
+        assertEquals("Mimikyu", hud.activeOpponentMovePossibilities.value!!.speciesName)
+        assertNull(times().single())
+        hud.recordOpponentSpecies("Lopunny", 428, emptyList(), moves)
+        assertEquals(listOf(119L, 155L), times())
+        hud.recordOpponentChargedMove("Lopunny", "Triple Axel", 190L, "pixel")
+        assertEquals(listOf(190L, 155L), times())
+        hud.beginEnergyForecast("next")
+        hud.recordOpponentChargedMove("Lopunny", "Triple Axel", 191L, "pixel")
+        hud.recordOpponentSpecies("Lopunny", 428, emptyList(), moves)
+        assertTrue(hud.activeOpponentMovePossibilities.value!!.chargedMoves.none { it.isConfirmed })
+    }
+
     @Test fun `two named charged moves remain confirmed across switches and remove other possibilities`() {
         val moves = listOf("Foul Play" to PokemonType.DARK, "Avalanche" to PokemonType.ICE, "Ice Punch" to PokemonType.ICE)
         DroidballOverlayPresentation.recordOpponentSpecies("Sneasel", 215, emptyList(), moves)

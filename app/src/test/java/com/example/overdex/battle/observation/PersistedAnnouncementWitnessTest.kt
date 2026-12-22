@@ -2,6 +2,7 @@ package com.example.overdex.battle.observation
 
 import com.example.overdex.battle.artifact.CropArtifactReference
 import com.example.overdex.battle.custody.CropCaptured
+import com.example.overdex.battle.custody.GetReadyWitnessed
 import com.example.overdex.battle.custody.InMemoryTestimonyCustody
 import com.example.overdex.battle.custody.RawTestimony
 import com.example.overdex.battle.custody.SourceId
@@ -265,6 +266,29 @@ class PersistedAnnouncementWitnessTest {
             assertEquals("NICE!", (accepted.payload as RawTestimony).data)
             assertEquals(nice.monotonicTimeNanos, accepted.monotonicTimeNanos)
             assertTrue(fixture.timeline.getArticles().none { it.sourceId.id == "ANNOUNCEMENT_WITNESS" })
+        } finally { fixture.close() }
+    }
+
+    @Test fun `late Get Ready reopens a directly inspected grade crop with its own source clock`() = runBlocking {
+        val inspected = CompletableDeferred<Unit>()
+        val reader = ControlledReader(read = { listOf(text("GREAT!")) }, inspect = {
+            inspected.complete(Unit)
+            TransientTextProbe.Reading(0f, false, 0L, null)
+        })
+        val fixture = Fixture(reader, BattleCropContracts.qteProgressText)
+        try {
+            fixture.clock.set(fixture.at + 2_000_000_000L)
+            fixture.start()
+            val crop = fixture.capture("faint-lettering", fixture.at + 1_000_000_000L)
+            withTimeout(5_000) { inspected.await() }
+            assertTrue(reader.requests.isEmpty())
+            fixture.custody.submitTestimony(SourceId("ANNOUNCEMENT_WITNESS"), GetReadyWitnessed,
+                11_345L, null, emptyList(), fixture.at)
+            reader.request().admit.complete(Unit)
+            fixture.awaitAccepted(1)
+            assertEquals(crop.id, reader.reads.single().id)
+            assertEquals(crop.monotonicTimeNanos, fixture.accepted().single().monotonicTimeNanos)
+            assertEquals("GREAT!", (fixture.accepted().single().payload as RawTestimony).data)
         } finally { fixture.close() }
     }
 
@@ -569,7 +593,9 @@ class PersistedAnnouncementWitnessTest {
             cropContract = cropContract, dispatcher = Dispatchers.Unconfined)
         fun start() = witness.start(match)
         suspend fun capture(label: String, sourceTime: Long, wall: Long = 12_345L): RealityArticle {
-            val record = custody.submitTestimony(SourceId("ANNOUNCEMENT_CAPTURE"), CropCaptured(
+            val capture = if (cropContract == BattleCropContracts.qteProgressText)
+                BattleWitnessContracts.qteProgressTextCapture else BattleWitnessContracts.announcementCropCapture
+            val record = custody.submitTestimony(SourceId(capture.witnessId), CropCaptured(
                 CropArtifactReference("artifacts/crops/$label.png", "a".repeat(64), 1),
                 BattleCropProvenance(cropContract.cropName, 1080, 2400,
                     BattleCropBounds(100, 400, 900, 600))), wall, null, emptyList(), sourceTime)

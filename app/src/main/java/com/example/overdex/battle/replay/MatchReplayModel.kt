@@ -38,6 +38,7 @@ import com.example.overdex.battle.archive.ArchivedMatchEnded
 import com.example.overdex.battle.archive.ArchivedMatchResultMusicMeasured
 import com.example.overdex.battle.archive.ArchivedMatchResultMusicCompared
 import com.example.overdex.battle.archive.MatchEndAttackCredit
+import com.example.overdex.battle.archive.MatchEndSimultaneousFaint
 import com.example.overdex.battle.archive.ArchivedMatchStarted
 import com.example.overdex.battle.archive.ArchivedFastMoveEnergyDerived
 import com.example.overdex.battle.archive.ArchivedFastMoveEffectivenessWitnessed
@@ -156,6 +157,7 @@ class MatchReplayModel(
     internal val reviewedCountdownStartNanos = reviewedCountdown?.startNanos
     internal val reviewedGoAtNanos = reviewedCountdown?.goAtNanos ?: reviewedVideoClock?.visualGoAtNanos
     private val finishingCreditRows = reviewedBannerCredits(archive)
+    private val simultaneousCries = ReplayRecordedFinishingCredits.simultaneousCries(archive)
     private val countHandoffReviews = checkedVideoReview?.let { review ->
         val start = timedArticles.singleOrNull { it.articleId == review.startArticleId }?.monotonicTimeNanos ?: return@let null
         val end = timedArticles.firstOrNull { it.payload is ArchivedMatchEnded }?.monotonicTimeNanos ?: return@let null
@@ -311,6 +313,7 @@ class MatchReplayModel(
         battlePresentationStartNanos,
         matchStartNanos,
         checkedVideoReview?.cameraHpArticleIds.orEmpty().toSet(),
+        simultaneousFaintIds = simultaneousCries.keys,
     )
     private val opponentIdentityEvidence =
         reconstructedTracks.second + cropTracks.second + listOfNotNull(teamLossProjection.recoveredOpponentIdentity) +
@@ -321,7 +324,7 @@ class MatchReplayModel(
         opponentIdentityEvidence,
         battlePresentationStartNanos,
         matchStartNanos,
-        regionalForms = regionalForms,
+        regionalForms = regionalForms, simultaneousFaintIds = simultaneousCries.keys,
     )
     internal val entranceWindows = baselineOpponentTrack.entranceWindows().mapNotNull { (gap, old, next) ->
         val id = next.speciesId ?: return@mapNotNull null
@@ -348,13 +351,13 @@ class MatchReplayModel(
     private val opponentIdentityTrack = if (entrances.isEmpty() && archivedHpEntrances.isEmpty()) baselineOpponentTrack
     else ReplayIdentityTrack.from(replayArticles, "OPPONENT", opponentIdentityEvidence +
         entrances.map { it.identity } + archivedHpEntrances, battlePresentationStartNanos, matchStartNanos,
-        regionalForms = regionalForms)
+        regionalForms = regionalForms, simultaneousFaintIds = simultaneousCries.keys)
     private val knockoutTrack = ReplayKnockoutTrack(replayArticles, mapOf(
         "PLAYER" to playerIdentityTrack.appearances(), "OPPONENT" to opponentIdentityTrack.appearances(),
     ), teamLossProjection.resolutionsByArticleId, hpFaintProjection.resolutionsByArticleId,
         terminalFaintProjection.resolutionsByArticleId, hpFaintProjection.corroboratingFaintsBySide, teamLossProjection.faintLimits,
         terminalVisualIntervals = terminalFaintProjection.visualIntervalsByArticleId,
-        reviewedCountHandoffs = reviewedCountHandoffs)
+        reviewedCountHandoffs = reviewedCountHandoffs, simultaneousCries = simultaneousCries)
     private val playerResourceTrack by lazy { resourceTrack("PLAYER", "LOSS") }
     private val opponentResourceTrack by lazy { resourceTrack("OPPONENT", "WIN") }
 
@@ -371,11 +374,18 @@ class MatchReplayModel(
                     ?.takeIf { it <= requireNotNull(matchResult?.monotonicTimeNanos) }
             }
         }
-        return ReplayResourceTrack(replayArticles, side, presentedKnockouts, finalCry)
+        val pairedCry = presentedKnockouts.singleOrNull { it.side == side && it.replacementAtNanos == null &&
+            it.basis == MatchEndSimultaneousFaint.BASIS }?.recordedAtNanos
+        return ReplayResourceTrack(replayArticles, side, presentedKnockouts, pairedCry ?: finalCry)
     }
     private val statChanges = ReplayStatChanges(replayArticles, ::combatantFor)
+    private val incomingPan = ReplayIncomingChargePan.resolve(replayArticles) { from, through ->
+        playerIdentityTrack.stableObservation(from, through) != null &&
+            opponentIdentityTrack.stableObservation(from, through) != null
+    }
+    internal val disputedIncomingHpIds = incomingPan.disputedIds
     private val hpEvidence = ReplayHpEvidence(replayArticles, hpFaintProjection.contradictedEmptyEvidence.keys,
-        playerIdentityTrack.priorAppearanceHpIds + opponentIdentityTrack.priorAppearanceHpIds)
+        playerIdentityTrack.priorAppearanceHpIds + opponentIdentityTrack.priorAppearanceHpIds + disputedIncomingHpIds)
     private val cameraPulses = ReplayCameraTransitionPulse(replayArticles, { from, through ->
         playerIdentityTrack.appearanceStartAt(from) == playerIdentityTrack.appearanceStartAt(through) &&
             opponentIdentityTrack.appearanceStartAt(from) == opponentIdentityTrack.appearanceStartAt(through)
@@ -746,6 +756,41 @@ class MatchReplayModel(
                 }
             }
             if (drop != 1) continue
+            // With back-to-back incoming charges a lagging count can first
+            // change during the next prompt. The defender's BLOCKED text
+            // predates that release, whose own bar confirms substantial loss.
+            if (marker.side == "PLAYER" && incomingPan.liveImpacts.isNotEmpty()) {
+                val recovery = incomingPan.liveImpacts.singleOrNull {
+                    marker.atNanos < it.release && it.release - marker.atNanos <= 3_000_000_000L
+                }
+                val later = recovery?.let { live -> charges.singleOrNull {
+                    it.side == "OPPONENT" && it.sourceAtNanos == live.release
+                } }
+                if (later != null && defenses[later]?.showsShield != true && later !in disguiseBreaks) {
+                    val earlier = charges.singleOrNull { it != later && it.side == "OPPONENT" &&
+                        before.monotonicTimeNanos!! in it.sourceAtNanos..it.impactAtNanos }
+                    if (earlier != null && earlier !in disguiseBreaks &&
+                        !disguiseCapable("PLAYER", earlier.sourceAtNanos) &&
+                        listOf("PLAYER", "OPPONENT").all {
+                            identityTrackFor(it).stableObservation(earlier.sourceAtNanos, recovery.until) != null
+                        } && rows.none { it.monotonicTimeNanos!! in earlier.sourceAtNanos..recovery.until &&
+                            isReplayConnectionInterruption(it) } &&
+                        charges.none { it != earlier && it.sourceAtNanos in earlier.sourceAtNanos until later.sourceAtNanos }) {
+                        val block = rows.firstOrNull {
+                            it.sourceId == "PLAYER_HP_EFFECTIVENESS_TEXT_WITNESS" &&
+                                (it.payload as? ArchivedRawText)?.value?.trim().equals("Blocked!", true) &&
+                                it.monotonicTimeNanos!! in before.monotonicTimeNanos!!..marker.atNanos &&
+                                it.monotonicTimeNanos - earlier.sourceAtNanos <= 4_500_000_000L
+                        }
+                        if (block != null) {
+                            confirm(earlier, block.monotonicTimeNanos!!, sourceIds = listOf(block.articleId))
+                            confirm(earlier, marker.atNanos, sourceIds = marker.sourceArticleIds,
+                                kind = ReplayDefenseClaim.SPEND, supportIds = recovery.sourceIds)
+                            continue
+                        }
+                    }
+                }
+            }
             // A late generic BLOCKED read is usable when the defender's own
             // one-shield loss brackets the same, uniquely owned charge. Its
             // source clock is evidence, not the projectile's landing clock.
@@ -852,7 +897,10 @@ class MatchReplayModel(
         teamLossProjection.recoveredOpponentIdentity?.let(finishingEvidence::returnedOpponentDeparture)
     }
     private val presentedKnockouts by lazy {
-        val slivers = sliverDepartures.map { it.faint }
+        val slivers = sliverDepartures.map { it.faint }.filterNot { candidate ->
+            knockoutTrack.knockouts.any { it.basis == MatchEndSimultaneousFaint.BASIS &&
+                it.side == candidate.side && it.appearanceAtNanos == candidate.appearanceAtNanos }
+        }
         val charge = terminalChargeDeparture?.faint?.takeUnless { candidate -> (knockoutTrack.knockouts + slivers).any {
             it.side == candidate.side && it.appearanceAtNanos == candidate.appearanceAtNanos
         } }
@@ -879,6 +927,7 @@ class MatchReplayModel(
     /** Cut combat playback at a resolved last-active cry. Keep result testimony on its own clock. */
     internal val combatEndNanos: Long? by lazy {
         savedConcession?.let { return@lazy it.atNanos }
+        if (simultaneousCries.isNotEmpty()) return@lazy simultaneousCries.values.minOf { it.atNanos }
         val losingSide = when ((matchResult?.payload as? ArchivedMatchEnded)?.result) {
             "WIN" -> "OPPONENT"
             "LOSS" -> "PLAYER"
@@ -981,10 +1030,16 @@ class MatchReplayModel(
         val live = ReplayRecordedFinishingCredits.read(archive, presentedKnockouts, charges, recovered, ::combatantFor, ::appearanceAt, finishingCreditRows, ::sameChargeAnnouncementEpisode,
             teamLossProjection.matchEndChargeEvidenceByFaintId).filterNot(::superseded)
         // The completed ledger has already selected the final occurrence for this appearance.
-        val endDecisions = live.filter { it.basis == MatchEndAttackCredit.BASIS }
+        fun savedFinish(link: ReplayFinishingAttribution) =
+            link.basis == MatchEndAttackCredit.BASIS || link.basis == MatchEndSimultaneousFaint.BASIS
+        val endDecisions = live.filter(::savedFinish)
+        // A paired decision can confirm both faints without identifying both attacks.
+        // Keep an absent or withdrawn credit open instead of filling it from older proposals.
+        val paired = presentedKnockouts.filter { it.basis == MatchEndSimultaneousFaint.BASIS }
         val establishedCandidates = live + listOfNotNull(visual) + recovered.filterNot { suggestion ->
             superseded(suggestion) || endDecisions.any { it.recipientSide == suggestion.recipientSide &&
-                it.recipientAppearanceAtNanos == suggestion.recipientAppearanceAtNanos }
+                it.recipientAppearanceAtNanos == suggestion.recipientAppearanceAtNanos } ||
+                paired.any { it.side == suggestion.recipientSide && it.appearanceAtNanos == suggestion.recipientAppearanceAtNanos }
         }
         val mixedAtDeparture = presentedKnockouts.mapNotNull { faint ->
             if (faint.basis != DepartureCryFaint.LAST) return@mapNotNull null
@@ -1008,16 +1063,19 @@ class MatchReplayModel(
         }
         val known = establishedCandidates + mixedAtDeparture
         val finalLookback = presentedKnockouts.mapNotNull { ko ->
-            if (known.any { it.recipientSide == ko.side && it.recipientAppearanceAtNanos == ko.appearanceAtNanos }) null
+            if (ko.basis == MatchEndSimultaneousFaint.BASIS || known.any {
+                it.recipientSide == ko.side && it.recipientAppearanceAtNanos == ko.appearanceAtNanos
+            }) null
             else evidence.finalLookback(ko)
         }
         val (eligible, expired) = (known + finalLookback).partition { link ->
-            link.basis == MatchEndAttackCredit.BASIS || link !is ReplayFinishingFastAssociation || withinFinishingMoveWindow(link)
+            savedFinish(link) || link !is ReplayFinishingFastAssociation || withinFinishingMoveWindow(link)
         }
         val selection = ReplayFinishingAttributions.evaluate(eligible) {
             if (savedConcession?.let { decision -> it.faintSourceAtNanos >= decision.lastLivingHpAtNanos } == true) {
                 return@evaluate "Both Pokémon still had HP before the likely concession."
             }
+            if (it.basis == MatchEndSimultaneousFaint.BASIS) return@evaluate null
             val ko = presentedKnockouts.singleOrNull { faint ->
                 faint.side == it.recipientSide && faint.appearanceAtNanos == it.recipientAppearanceAtNanos
             }
@@ -1129,7 +1187,7 @@ class MatchReplayModel(
             it.basis in ReplayLastOpponentFastFinish.bases || it.basis == ReplayLastOpponentFastFinish.MIXED_NEAR_DEPARTURE ||
                 it.basis == ReplayLastOpponentFastFinish.CONFIRMED_PLAYER_HANDOFF ||
                 it.basis == ReplayMissingTickFinish.BASIS || it.basis == ReplayShieldCounter.BASIS ||
-                it.basis == MatchEndAttackCredit.BASIS || it.basis == LiveFinishingHitResolver.CRY_EFFECT || (it.basis in setOf(LiveFinishingHitResolver.AUDIBLE_FAST, LiveFinishingHitResolver.CRY_AFTER_AUDIO) &&
+                it.basis == MatchEndSimultaneousFaint.BASIS || it.basis == MatchEndAttackCredit.BASIS || it.basis == LiveFinishingHitResolver.CRY_EFFECT || (it.basis in setOf(LiveFinishingHitResolver.AUDIBLE_FAST, LiveFinishingHitResolver.CRY_AFTER_AUDIO) &&
                     fastMoveCycles.none { cycle -> cycle.witness.articleIds.any(it.moveArticleIds::contains) })
         }.map { link ->
             val type = if (link.basis in ReplayLastOpponentFastFinish.bases) lastOpponentFastEvidence?.attackingMoves?.get(link.moveName)?.type
@@ -2056,9 +2114,41 @@ class MatchReplayModel(
             (originalByReviewed[cycle] ?: cycle).takeUnless { PAIRED_DAMAGE_RECEIPT in it.witness.evidenceKinds }
         }.sortedBy { it.impactAtNanos }
     }
+    // A missing close-up can bracket a single unblocked charge. Align the
+    // displayed loss to its existing landing only, never evidence or KO timing.
+    private fun projectedChargeReturns(): Map<String, Long> = buildMap {
+        if (checkedVideoReview != null || peerChargeBanners.isNotEmpty()) return@buildMap
+        for (recovery in incomingPan.returns) {
+            val observed = requireNotNull(recovery.measurement.monotonicTimeNanos)
+            val gap = recovery.from..observed
+            val charge = recordedChargedMoveUses.singleOrNull { it.sourceAtNanos in gap } ?: continue
+            if (charge.side != "OPPONENT" || !charge.isCompleted || charge.moveName.isNullOrBlank() ||
+                chargedDefense[charge]?.showsShield == true || finishingCharge(charge) != null ||
+                !hpEvidence.accepts(recovery.measurement) ||
+                replayArticles.any { row ->
+                    val at = row.monotonicTimeNanos ?: return@any false
+                    at > recovery.from && at < observed &&
+                        (row.payload as? ArchivedActiveHpBarMeasured)?.side == "PLAYER" && hpEvidence.accepts(row)
+                } ||
+                hpEvidenceFastCycles.any { it.witness.side == charge.side && it.impactAtNanos in gap }) continue
+            val landing = displayedCharge(charge).impactAtNanos
+            if (landing in gap && observed - landing in 1..1_000_000_000L)
+                put(recovery.measurement.articleId, landing)
+        }
+    }
+
     private fun hpTrack(side: String) =
         ReplayHpTrack(replayArticles, side, hpEvidence,
             hpEvidenceFastCycles, allowHistoricalHp,
+            projectedChargeReturns = if (side == "PLAYER") projectedChargeReturns() else emptyMap(),
+            liveChargeImpacts = if (side != "PLAYER" || checkedVideoReview != null) emptyList()
+                else incomingPan.liveImpacts.filter { impact ->
+                    val use = recordedChargedMoveUses.singleOrNull { it.side == "OPPONENT" && it.isCompleted &&
+                        it.sourceAtNanos == impact.release } ?: return@filter false
+                    chargedDefense[use]?.showsShield != true && hpEvidenceFastCycles.none {
+                        it.witness.side == use.side && it.impactAtNanos in impact.release..impact.until
+                    }
+                },
             sameAppearance = { from, until ->
                 combatantFor(side, from) != null && appearanceAt(side, from) == appearanceAt(side, until)
             }, pendingIncomingCycles = pendingFastMoves.map { it.cycle },
@@ -2286,9 +2376,10 @@ class MatchReplayModel(
                         marker.sourceArticleIds.any(it.moveArticleIds::contains)
                 }
                 if (link == null) markerWithPreference(marker, fastMovePlaybackCycles[index]) else marker.copy(
-                    label = marker.label + if (link.basis in setOf(ReplayMissingTickFinish.BASIS, MatchEndAttackCredit.BASIS)) " · inferred KO" else " · KO",
+                    label = marker.label + if (link.basis in setOf(ReplayMissingTickFinish.BASIS, MatchEndAttackCredit.BASIS, MatchEndSimultaneousFaint.BASIS)) " · inferred KO" else " · KO",
                     inferenceExplanation = if (link.basis == ReplayMissingTickFinish.BASIS)
                         "Landing inferred from the preceding hits, the remaining HP changing color, and the recipient’s faint cry."
+                        else if (link.basis == MatchEndSimultaneousFaint.BASIS) "The move sound and both final cries support a simultaneous knockout. The landing time is estimated."
                         else if (link.basis == MatchEndAttackCredit.BASIS) "KO credited to the winning Pokémon’s last recorded attack against this opponent."
                         else marker.inferenceExplanation,
                     sourceAtNanos = if (link.basis == ReplaySliverExchange.BASIS) link.moveSourceAtNanos else marker.sourceAtNanos,
@@ -2303,7 +2394,8 @@ class MatchReplayModel(
                         rejection.candidate.recipientAppearanceAtNanos == knockout.appearanceAtNanos
                 }
                 val reviewed = reviewedCountHandoffFor(knockout)
-                val guess = if (association == null && reviewed == null && !contested && !creditPublicationPending && playerConcession == null)
+                val guess = if (association == null && reviewed == null && !contested && !creditPublicationPending &&
+                    playerConcession == null && knockout.basis != MatchEndSimultaneousFaint.BASIS)
                     finishingEvidence.countChargeGuess(knockout) else null
                 val fallback = if (association == null && !contested && !creditPublicationPending &&
                     knockout.basis !in setOf(ReplayBurstFaint.BASIS, ReplayBurstFaint.LAST_BURST)) {
@@ -3178,7 +3270,11 @@ class MatchReplayModel(
             if (association != null && ((!inFlight && appearanceAt(association.attackingSide, monotonicTimeNanos) != association.attackerAppearanceAtNanos) ||
                     appearanceAt(association.recipientSide, monotonicTimeNanos) != association.recipientAppearanceAtNanos))
                 return@mapNotNull null
-            if (!inFlight && !canPerformReplayAction(action.side, action.startedAtNanos, monotonicTimeNanos)) return@mapNotNull null
+            // The same exchange can end both appearances. Keep the already launched
+            // projectile through its impact hold without allowing a fresh attack.
+            val simultaneousImpact = association?.basis == MatchEndSimultaneousFaint.BASIS &&
+                action.startedAtNanos < association.landingAtNanos && monotonicTimeNanos >= association.landingAtNanos
+            if (!inFlight && !simultaneousImpact && !canPerformReplayAction(action.side, action.startedAtNanos, monotonicTimeNanos)) return@mapNotNull null
             action.copy(finishingAssociation = association, performerOnField = !inFlight)
         }.groupBy { it.side }.values.flatMap { actions ->
             // Hold the arriving icon briefly before drawing that side's next
@@ -4479,6 +4575,13 @@ class MatchReplayModel(
         }
         val reading = track.stateAt(sampleAt, identities.hpAppearancesAt(sampleAt),
             combatant.isFainted && !waitingForImpact, matchStartNanos)
+        if (side == "PLAYER" && !combatant.isFainted && !waitingForImpact) {
+            incomingPan.pending.singleOrNull { cursor in it.from until it.until }?.let { pending ->
+                return ReplayHpState(null, damageTrailFraction = pending.edge,
+                    lastSeenFraction = reading.lastSeenFraction ?: reading.filledFraction.takeUnless { reading.assumedInitialFull },
+                    estimatedBetweenMeasurements = cursor > pending.from, remainingHpUnresolvedAfterImpact = true)
+            }
+        }
         val unresolved = unsettledEndingHp?.takeIf { it.side == side && cursor in it.from until it.through &&
             it.appearance == appearanceAt(side, cursor) }
         if (unresolved != null && !combatant.isFainted && !waitingForImpact) {
@@ -6493,6 +6596,7 @@ private class ReplayIdentityTrack private constructor(
             matchStartNanos: Long? = null,
             reviewedCameraHp: Set<String> = emptySet(),
             regionalForms: ReplayRegionalForms? = null,
+            simultaneousFaintIds: Set<String> = emptySet(),
         ): ReplayIdentityTrack {
             val cropsById = articles.filter { it.payload is com.example.overdex.battle.archive.ArchivedCropCaptured }
                 .associateBy { it.articleId }
@@ -6561,14 +6665,20 @@ private class ReplayIdentityTrack private constructor(
             // An HP discrepancy asks for another identity check. The last-ball badge
             // and a later, independently sided cry can confirm the same appearance.
             val lastBallIds = articles.filter { row ->
-                val count = row.payload as? ArchivedOpponentBattleResourceCountMeasured
-                row.sourceId == "OPPONENT_POKE_BALLS_WITNESS" && count?.resource == "POKE_BALLS" &&
-                    count.maximumCount == 3 && count.visibleCount == 1
+                when (val count = row.payload) {
+                    is ArchivedOpponentBattleResourceCountMeasured -> side == "OPPONENT" &&
+                        row.sourceId == "OPPONENT_POKE_BALLS_WITNESS" && count.resource == "POKE_BALLS" &&
+                        count.maximumCount == 3 && count.visibleCount == 1
+                    is ArchivedPlayerPokeBallCountMeasured -> side == "PLAYER" &&
+                        row.sourceId == "PLAYER_POKE_BALLS_WITNESS" && count.maximumCount == 3 && count.visibleCount == 1
+                    else -> false
+                }
             }.mapTo(hashSetOf()) { it.articleId }
             val terminal = articles.filter { row ->
                 val faint = row.payload as? ArchivedActivePokemonFaintedWitnessed
-                row.sourceId == "REPLAY_TERMINAL_CHARGED_FAINT_PROJECTION" && side == "OPPONENT" &&
-                    faint?.side == side && faint.speciesId != null && faint.basis == DepartureCryFaint.LAST &&
+                faint?.side == side && faint.speciesId != null &&
+                    (row.articleId in simultaneousFaintIds || (row.sourceId == "REPLAY_TERMINAL_CHARGED_FAINT_PROJECTION" &&
+                        side == "OPPONENT" && faint.basis == DepartureCryFaint.LAST)) &&
                     row.evidenceReferences.orEmpty().any(lastBallIds::contains)
             }
             val priorAppearanceHpIds = priorAppearanceHpIds(side, articles, combined, cropsById)

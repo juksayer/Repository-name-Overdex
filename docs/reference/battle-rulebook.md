@@ -179,6 +179,7 @@ add missing tie/concession recognition.
 | END-03 | The last active Pokémon on a side faints. | Infer zero survivors on that side. The native team badge retains its last ball through the transition to the result. A zero-ball reading is a reader error. Preserve one as the last measured count and the faint as a separate conclusion. Resolve both sides before choosing an elimination or simultaneous-KO outcome. |
 | END-03a | A native entry announcement appears after a previously confirmed count. | Recheck the ball strip on the source frame when available. Confirm a decrease on independent captures, using each capture’s own time. The incoming name and later evidence of survival can identify the outgoing Pokémon. An unchanged count also occurs on a living switch. |
 | END-04 | Both final Pokémon faint in the same terminal resolution, leaving 0 on both sides. | Treat this as a possible simultaneous-KO/tie case. Do not award a win solely because the opponent reached zero. Preserve the game's displayed result separately from tie/reward interpretation. |
+| END-04a | The saved result reads GOOD EFFORT. Once publication drains, both active last Pokémon have separately localized, overlapping departure cries with matching onsets (within 5 ms) and no subsequent survival, replacement, continued play, or concession. | Resolve a draw before choosing a losing side. Preserve the original text and provisional decision. Retain each cry’s source time and one faint per side. Independently check each side’s moves against the saved audio and preceding cadence. A supported pair shares one inferred landing instant. Missing attack audio leaves that credit open. A count loss naming a later survivor may be reassigned only with evidence identifying the outgoing Pokémon and its empty bar. |
 | END-05 | A battle ends with 1, 2, or 3 opponent survivors, while the player's state or ending reason is unknown. | Survivors alone do not establish a loss. The opponent could have conceded, or time could have expired. |
 | END-06 | A battle ends with 1, 2, or 3 player survivors, including an active Pokémon with nonzero HP, while the opponent's state or ending reason is unknown. | Survivors alone do not establish a win. The player could have conceded, or time could have expired. |
 | END-07 | A concession is independently established and attributed. | The conceding side loses even if it still has conscious Pokémon. Distinguish directly observed exit/confirmation, inference, and trainer testimony. |
@@ -447,6 +448,7 @@ for the verified scope and remaining final-hit capture gap.
 | OBS-07 | Two source-ordered independent resource images agree within six seconds, with native badge visibility and pixel guards satisfied. | Publish the stable count and both image references; a changed count retains the first capture time. | A duplicate image observation at the same capture time, distant matching images, missing badge, or single candidate cannot establish a loss. Video-derived test evidence is not automatically original archive testimony. |
 | OBS-08 | A delayed ENTRY cue is strictly older than an already accepted native species-badge image from the same side and observation attempt. | Reuse that image to cover the entry's species-reading assignment, cite cue and crop, and leave other pending assignments intact. | Recognition completion time, implicit clocks, configured rosters, uncertain reads and the other side's badge cannot supply coverage. Equal/newer entry cues and faint, cry, switch and charge assignments retain their checks. This is scheduling, not a new identity or faint. |
 | OBS-09 — trainer proposal, unvalidated | Frame-processing backlog approaches a measured overload threshold. | Test temporarily reducing new optional recognition work to protect HP capture and other evidence needed for the active exchange; recover normal rates when pressure subsides. | Do not discard already accepted observations or disable essential identity, switch, charged-move, audio, terminal or result evidence indiscriminately. Queue pressure is not evidence of a battle event, and reducing unrelated work cannot guarantee throughput if the HP worker itself remains too slow. |
+| OBS-10 | Custody accepts an announcement while earlier observations are still being interpreted. | Record the original once and acknowledge its Timeline identity immediately. An exact, source-linked opponent banner can highlight a unique current move row with › while ordered analysis catches up. Only that analysis can confirm the move with ✓ and spend energy. | A preview supplies no battle evidence. Preserve a late banner and revisit pending exchanges at their capture times on matching identity or control evidence. Never move an old announcement onto a replacement or reopen the live display after the result. Saving waits for interpretation. |
 
 OBS-08 is implemented in the [species coordinator](../../app/src/main/java/com/example/overdex/battle/observation/SpeciesCheckCoordinator.kt)
 and covered by [recorded delayed-entry regression](../../app/src/test/java/com/example/overdex/battle/observation/RecordedDelayedEntrySpeciesTest.kt).
@@ -709,7 +711,7 @@ Use the retained VS opponent label to identify the battle mode when available. I
 | VIS-06 — recorded counterexample | A shrinking Pokémon still has independently readable positive HP in its own native bar. | Preserve that positive measurement and keep a living recall among the possible explanations. A later unreadable/fading bar remains unknown. | Shrinkage or a trainer holding a ball cannot retroactively convert positive HP to zero or supply a faint clock. Positive HP before a later hit also cannot prove survival through that later hit. |
 | VIS-07 — candidate-reader constraint | An image contains a spatial cluster of bright particles with cool halos. | Preserve its source time and geometry as a possible visual component of a later, owned sequence assessment. | Particles alone do not identify a faint, receiving side, or depletion. QTE, shields, entry effects, pointer rings and ordinary attacks produce competing candidates; missed particles do not prove survival. Sparse retained images do not guarantee coverage of the brief signal. |
 | VIS-08 — final charged collapse plus result | A known last recipient has a source-ordered particle/flash contraction-and-clear sequence, or the separately visibility-checked player appearance sequence, after an independently attributed opposing charged use, followed by the matching result, without intervening play or conflicting evidence. A fully named move or CHARGE-06's qualified partial announcement can establish the charge. | Infer that recipient's terminal KO at the sequence clear clock; use the same revisable conclusion in live state and Replay and allow an inferred depleted HP endpoint. An empty HP outline and native zero-ball frame are not prerequisites. | QTE-before-hit, result alone, missing pixels, an unresolved owner, a switch, positive receiving HP, another charge phase or later independent survival must not become a final KO. Do not invent measured zero HP, intermediate damage, ball counts, move names or energy costs. |
-| HP-ROLLBACK-01 — trainer-described orange damage display | The orange segment shows the amount of incoming damage. During fast attacks that damage applies normally. If the Pokémon showing orange is executing a charged move, check whether its target survives the impact, including by shielding. | If the target survives, the incoming hit can finish resolving. If the charged move KOs the incoming attacker and live HP returns on the charged-move user, preserve both the orange observation and the restored HP. | The orange segment alone supplies neither the application time nor KO credit. The counter-charge case has a Replay regression. Treat the broader timing description as a trainer rule pending paired recordings. |
+| HP-ROLLBACK-01 — pending damage | A's Fast Move leaves orange on B's whole bar. Track whether A survives B's response and whether B's live fill settles or returns. | If B's Charged Move knocks out A and corroborated readings show B's earlier HP returning on the same appearance, preserve both the pending damage and the restoration. | Orange alone cannot establish a settled loss, its timing or KO credit. Survival until the next attack is a proposed condition for both Charged Move interruptions and Fast Move trades. |
 | TEAM-LAST-01 — three-member team | The game badge shows one conscious Pokémon, and the active identity is established. | The two other slots have fainted by that badge time. A later verified living appearance can help identify which teammate survived an earlier drop. | The count establishes team state. It does not supply individual hit times or moves. Keep unnamed slots anonymous. |
 | VIS-09 — recorded appearance counterexample | A previously supported foreground color contracts or disappears while bright attack pixels replace it, even with a stable background. | Treat the original appearance as obscured until independent visibility returns. Preserve the source frames and the competing explanation. | Color loss is not body shrinkage or departure. A foreground territory is not automatic player ownership during charge-camera movement. The living Quagsire Brutal Swing sequence demonstrates both limits. |
 | VIS-10 — proposed charged-hit departure | A correctly sided, identified recipient is independently observed receiving a charged attack, then a different Pokémon is confirmed on that same side within the same uninterrupted battle. | Keep faint and voluntary switch as competing explanations for the departure; use independent, source-timed count, replacement, HP, shield and later-appearance evidence to resolve them. | An HP bar visible during the attack is not proof the charged attack caused a faint. No witnessed Fast Move does not prove no Fast Move occurred or was pending. A shielded attack, delayed evidence, missed transitions, identity ambiguity or replay glitches prevent attributing the departure or a KO to that charge without corroboration. |
@@ -838,6 +840,7 @@ frame, an exact intermediate damage trace, or an unobserved Fast Move.
 | HP-08 | A live faint was inferred from verified HP, or a later count corroborates that same actor's KO. | Keep the HP inference revisable; reconcile presentation by actor and source time. Keep independent audio available, and require separate support for roster-slot retirement or assigning an unsided entry. Corroboration must not pause a replacement or count a second KO. | A faint inference is not an independent Poké Ball measurement, permanent roster disqualification, entry-side proof, or permission to stop listening after tallying five inference events. |
 | HP-09 | During a source-timed, recipient-owned charged-impact window, the recipient’s ordinary HP region touches or overlaps the charged-impact region. | Read their combined territory from the same captured frame and measure one complete outline and interior; retain the recipient, phase cues and source time. | An empty portion is not zero HP. Do not add crop percentages, stitch different capture times, include the other side’s territory, bridge disjoint boxes, extend the watch, or infer a faint from missing/clipped pixels. |
 | HP-09a — camera return | After a source-timed charge cue, the ordinary reader misses the pair and a bounded search finds two successive frames with complete, visibly living outlines in normal player/opponent positions and freshly settled HP on at least one side. Geometry is stable and neither appearance changed. | Hand the freshly measured geometry back to the ordinary tracker, preserving the current appearances and source times. Publish only independently settled HP, not a value from the supporting outline. Use that first return as the ordinary Fast Move baseline, not a hit. If there was no viable close-up reference, the separate full-bar pair can still reacquire both sides. | A lone, covered, centered, clipped or empty outline cannot establish this handoff. Do not copy HP across frames, merge partial values, infer a hit from a camera jump, or apply a geometry hint across a switch, faint, resize or reset. |
+| HP-09b — incoming camera pan | During an opponent charge, a centered bar can still belong to the attacker. A recent simultaneous ordinary pair has different HP edges and the centered fill matches the attacker while falling short of the defender even with pending orange included. | Keep those pixels unassigned and continue searching for the recipient. Follow a confirmed defender outline as orange clears. For older saves require independent contradiction from the same appearances, either a separate recipient outline in that phase or the two ordinary bars returning. | Similar HP, a lone percentage, a missing frame or a switch cannot establish a correction. Protect live slivers. Orange alone cannot establish zero or a faint. When a single unblocked charge explains a verified decrease across a gap, Replay may align it to the projected landing once. Keep the measurement at its original time and mark the earlier display as estimated. |
 | HP-10 — completed Replay | Independent verified red-to-empty proof and a later resolved count loss identify the same side, species and appearance. | Present one fall at the earlier verified HP time with both evidence chains. Keep the count's existing presentation time separate. | Another visit by the same species, ambiguous proof, or another actor/side cannot backdate the fall. Earlier HP proof creates neither an extra count decrease nor a finishing move. Covered by original Sealeo and controlled ownership/resource tests. |
 | HP-19 · source-reviewed nonlethal Fast Move | A qualified sided Fast Move receipt has a corresponding archived whole bar and a calibrated sequence of complete source outlines from the preceding living fill through the first cleared damage trail. The same active pair, later archived loss and source-visible surviving fill agree. | Draw the living fill, narrowing orange trail, and observed outline at their own source times. The later archive reading does not start the same trail or inferred border pulse again. Preserve the original HP receipt and move clocks. | Fire, lingering effectiveness text, an opposite-side border pulse, or a partial bar cannot supply the recipient's HP animation. A switch, conflicting hit or faint closes the candidate. This display supplies no extra move, damage evidence, or KO credit. |
 | HP-20 · previous appearance's HP recheck in Replay | A check cites a single whole-bar profile stamped to the previous Pokémon, and a sided exact native send-in independently identifies a different current appearance before the profile's capture. | Keep the newer Pokémon on screen. Exclude the outdated profile and any unclassified same-frame fraction from that same outline when projecting HP and deciding whether identity needs to be checked again. | Keep the original profile and recheck in the archive. A missing stamp, competing identity, current-appearance reading, or independently qualified reading still uses the usual rules. |
@@ -875,9 +878,9 @@ frames, or feed the Fast Move detectors. Current-frame wide recovery remains
 available. Fast Move cadence as a capture priority remains a recorded proposal.
 
 **HP-16 — live HUD refresh.** A source-timed, complete and settled opponent bar
-can refresh the verified appearance's percentage even if its color and trail
-state are unchanged. Keep the evidence cadence independent of presentation.
-A pending trail, an older appearance, unexplained HP, or a rejected crop
+can refresh the verified appearance's percentage even if its fill color
+is unchanged. Keep the evidence cadence independent of presentation.
+Pending damage, an older appearance, unexplained HP, or a rejected crop
 cannot refresh the display. One supported live column remains at least 1%.
 
 **HP-17 — observed Pokédex bar travel.** An archived native-frame bar with a
@@ -943,7 +946,7 @@ only real captured crop Articles are cited by a direct visual sequence.
 any green, yellow, or red to the left of the orange, then the hit is not a ko.
 if there is only orange in the hp bar, we typically have a faint”. For a
 complete, clearly readable bar belonging to the same recipient, preserve a
-visible live-color sliver to the left of the damage trail as evidence of
+visible live-color sliver to the left of the orange segment as evidence of
 surviving HP in that frame, even if it is only one pixel. A later hit or
 unfinished damage animation can change the outcome, so retain subsequent
 source-timed evidence. A complete orange-only bar is a terminal candidate, not
@@ -958,17 +961,30 @@ remaining HP turns orange while its Charged Move interrupts a player's Fast Move
 keep the pending hit, charge and any shield decision as separate source-timed
 evidence. In the reviewed Vaporeon match the player shielded Water Pulse and
 Vaporeon then departed; the trainer identified Incinerate as the finishing hit.
-Do not mark the target fainted merely because the orange trail appeared before
+Do not mark the target fainted merely because pending damage appeared before
 the shield choice, or discard a supported pending hit because a charge began.
 The trainer also proposes that, if the Charged Move instead defeats the attacker,
-the target can retain HP and the orange trail can revert. That counterfactual
+the target can retain HP and the pending damage can reverse. That counterfactual
 was not exercised in this recording and requires a separately observed control.
 See the [recorded exchange](../verification/2026-11-15-vaporeon-shield-incinerate.md).
 
-**Complete-bar evidence continuity, November 15:** If a readable complete bar
-retains live-colored pixels while an orange trail appears or disappears, record
-the changed color evidence at that frame's source time; it is not an HP amount,
-confirmed hit or faint. An unreadable sampled frame interrupts a pending
+**HP-ROLLBACK-01 · December 21 trainer clarification, pending validation.**
+“pending damage is cancelled if your pokemon faints before the next attack”
+
+Test whether A must survive until its next opportunity to attack for pending
+damage on B to apply. Compare A fainting, surviving and attacking again, and
+surviving while deliberately pausing. Record the first settled or restored
+whole bar on B separately from A's next possible turn and next observed use.
+Run these comparisons for both Fast Move trades and Charged Move interruptions.
+A missing next attack alone cannot establish cancellation. Preserve independently
+observed simultaneous KOs (END-04). The [Dive recording check](../../app/src/test/java/com/example/overdex/battle/replay/RecordedPendingIncinerateTest.kt)
+covers restoration after an interrupted Incinerate.
+
+**Complete-bar evidence continuity, November 15** — Orange represents pending
+damage. If it appears or disappears alongside live color on a readable complete
+bar, record the change at that frame's source time. Pending damage can reverse.
+It cannot by itself establish settled HP loss, a confirmed hit or a faint.
+An unreadable sampled frame interrupts a pending
 orange-only persistence run without creating an empty measurement or discarding
 the last usable geometry. A dropped or never-delivered frame remains a separate
 capture limitation. See the [reader verification](../verification/2026-11-15-hp-reader-update.md).
@@ -1611,6 +1627,13 @@ STAT-01 describes live inference consumed by Replay. Sources/checks:
 and [tests](../../app/src/test/java/com/example/overdex/battle/replay/ReplayEventMarkersTest.kt),
 [stat inference](../../app/src/main/java/com/example/overdex/battle/inference/StatChangeInference.kt)
 and [stat tests](../../app/src/test/java/com/example/overdex/battle/inference/StatChangeInferenceTest.kt).
+For QTE-02, when Custody accepts a grade crop, the [grade reader](../../app/src/main/java/com/example/overdex/battle/observation/QteGradeReadGate.kt)
+can inspect it immediately, even while earlier evidence is being published.
+Keep the original crop ID and capture clocks. The later broadcast and a reader
+restart must not trigger duplicate reads. Phase cues still permit a bounded
+lookback. Only a qualifying grade with a recent opponent bar can prepare the
+impact search. See the [blocked-publication and restart check](../../app/src/test/java/com/example/overdex/battle/observation/DirectGradeCropTest.kt).
+
 QTE-02 is live measurement scheduling in [ChargedImpactHpWatchPolicy](../../app/src/main/java/com/example/overdex/battle/observation/ChargedImpactHpWatchPolicy.kt),
 with [delayed-cue and deadline tests](../../app/src/test/java/com/example/overdex/battle/observation/ChargedImpactQtePreparationTest.kt).
 CHARGE-02/03 are early live capture scheduling in
@@ -1911,6 +1934,19 @@ the experiment compared actual waveforms against a small roster-specific
 reference pool. Cry species, cry purpose, side and finishing-move identity
 remain distinct conclusions. Same-species entry/faint matches used the same
 reference waveform in these recordings; purpose came from sequence/context.
+
+### Completed Replay audio screening — implemented, December 21
+
+In the broad saved-audio search, a 0.80 fragment match can trigger whole-cry
+verification for a 0.6–2 second cry only if the same onset is within five
+seconds after the final charged move and within the last twenty seconds of
+the review, including the endpoints. Consider every possible onset from the
+earliest reference-tail alignment to the latest recording offset. If none
+qualifies, keep the 0.95 standalone cry check. If any sound can qualify,
+score every original rival for the winner and runner-up, including cries
+that could not independently qualify. Screening alone establishes neither
+absence of a cry nor its purpose. See [ReplayRetainedAudioRecovery](../../app/src/main/java/com/example/overdex/battle/replay/ReplayRetainedAudioRecovery.kt)
+and its [boundary and competition checks](../../app/src/test/java/com/example/overdex/battle/replay/ReplayRetainedAudioRecoveryTest.kt).
 
 ### Context-dependent cry sample requirements — proposed November 12
 
@@ -2351,6 +2387,20 @@ a shield count change, or a supported competing attack withholds the guess.
 A Trainer Correction applies to the selected faint in the original Replay
 and does not create a second move, KO marker, or replay attack.
 
+### Saved Replay media index
+
+When re-preparing a pinned recording, a previously validated directory can
+locate the original media only if its checksum and decoder version are valid
+and the SHA-256 of the entire open ZIP matches. File length only helps find
+a candidate. An index miss calls for a fresh scan. An index hit supplies
+no new testimony and authorizes no reuse of conclusions on its own. Retain
+physical order, repeated entries and each reader's artifact checks.
+The December 21 Pixel 12:55 draw checks both landings and both faint markers
+when the app reloads the saved observations.
+[Archive access](../../app/src/main/java/com/example/overdex/battle/archive/ReplayArchiveAccess.kt) ·
+[Integrity checks](../../app/src/test/java/com/example/overdex/battle/archive/ReplayArchiveAccessTest.kt) ·
+[Recorded opening](../../app/src/androidTest/java/com/example/overdex/battle/replay/RecordedSimultaneousReplayOpenDeviceTest.kt)
+
 ### Replay Recheck evidence
 
 Recheck is a read-only scan for one selected faint. It reopens retained audio
@@ -2493,7 +2543,7 @@ exchange tests this rule against missing audio, a clip crossing the warning,
 and a missing or mistimed receipt. The source video independently places the
 body lift and fire before the visible warning and the last pose after reception.
 
-Keep an orange trail on the existing pending receipt only as long as
+Show pending damage in orange on the existing receipt only as long as
 consecutive whole-bar reads or a matching original-video review support the
 same living fill and orange segment. End measured coverage at the last
 readable frame. A clean contradictory bar, different appearance, or intervening
@@ -2501,14 +2551,14 @@ action bounds that evidence. Preserve the original reception time when the
 video shows orange earlier than the saved tick.
 
 If the pending Fast Move's attacker is then confirmed to have fainted from
-the recipient's charge, its orange trail can be reversed. Restore the
+the recipient's charge, the pending damage can reverse. Restore the
 recipient's displayed HP from the first of two corroborating whole-bar reads
 in ordinary play when they show the earlier living HP on the same appearance.
-Keep the pending trail, hit, faint, and ball-count records at their source
+Keep the pending damage, hit, faint, and ball-count records at their source
 times. A zero-ball read cannot support this check.
 
 **Mixed HP bar in completed Replay.** If two complete, consistent bars show
-living HP and an adjacent orange trail on the same confirmed appearance, paint
+living HP and adjacent pending damage on the same confirmed appearance, paint
 those measured widths from the first saved profile through the last corroborated
 frame. Estimate the hold between nearby captures. A small uncertainty needs a
 co-timed numeric reading with matching geometry. A compatible incoming warning

@@ -37,7 +37,10 @@ class ReplayPreparationCoordinator internal constructor(
     speciesNames: suspend () -> Set<String>,
     beforeReplacementReview: (suspend () -> Unit)? = null,
 ) {
-    private data class Revision(val uri: Uri, val device: Long, val inode: Long, val size: Long, val modified: Long, val nanos: Long)
+    private data class Revision(
+        val uri: Uri, val device: Long, val inode: Long, val size: Long,
+        val modified: Long, val nanos: Long, val changed: Long, val changedNanos: Long,
+    )
 
     // A result can be saved before its final faint. A viewer of the completed
     // first revision stays subscribed while a late save replaces the archive.
@@ -157,6 +160,8 @@ class ReplayPreparationCoordinator internal constructor(
 
     private fun stat(uri: Uri, descriptor: ParcelFileDescriptor): Revision {
         val stat = Os.fstat(descriptor.fileDescriptor)
-        return Revision(uri, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtim.tv_sec, stat.st_mtim.tv_nsec)
+        // A same-size rewrite with a restored mtime must also invalidate the ready model.
+        return Revision(uri, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtim.tv_sec, stat.st_mtim.tv_nsec,
+            stat.st_ctim.tv_sec, stat.st_ctim.tv_nsec)
     }
 }

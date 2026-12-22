@@ -4,6 +4,7 @@ import com.example.overdex.battle.observation.ownedOcrPixels
 
 import android.graphics.Bitmap
 import android.util.Log
+import com.example.overdex.battle.archive.openEntries
 import com.example.overdex.battle.archive.ArchivedBattleCryLocalized
 import com.example.overdex.battle.archive.ArchivedCropCaptured
 import com.example.overdex.battle.archive.ArchivedRepeatCryDepartureCandidate
@@ -131,7 +132,7 @@ internal object ReplayEndingAnnouncements {
         if (rows.isEmpty()) return@withContext ReplayEndingReview()
         val byName = rows.associateBy { (it.payload as ArchivedCropCaptured).artifactPath }
         val invalidPaths = mutableSetOf<String>()
-        val input = openArchive() ?: run {
+        val input = openArchive.openEntries(byName.keys) ?: run {
             onIncomplete()
             return@withContext ReplayEndingReview()
         }

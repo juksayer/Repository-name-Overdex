@@ -108,7 +108,7 @@ internal object ReplaySoundMatchedBanner {
         if (crop.byteCount !in 1..750_000 || w <= 0 || h <= 0 || w.toLong() * h > 500_000) return false
         val bytes = ByteArray(crop.byteCount.toInt())
         var found = false
-        ZipInputStream(open() ?: return false).use { zip ->
+        ZipInputStream(open.openEntries(setOf(crop.artifactPath)) ?: return false).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (entry.name != crop.artifactPath) continue

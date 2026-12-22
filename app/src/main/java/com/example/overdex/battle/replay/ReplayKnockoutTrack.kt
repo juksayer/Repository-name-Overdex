@@ -23,6 +23,7 @@ internal class ReplayKnockoutTrack(
     private val limits: Map<String, com.example.overdex.battle.inference.TeamFaintLimits> = emptyMap(),
     terminalVisualIntervals: Map<String, ReplayFaintVisualInterval> = emptyMap(),
     reviewedCountHandoffs: Map<String, ReplayReviewedCountHandoff> = emptyMap(),
+    simultaneousCries: Map<String, ReplayTimeBound> = emptyMap(),
 ) {
     // Conflicting duplicate IDs cannot supply a unique custody link.
     private val articlesById = articles.groupBy { it.articleId }.mapValues { (_, copies) -> copies.singleOrNull() }
@@ -150,6 +151,7 @@ internal class ReplayKnockoutTrack(
         val replacement = appearances.getOrNull(index + 1)
         val start = if (replacement == null || at < replacement.atNanos) at else
             maxOf(appearance.atNanos, replacement.atNanos - MIN_VISIBLE_KO_NANOS)
+        val simultaneousCry = simultaneousCries[article.articleId]
         ReplayKnockout(
             side = faint.side, speciesName = name, appearanceAtNanos = appearance.atNanos,
             recordedAtNanos = at, presentationAtNanos = start,
@@ -159,9 +161,9 @@ internal class ReplayKnockoutTrack(
                 article.evidenceReferences.orEmpty().takeIf { faint.basis == ReplayVideoReview.DEPARTURE_BASIS }.orEmpty()).distinct(),
             verifiedPokeBallsAfter = resourceEvidence?.remainingBalls,
             // Let independent departure evidence supersede a match-end estimate.
-            basis = faint.basis.takeIf { (article.sourceId == "MATCH_END_INTERPRETER" && it == MatchEndAttackCredit.BASIS) ||
+            basis = faint.basis.takeIf { simultaneousCry != null || (article.sourceId == "MATCH_END_INTERPRETER" && it == MatchEndAttackCredit.BASIS) ||
                 (article.sourceId == "REPLAY_VIDEO_REVIEW_DEPARTURE" && it == ReplayVideoReview.DEPARTURE_BASIS) },
-            timing = ReplayFaintTiming.Window(null,
+            timing = simultaneousCry?.let { ReplayFaintTiming.Cry(it) } ?: ReplayFaintTiming.Window(null,
                 replacementBound(faint.side, replacement)?.takeIf { it.atNanos < at } ?: ReplayTimeBound(at, article.articleId)),
         )
     }.distinctBy { it.side to it.appearanceAtNanos }.let(::bounded)

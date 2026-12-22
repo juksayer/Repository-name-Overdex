@@ -5,6 +5,7 @@ import com.example.overdex.battle.audio.CryReferenceCatalog
 import com.example.overdex.battle.audio.CryWaveformAcceptance
 import com.example.overdex.battle.audio.CryWaveformMatcher
 import com.example.overdex.battle.audio.CryWaveformReference
+import com.example.overdex.battle.audio.SimultaneousMoveAudio
 import com.example.overdex.battle.audio.StatChangeSoundMatcher
 import com.example.overdex.battle.audio.WavPcm16
 import com.example.overdex.battle.audio.statSoundSha256
@@ -89,11 +90,13 @@ internal object MatchEndAttackCredit {
                 ReplayAudioReference("cry-$id", false, id, ref.sha256, pcm)
             }
         }
-        return resolve(archive, laterSound = { rows, known, use, cry ->
-            laterMatchEndSound(rows, known, use, cry, ::loadMove) { audio ->
-                read(audio) ?: if (archive.mediaIncluded && openArchive != null)
-                    retainedFastMoveClip(audio, openArchive) else null
-            }
+        fun moveClip(audio: ArchivedAudioCaptured) = read(audio) ?: if (archive.mediaIncluded && openArchive != null)
+            retainedFastMoveClip(audio, openArchive) else null
+        return resolve(archive, simultaneousSounds = { rows, player, opponent, from, until ->
+            SimultaneousMoveAudio.measure(rows, player, opponent, from, until, ::loadMove,
+                openArchive = openArchive.takeIf { archive.mediaIncluded }, read = ::read)
+        }, laterSound = { rows, known, use, cry ->
+            laterMatchEndSound(rows, known, use, cry, ::loadMove, ::moveClip)
         }, checkWholeCry = { clips, participants, victim, window ->
             val lineup = references(participants)
             if (lineup.size != participants.size) null else wholeCryFromClips(clips, lineup, victim, window, ::read)
@@ -163,13 +166,19 @@ internal object MatchEndAttackCredit {
     fun resolve(archive: MatchArchive,
         laterSound: (List<ArchivedRealityArticle>, ArchivedFastMoveIdentified, Long, Long) -> MatchEndFastSound? = { _, _, _, _ -> null },
         checkWholeCry: (List<ArchivedRealityArticle>, Set<Int>, Int, LongRange) -> ReplayRecoveredCry? = { _, _, _, _ -> null },
+        simultaneousSounds: SimultaneousSoundLookup? = null,
         checkCry: (List<ArchivedRealityArticle>, Set<Int>, Int) -> ReplayPartialCryCandidate? = { _, _, _ -> null }
     ): MatchArchive {
         if (!ready(archive)) return archive
         val rows = archive.articles.filter { it.matchId == archive.matchId && it.monotonicTimeNanos != null }
             .sortedWith(compareBy({ it.monotonicTimeNanos }, { it.sequenceNumber }, { it.articleId }))
         val result = rows.lastOrNull { it.payload is ArchivedMatchEnded } ?: return archive
-        val winning = when ((result.payload as ArchivedMatchEnded).result) {
+        // GOOD EFFORT is also displayed after a double knockout. Resolve the two
+        // departures together before limiting either team to two losses.
+        if ((result.payload as ArchivedMatchEnded).result == "LOSS") {
+            MatchEndSimultaneousFaint.resolve(archive, rows, result, simultaneousSounds)?.let { return it }
+        }
+        val winning = when (result.payload.result) {
             "WIN" -> "PLAYER"
             "LOSS" -> "OPPONENT"
             else -> return archive
@@ -428,7 +437,7 @@ internal object MatchEndAttackCredit {
             TeamRosterSpeciesAttributor.speciesKey(other.speciesName) != name
     }
 
-    private fun nativeBallCount(row: ArchivedRealityArticle, side: String): Int? = when (val p = row.payload) {
+    internal fun nativeBallCount(row: ArchivedRealityArticle, side: String): Int? = when (val p = row.payload) {
         is ArchivedPlayerPokeBallCountMeasured ->
             p.visibleCount.takeIf { side == "PLAYER" && p.maximumCount == 3 && it in 1..3 }
         is ArchivedOpponentBattleResourceCountMeasured ->
@@ -546,7 +555,7 @@ internal object MatchEndAttackCredit {
             if (last?.payload is ArchivedChargedMoveEnergySpent) "CHARGED" else "FAST")
     }
 
-    private fun hasLaterChargeCue(rows: List<ArchivedRealityArticle>, moveAt: Long, end: Long, kind: String) =
+    internal fun hasLaterChargeCue(rows: List<ArchivedRealityArticle>, moveAt: Long, end: Long, kind: String) =
         rows.any { row ->
             val at = row.monotonicTimeNanos ?: return@any false
             at > moveAt && at <= end && when (val cue = row.payload) {

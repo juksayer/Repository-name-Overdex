@@ -350,8 +350,11 @@ internal class LiveTerminalChargedFaintHistory(private val side: ActivePokemonSi
         val input = rows.values.toList() + conflicts
         val compute = {
             onRebuild?.invoke("terminal_charge_${side.name}", input.size)
-            (DepartureCryFaint.resolve(input.filterNot { it.payload is PlayerShieldCountMeasured }) +
-                TerminalChargedFaintResolver.resolve(input)).filter { it.side == side }
+            // A departure cry can resolve live. The collapse-and-result rule
+            // cannot succeed before a result and needlessly sorts the same history.
+            val departures = DepartureCryFaint.resolve(input.filterNot { it.payload is PlayerShieldCountMeasured })
+            val terminal = if (hasResult) TerminalChargedFaintResolver.resolve(input) else emptyList()
+            (departures + terminal).filter { it.side == side }
                 .distinctBy { TeamLossResolver.speciesKey(it.owner.speciesName) }
         }
         val next = cache?.terminal(side, input, compute) ?: compute()

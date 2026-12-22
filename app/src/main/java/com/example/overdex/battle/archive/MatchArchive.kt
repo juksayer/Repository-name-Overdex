@@ -11,5 +11,9 @@ data class MatchArchive(
     val matchId: String,
     val articles: List<ArchivedRealityArticle>,
     /** Capture references remain testimony even when their image/audio bytes are omitted. */
-    val mediaIncluded: Boolean = true
+    val mediaIncluded: Boolean = true,
+    /** Superseded interpretations retained for audit, never counted as additional events. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val supersededDecisions: List<ArchivedRealityArticle> = emptyList(),
 )

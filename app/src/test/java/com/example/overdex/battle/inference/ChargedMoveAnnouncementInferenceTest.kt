@@ -14,6 +14,7 @@ import com.example.overdex.model.PokemonType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ChargedMoveAnnouncementInferenceTest {
@@ -211,6 +212,25 @@ class ChargedMoveAnnouncementInferenceTest {
         assertNull(inference.accept(second, ::noRosterSide))
         assertNull(inference.accept(first.copy(id = ArticleId("late-read")), ::noRosterSide))
         assertEquals("next-use", inference.accept(second.copy(id = ArticleId("next-use"), monotonicTimeNanos = 170_000_000_000L), ::noRosterSide)?.observedArticle?.id?.value)
+    }
+
+    @Test fun `one late badge reopens all eligible exchanges in capture order without an extra tick`() = runBlocking {
+        val later = announcement("later", "Turtonator used Dragon Pulse!").copy(monotonicTimeNanos = 44_000_000_000L)
+        val earlier = announcement("earlier", "Turtonator used Dragon Pulse!").copy(monotonicTimeNanos = 20_000_000_000L)
+        // A run of unusable reads is still evidence. None can push out the older charge.
+        assertTrue(inference.acceptAll(later) { _, _ -> null }.isEmpty())
+        assertTrue(inference.acceptAll(earlier) { _, _ -> null }.isEmpty())
+        repeat(36) { i ->
+            val noisy = announcement("unreadable-$i", "Turtonator used X!").copy(monotonicTimeNanos = 44_000_000_001L + i)
+            assertTrue(inference.acceptAll(noisy) { _, _ -> null }.isEmpty())
+        }
+        val after = species("too-late", ActivePokemonSide.OPPONENT).copy(monotonicTimeNanos = 47_000_000_000L)
+        assertTrue(inference.acceptAll(after) { _, _ -> null }.isEmpty())
+        val badge = species("old", ActivePokemonSide.OPPONENT).copy(monotonicTimeNanos = 17_000_000_000L)
+        val resolved = inference.acceptAll(badge) { _, _ -> null }
+        assertEquals(listOf(earlier, later), resolved.map { it.observedArticle })
+        assertEquals(listOf(listOf(earlier.id, badge.id), listOf(later.id, badge.id)), resolved.map { it.predecessorIds })
+        assertTrue(inference.acceptAll(badge) { _, _ -> null }.isEmpty())
     }
 
     private fun noRosterSide(@Suppress("UNUSED_PARAMETER") name: String): ActivePokemonSide? = null

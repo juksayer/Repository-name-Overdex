@@ -133,7 +133,7 @@ internal object ReplayRetainedSliverReader {
         val departures = mutableMapOf<String, ReplayRetainedSliverDeparture>()
         val seen = mutableSetOf<String>()
         val decoded = mutableMapOf<String, String>()
-        val input = openArchive() ?: run {
+        val input = openArchive.openEntries(targets.keys) ?: run {
             onReadFailure()
             return@withContext ReplayRetainedSliverEvidence()
         }

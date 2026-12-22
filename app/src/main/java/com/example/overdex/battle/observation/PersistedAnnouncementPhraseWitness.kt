@@ -9,6 +9,7 @@ import com.example.overdex.battle.custody.TestimonyPayload
 import com.example.overdex.battle.timeline.observer.ObserverId
 import com.example.overdex.battle.timeline.observer.ObservationSource
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -32,9 +33,14 @@ class PersistedAnnouncementPhraseWitness(
         if (scope != null) return
         val sourceId = SourceId(observerId.id)
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob()).also { witnessScope ->
-            witnessScope.launch {
+            val used = payload == ChargeMoveUsedAnnounced
+            // Register the used reader before a concurrent save can observe an empty queue.
+            witnessScope.launch(start = if (used) CoroutineStart.UNDISPATCHED else CoroutineStart.DEFAULT) {
                 val episodes = AnnouncementPhraseEpisodes { announcementContainsPhrase(it, phrase) }
-                match.articles.collect { article ->
+                // The used banner is self-contained. No earlier switch or faint has to
+                // finish interpretation before this witness can read its original text.
+                val inputs = if (used) match.publishedUsedMoveInputs else match.articles
+                inputs.collect { article ->
                     if (article.sourceId.id !in textSources) return@collect
                     val text = (article.payload as? RawTestimony)?.data as? String ?: return@collect
                     val monotonicTimeNanos = article.monotonicTimeNanos ?: return@collect

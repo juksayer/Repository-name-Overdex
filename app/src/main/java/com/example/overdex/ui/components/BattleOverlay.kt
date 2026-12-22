@@ -815,7 +815,7 @@ internal fun MovePossibilityLine(
                 appearance = appearance,
                 text = buildAnnotatedString {
                     if (!move.isConfirmed && !move.isAudioFavored && move.name.equals(assumedMove, ignoreCase = true)) append("≈ ")
-                    if (move.isConfirmed) append("✓ ")
+                    if (move.isAnnouncementPreview) append("› ") else if (move.isConfirmed) append("✓ ")
                     append(labels[move.name] ?: move.name)
                     if (move.isAudioFavored && !move.isConfirmed) append("\nFavored · low confidence")
                 },
@@ -823,6 +823,7 @@ internal fun MovePossibilityLine(
                     contentDescription = "${move.name}, ${move.type.name.lowercase()} type"
                     stateDescription = buildString {
                         append(when {
+                            move.isAnnouncementPreview -> "Announcement read, awaiting confirmation"
                             move.isConfirmed -> "Confirmed move"
                             move.isAudioFavored -> "Audio favors this move; low confidence, not confirmed"
                             else -> "Possible move"
@@ -835,7 +836,9 @@ internal fun MovePossibilityLine(
                         }
                     }
                 },
-                fontWeight = if (move.hazardous || move.isConfirmed || energy != null && readiness != com.example.overdex.battle.observation.HudChargeReadiness.BUILDING) FontWeight.Bold else FontWeight.Normal,
+                fontWeight = if (move.hazardous || move.isConfirmed || move.isAnnouncementPreview ||
+                    energy != null && readiness != com.example.overdex.battle.observation.HudChargeReadiness.BUILDING
+                ) FontWeight.Bold else FontWeight.Normal,
             )
             Box(Modifier.width((if (compactIcons) 12 else 15).dp).testTag("move-type:${move.name}"), contentAlignment = Alignment.TopCenter) {
                 PokemonTypeIcon(move.type, Modifier.size((if (compactIcons) 10 else 13).dp).clearAndSetSemantics {}, TypeIconStyle.OVERDEX)

@@ -107,7 +107,9 @@ class QteProgressTextVocabularyTest {
 
         suspend fun capture(): RealityArticle {
             witness.start(match)
-            val receipt = custody.submitTestimony(SourceId("QTE_TEST_CAPTURE"), CropCaptured(
+            val captureSource = if (crop == BattleCropContracts.qteProgressText)
+                BattleWitnessContracts.qteProgressTextCapture.witnessId else "QTE_TEST_CAPTURE"
+            val receipt = custody.submitTestimony(SourceId(captureSource), CropCaptured(
                 CropArtifactReference("artifacts/crops/qte-alias.png", "a".repeat(64), 1),
                 BattleCropProvenance(crop.cropName, 1080, 2280, BattleCropBounds(129, 524, 950, 821))),
                 12345L, null, emptyList(), capturedAt)

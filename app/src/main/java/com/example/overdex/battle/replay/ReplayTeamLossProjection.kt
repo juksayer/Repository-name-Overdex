@@ -248,6 +248,13 @@ internal class ReplayTeamLossProjection(archive: MatchArchive, reviewedHandoffs:
 
     val articles: List<ArchivedRealityArticle> = archive.articles.filterNot { article ->
         val faint = article.payload as? ArchivedActivePokemonFaintedWitnessed
+        // A count can arrive after the outgoing bar emptied and before the new badge.
+        // The save has already reconciled this gap using the sole survivor's later cry.
+        // An unnamed HP reading in between cannot reassign it to the outgoing species.
+        if (article.sourceId == "MATCH_END_INTERPRETER" && faint?.basis == MatchEndSimultaneousFaint.PRIOR_EMPTY_BAR &&
+            archive.supersededDecisions.any { it.articleId == article.articleId && it.matchId == archive.matchId }) {
+            return@filterNot resolutionsByArticleId.values.any { it.lossId in article.evidenceReferences.orEmpty() }
+        }
         article.matchId == archive.matchId && faint != null && faint.side in reconciledSides &&
             ("POKE_BALL_COUNT" in faint.basis || faint.basis == BASIS || positivelyContradicted(article, faint))
     } + resolutionsByArticleId.mapNotNull { (id, resolution) ->

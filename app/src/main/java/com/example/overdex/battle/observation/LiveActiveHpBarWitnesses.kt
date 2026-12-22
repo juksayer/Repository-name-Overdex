@@ -192,6 +192,23 @@ internal class LiveActiveHpBarWitness(
         )
     }
 
+    // Keep a disputed measurement auditable without putting it on either combatant's
+    // HP stream, changing a geometry lock, or treating pending damage as a receipt.
+    private fun withholdPanBar(
+        match: Match, side: ActivePokemonSide, bar: ActiveHpBarMeasurement, sample: CompleteHpBarSample?,
+        at: Long, wallTime: Long, width: Int, height: Int, cueIds: List<String>,
+    ): Boolean {
+        val pair = chargedImpactWatch.disputedPlayerBar(side, bar, at, sample) ?: return false
+        val amount = if (sample == null || sample.hpSample != null) bar.filledFraction else null
+        match.custody.submitTestimony(SourceId("CHARGE_PAN_UNASSIGNED_HP"),
+            RawTestimony("frame=${width}x$height bounds=${bar.left},${bar.top},${bar.right},${bar.bottom} " +
+                "fill=$amount color=${sample?.hpSample?.fillColor} interior=${sample?.interiorColumns} " +
+                "live=${sample?.liveColumns} pending=${sample?.damageColumns} uncertain=${sample?.unmaskedUncertainColumns} " +
+                "pairAt=${pair.at} player=${pair.player.filledFraction} opponent=${pair.opponent.filledFraction}"),
+            wallTime, bar.confidence, cueIds, at)
+        return true
+    }
+
     /** This lock never surrounds a general geometry search. */
     private fun publishMeasurement(
         match: Match, frame: CapturedVisualFrame, side: ActivePokemonSide,
@@ -207,6 +224,9 @@ internal class LiveActiveHpBarWitness(
             return@synchronized
         }
         val phaseCueIds = chargedImpactCueIds ?: chargedImpactWatch.cameraCueIds(side, measurement, at)
+        if (terminal && chargedImpactCueIds == null && phaseCueIds != null &&
+            withholdPanBar(match, side, measurement, null, at, frame.capturedAtWallTimeMillis,
+                frame.bitmap.width, frame.bitmap.height, phaseCueIds)) return@synchronized
         val disposition = chargedImpactWatch.fastMoveDisposition(side, measurement, at)
         val fastMoveEvidenceAllowed = disposition == ChargedImpactHpWatchPolicy.FastMoveDisposition.EVIDENCE
         val samplingCpuStarted = hpLocatorThreadCpuTimeNanos()
@@ -495,7 +515,9 @@ internal class LiveActiveHpBarWitness(
         }
         synchronized(stateLock) {
             if (ended || !isEnabled() || !chargedImpactWatch.current(request) ||
-                !chargedImpactWatch.acceptGeometry(request, complete.anchor(), frame.capturedAtMonotonicTimeNanos)) return
+                withholdPanBar(match, request.side, complete.anchor(), complete, frame.capturedAtMonotonicTimeNanos,
+                    frame.capturedAtWallTimeMillis, frame.bitmap.width, frame.bitmap.height, request.cueArticleIds) ||
+                !chargedImpactWatch.acceptGeometry(request, complete.anchor(), frame.capturedAtMonotonicTimeNanos, complete)) return
             recordComplete(match, frame, request.side, complete, completeGeneration, request.cueArticleIds, chargedCamera = true)
             if (sample == null) return
             // Camera acquisition has its own appearance/phase token. An
@@ -542,13 +564,15 @@ internal class LiveActiveHpBarWitness(
             val settled = sample.verifiedSettledPercent() != null
             if (!settled && !(sample.orangeOnly && sample.possibleLiveColumns == 0)) continue
             synchronized(stateLock) {
-                if (hpLookback.current(crop) && chargedImpactWatch.canReviewBuffered(request, crop.at)) {
+                if (hpLookback.current(crop) && chargedImpactWatch.canReviewBuffered(request, crop.at) &&
+                    !withholdPanBar(match, request.side, sample.anchor(), sample, crop.at, crop.wallTime,
+                        source.width, source.height, request.cueArticleIds)) {
                     recordComplete(match, crop.wallTime, crop.at, source.width, source.height,
                         null, request.side, sample, generation, request.cueArticleIds, buffered = true, chargedCamera = true)
                     impactReviewAttempts = MAX_IMPACT_LOOKBACK_ATTEMPTS
+                    return
                 }
             }
-            break
         }
     }
 
@@ -903,10 +927,13 @@ internal class LiveActiveHpBarWitness(
             val completeBounds = TrackedTerminalHpBarMeasurer.searchBounds(frame.bitmap.width, frame.bitmap.height, measurement)
             val complete = measuredReturn[side] ?: if (completeBounds != null && frame.canObserve(completeBounds))
                 measureCompleteFrame(frame, measurement) else null
-            if (complete != null) recordComplete(match, frame, side, complete, ownership.complete.getValue(side),
-                chargedImpactWatch.cameraCueIds(side, measurement, frame.capturedAtMonotonicTimeNanos).orEmpty())
             synchronized(stateLock) {
                 if (ended || activeMatch !== match || !isEnabled()) return@forEach
+                val cues = chargedImpactWatch.cameraCueIds(side, measurement, frame.capturedAtMonotonicTimeNanos)
+                if (cues != null && withholdPanBar(match, side, measurement, complete,
+                        frame.capturedAtMonotonicTimeNanos, frame.capturedAtWallTimeMillis,
+                        frame.bitmap.width, frame.bitmap.height, cues)) return@forEach
+                if (complete != null) recordComplete(match, frame, side, complete, ownership.complete.getValue(side), cues.orEmpty())
                 // A source-older identity may arrive during the locator's
                 // scan. Keep its newer measured geometry for charged HP,
                 // while ordinary publication still obeys terminal ownership.

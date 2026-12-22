@@ -73,7 +73,7 @@ internal object ArchivedImpactFrameRecognizer {
         val images = mutableMapOf<String, Bitmap>()
         val seen = mutableSetOf<String>()
         try {
-            ZipInputStream(openArchive() ?: return@withContext null).use { zip ->
+            ZipInputStream(openArchive.openEntries(targets.keys) ?: return@withContext null).use { zip ->
                 while (true) {
                     coroutineContext.ensureActive()
                     val path = zip.nextEntry?.name ?: break

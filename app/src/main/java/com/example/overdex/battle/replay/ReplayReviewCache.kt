@@ -2,6 +2,7 @@ package com.example.overdex.battle.replay
 
 import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.battle.archive.MatchArchiveSerializer
+import com.example.overdex.battle.archive.ReplayArchiveAccess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -75,7 +76,7 @@ internal class ReplayReviewCache private constructor(private val directory: File
                 override fun write(b: ByteArray, off: Int, len: Int) = digest.update(b, off, len)
             }
             try {
-                openArchive()?.use { input ->
+                val mediaDigest = (openArchive as? ReplayArchiveAccess)?.archiveDigest ?: openArchive()?.use { input ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         ensureActive()
@@ -83,8 +84,8 @@ internal class ReplayReviewCache private constructor(private val directory: File
                         if (n < 0) break
                         sink.write(buffer, 0, n)
                     }
+                    digest.digest()
                 } ?: return@withContext null
-                val mediaDigest = digest.digest()
                 MatchArchiveSerializer.serializeTo(archive, sink)
                 val key = ReplayRetainedAudioRecovery.sha(mediaDigest + digest.digest() + installedAt.toString().encodeToByteArray())
                 ReplayReviewCache(directory, key)

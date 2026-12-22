@@ -15,35 +15,53 @@ import kotlin.math.abs
 
 internal data class MatchEndFastSound(val measured: ArchivedDepartureFastMoveSoundMeasured, val sources: List<String>)
 
-/** A saved match may outlive its loose WAV. Only read a requested original clip,
- * never extract it to disk. The matcher verifies the digest before decoding. */
-internal fun retainedFastMoveClip(audio: ArchivedAudioCaptured, open: () -> InputStream?): ByteArray? {
-    if (audio.byteCount !in 44..2_880_044 || audio.artifactPath != "artifacts/audio/sha256/${audio.sha256}.wav")
-        return null
+/** A saved match may outlive its loose WAV. The matcher checks the digest before decoding. */
+internal fun retainedFastMoveClip(audio: ArchivedAudioCaptured, open: () -> InputStream?): ByteArray? =
+    retainedFastMoveClips(listOf(audio), open) { _, bytes -> bytes }[audio]
+
+/** Scan the pinned archive once. Measure each requested clip as it passes, keeping only the
+ * measurements until EOF, since a later duplicate path invalidates that clip. */
+internal fun <T : Any> retainedFastMoveClips(
+    requested: Collection<ArchivedAudioCaptured>,
+    open: () -> InputStream?,
+    measure: (ArchivedAudioCaptured, ByteArray) -> T,
+): Map<ArchivedAudioCaptured, T> {
+    val targets = requested.filter { audio ->
+        audio.byteCount in 44..2_880_044 && audio.artifactPath == "artifacts/audio/sha256/${audio.sha256}.wav"
+    }.associateBy { it.artifactPath }
+    if (targets.isEmpty()) return emptyMap()
     return try {
-        ZipInputStream(open() ?: return null).use { zip ->
-            var found: ByteArray? = null
+        ZipInputStream((open.openEntries(targets.keys) ?: return emptyMap()).buffered(64 * 1024)).use { zip ->
+            val found = mutableMapOf<ArchivedAudioCaptured, T>()
+            val seen = mutableSetOf<String>()
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (entry.name != audio.artifactPath) continue
-                if (found != null) return null
-                val bytes = ByteArray(audio.byteCount.toInt())
-                var read = 0
-                while (read < bytes.size) {
-                    val n = zip.read(bytes, read, bytes.size - read)
-                    if (n <= 0) return null
-                    read += n
+                val audio = targets[entry.name] ?: continue
+                if (!seen.add(entry.name)) {
+                    found.remove(audio)
+                    continue
                 }
-                if (zip.read() != -1) return null
-                found = bytes
+                val bytes = zip.readExactClip(audio.byteCount.toInt()) ?: continue
+                found[audio] = measure(audio, bytes)
             }
             found
         }
     } catch (_: IOException) {
-        null
+        emptyMap()
     } catch (_: SecurityException) {
-        null
+        emptyMap()
     }
+}
+
+private fun ZipInputStream.readExactClip(size: Int): ByteArray? {
+    val bytes = ByteArray(size)
+    var offset = 0
+    while (offset < size) {
+        val n = read(bytes, offset, size - offset)
+        if (n <= 0) return null
+        offset += n
+    }
+    return bytes.takeIf { read() == -1 }
 }
 
 /** A mixed sound can contain both sides. Require the configured owner's reference, two coherent

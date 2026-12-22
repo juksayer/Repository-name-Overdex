@@ -54,8 +54,12 @@ class MatchProcessingDiagnostics(
     private var activeStage: String? = null
     private var activeFrom = 0L
 
-    inner class Span internal constructor(private val kind: String) {
-        private var stage = "raw_preparation"
+    // Recording may run ahead of interpretation. Its stages share the counters,
+    // never the active analysis position or the completed-receipt count.
+    internal fun recording(kind: String) = Span(kind, recording = true)
+
+    inner class Span internal constructor(private val kind: String, private val recording: Boolean = false) {
+        private var stage = if (recording) "recording" else "raw_preparation"
         private var from = elapsedClock()
         private var cpuFrom = cpuClock()
         private var thread = Thread.currentThread().id
@@ -64,7 +68,7 @@ class MatchProcessingDiagnostics(
             record(stage, kind, (now - from).coerceAtLeast(0),
                 if (thread == tid && cpuFrom >= 0 && cpuNow >= cpuFrom) cpuNow - cpuFrom else null)
             stage = next; from = now; cpuFrom = cpuNow; thread = tid
-            synchronized(this@MatchProcessingDiagnostics) { activeStage = next }
+            if (!recording) synchronized(this@MatchProcessingDiagnostics) { activeStage = next }
         }
         fun complete(sequenceNumber: Long) {
             next("complete")

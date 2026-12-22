@@ -7,6 +7,7 @@ import com.example.overdex.battle.archive.ArchivedOpponentBattleResourceCountMea
 import com.example.overdex.battle.archive.ArchivedRealityArticle
 import com.example.overdex.battle.archive.ArchivedTerminalParticleObservations
 import com.example.overdex.battle.archive.MatchEndAttackCredit
+import com.example.overdex.battle.archive.MatchEndSimultaneousFaint
 
 data class ReplayDecisionEntry(val atNanos: Long, val description: String, val sourceArticleIds: List<String>)
 
@@ -49,6 +50,7 @@ internal class ReplayFaintDecisionReader(
                 add(ReplayDecisionEntry(link.moveSourceAtNanos,
                     "${link.creditLabel()} → ${link.recipientSpeciesName} · " +
                         if (link.basis == ReplayLastOpponentFastFinish.CONFIRMED_PLAYER_HANDOFF) "high-confidence KO credit"
+                        else if (link.basis == MatchEndSimultaneousFaint.BASIS) "KO inferred from the move sound and both final cries"
                         else if (link.basis == MatchEndAttackCredit.BASIS) "KO inferred from the last performed attack and match result"
                         else if (link.basis == ReplayFinishingEvidence.COUNT_CHARGE_DEPARTURE)
                             "KO inferred from the damage trail, departure cry, and count drop"

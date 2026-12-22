@@ -47,7 +47,12 @@ object MatchArchiveSerializer {
             if (index > 0) writer.write(','.code)
             writer.write(json.encodeToString(ArchivedRealityArticle.serializer(), article))
         }
-        writer.write("]}")
+        writer.write(']'.code)
+        if (archive.supersededDecisions.isNotEmpty()) {
+            writer.write(",\"supersededDecisions\":")
+            writer.write(json.encodeToString(archive.supersededDecisions))
+        }
+        writer.write('}'.code)
         writer.flush()
     }
 

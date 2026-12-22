@@ -42,6 +42,10 @@ internal object ReplayPartialCryRecovery {
             val onset get() = fragments.minOf { it.estimatedOnsetNanos } +
                 abs(fragments[0].estimatedOnsetNanos - fragments[1].estimatedOnsetNanos) / 2
         }
+        // The original one or two capture windows compete against every reference in turn.
+        val queries by lazy(LazyThreadSafetyMode.NONE) {
+            windows.map { it to CryWaveformMatcher.Query(it.pcm) }
+        }
         fun fit(reference: ReplayAudioReference): Fit? {
             val pcm = StatChangeSoundMatcher.mono8k(reference.audio)
             if (pcm.size !in SEGMENT * 2..RATE * 8) return null
@@ -51,7 +55,7 @@ internal object ReplayPartialCryRecovery {
                     CryWaveformReference(i + 1, reference.sha256,
                         Pcm16Audio(RATE, 1, pcm.copyOfRange(off, off + SEGMENT)))
                 })
-                windows.flatMap { window -> matcher.measureMono8k(window.pcm).map { match ->
+                queries.flatMap { (window, query) -> matcher.measureMono8k(query).map { match ->
                     ReplayAudioFragment(window.articleId, window.at, window.hash, reference.sha256,
                         match.offsetNanos, batch[match.speciesId - 1].toLong() * 1_000_000_000L / RATE,
                         match.durationNanos, match.correlation)

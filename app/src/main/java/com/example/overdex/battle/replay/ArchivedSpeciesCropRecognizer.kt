@@ -4,6 +4,7 @@ import com.example.overdex.battle.observation.ownedOcrPixels
 
 import android.graphics.BitmapFactory
 import android.util.Log
+import com.example.overdex.battle.archive.openEntries
 import com.example.overdex.battle.archive.ArchivedSpeciesCheckMeasured
 import com.example.overdex.battle.observation.SpeciesCheckCoordinator
 import com.example.overdex.battle.archive.ArchivedCropCaptured
@@ -77,7 +78,7 @@ object ArchivedSpeciesCropRecognizer {
         val names = cached?.takeIf { it.size == targets.size } ?: run readTargets@{
             val artifactTargets = targets.associateBy { it.payload.artifactPath }
             onProgress(ReplayCropProgress("READING CROPS", 0, artifactTargets.size))
-            val input = openArchive() ?: run {
+            val input = openArchive.openEntries(artifactTargets.keys) ?: run {
                 onIncomplete()
                 return@readTargets emptyList<Reading?>()
             }

@@ -2,6 +2,9 @@ package com.example.overdex.battle.inference
 
 import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.custody.MatchStarted
+import com.example.overdex.battle.custody.PlayerTeamSlotConfigured
+import com.example.overdex.battle.custody.PlayerTeamRosterSlotWitnessed
+import com.example.overdex.battle.custody.PlayerTeamRosterConfirmation
 import com.example.overdex.battle.custody.ChargeMoveUsedAnnounced
 import com.example.overdex.battle.custody.ActiveHpBarDamageTickMeasured
 import com.example.overdex.battle.custody.ActivePokemonSpeciesWitnessed
@@ -57,49 +60,77 @@ class ChargedMoveAnnouncementInference(
     suspend fun accept(
         article: RealityArticle,
         rosterSideForSpecies: (String) -> ActivePokemonSide?
-    ): ChargedMoveAnnouncementDerivation? {
+    ): ChargedMoveAnnouncementDerivation? =
+        acceptPending(article, { name, _ -> rosterSideForSpecies(name)?.let { it to emptyList() } }, oneOnly = true).singleOrNull()
+
+    /** One late badge or form reading may complete several distinct earlier exchanges.
+     * Emit them now with their own source clocks, even if this is the last receipt. */
+    internal suspend fun acceptAll(
+        article: RealityArticle,
+        rosterSideForSpecies: (String, Long) -> Pair<ActivePokemonSide, List<ArticleId>>?
+    ): List<ChargedMoveAnnouncementDerivation> =
+        acceptPending(article, rosterSideForSpecies, oneOnly = false)
+
+    private suspend fun acceptPending(
+        article: RealityArticle,
+        rosterSideForSpecies: (String, Long) -> Pair<ActivePokemonSide, List<ArticleId>>?,
+        oneOnly: Boolean,
+    ): List<ChargedMoveAnnouncementDerivation> {
         faintHistory.observe(article)
+        if (article.payload == com.example.overdex.battle.custody.ObservationRestartedByUser ||
+            article.payload == com.example.overdex.battle.custody.ScreenIgnoredByUser) {
+            activeSpeciesHistory.clear()
+            controlEvidence.clear()
+            pendingAnnouncements.clear()
+            recentSpends.clear()
+            return emptyList()
+        }
         val updatesControls = article.payload is PlayerChargeButtonTouchWitnessed || article.payload is PlayerChargeMoveLabelRead ||
             article.payload is GetReadyWitnessed || article.payload is AttackIncoming || article.payload is ActivePokemonFaintedWitnessed
         val isAnnouncement = article.sourceId.id == ANNOUNCEMENT_SOURCE && article.payload is RawTestimony
         val retryPending = pendingAnnouncements.isNotEmpty() &&
-            (article.payload is ChargeMoveUsedAnnounced ||
+            (article.payload is PlayerTeamRosterSlotWitnessed || article.payload is PlayerTeamSlotConfigured ||
+                article.payload is PlayerTeamRosterConfirmation || article.payload is ChargeMoveUsedAnnounced ||
                 article.payload is MatchStarted ||
                 article.payload is ActiveHpBarDamageTickMeasured ||
                 (opponentReferenceAt != null && (article.payload as? ActivePokemonTypesWitnessed)?.side == ActivePokemonSide.OPPONENT))
-        if (!updatesControls && !isAnnouncement && article.payload !is ActivePokemonSpeciesWitnessed && !retryPending) return null
+        if (!updatesControls && !isAnnouncement && article.payload !is ActivePokemonSpeciesWitnessed && !retryPending) return emptyList()
         (article.payload as? ActivePokemonSpeciesWitnessed)?.let {
             if (it.appearanceStartedAtNanos != null) activeSpeciesHistory.removeAll { previous ->
                 (previous.payload as? ActivePokemonSpeciesWitnessed)?.side == it.side &&
                     previous.monotonicTimeNanos == it.appearanceStartedAtNanos
             }
             activeSpeciesHistory.addLast(article)
-            while (activeSpeciesHistory.size > 128) activeSpeciesHistory.removeFirst()
         }
         if (updatesControls) {
             controlEvidence.addLast(article)
             while (controlEvidence.size > 512) controlEvidence.removeFirst()
         }
-        if (isAnnouncement && ((article.payload as RawTestimony).data as? String)?.let {
-                matchAnnouncement(it) != null
-            } == true) {
+        if (isAnnouncement) {
+            val text = (article.payload as RawTestimony).data as? String ?: return emptyList()
+            if (article.monotonicTimeNanos == null || matchAnnouncement(text) == null) return emptyList()
             pendingAnnouncements.addLast(article)
-            while (pendingAnnouncements.size > 32) pendingAnnouncements.removeFirst()
         }
-        // Label and pointer OCR have independent latency. A later publication
-        // may complete an earlier announcement, using original capture times.
-        for (pending in pendingAnnouncements.toList()) {
+        // Only references to the match's banner articles remain pending. Newer
+        // OCR attempts must not evict an unresolved exchange or extend capture.
+        if (pendingAnnouncements.isEmpty()) return emptyList()
+        val resolved = mutableListOf<ChargedMoveAnnouncementDerivation>()
+        // An additional raw banner supplies no new identity or control evidence
+        // about earlier uses. Revisit those only on a supporting observation.
+        val candidates = if (isAnnouncement) listOf(article) else pendingAnnouncements.sortedBy { it.monotonicTimeNanos }
+        for (pending in candidates) {
             if (battleUnderwayAt?.invoke(pending.monotonicTimeNanos) == false) continue
             val result = resolveAnnouncement(pending, rosterSideForSpecies) ?: continue
             pendingAnnouncements.remove(pending)
-            return result
+            resolved.add(result)
+            if (oneOnly) break
         }
-        return null
+        return resolved
     }
 
     private suspend fun resolveAnnouncement(
         article: RealityArticle,
-        rosterSideForSpecies: (String) -> ActivePokemonSide?
+        rosterSideForSpecies: (String, Long) -> Pair<ActivePokemonSide, List<ArticleId>>?
     ): ChargedMoveAnnouncementDerivation? {
         val text = ((article.payload as? RawTestimony)?.data as? String)?.trim() ?: return null
         val match = matchAnnouncement(text) ?: return null
@@ -173,11 +204,12 @@ class ChargedMoveAnnouncementInference(
                 val player = pokemon(activeSpeciesBySide.getValue(ActivePokemonSide.PLAYER)) ?: return null
                 selectedPlayerMove(player, moveName, at, requireReady = activeSides.size > 1)
             } else null
+            val roster = if (activeSides.isEmpty()) rosterSideForSpecies(speciesName, at) else null
             side = when {
                 activeSides.size == 1 -> activeSides.single()
                 selection != null -> ActivePokemonSide.PLAYER
                 activeSides.isNotEmpty() -> null // Mirrors still need independent direction evidence.
-                else -> rosterSideForSpecies(speciesName)
+                else -> roster?.first
             } ?: return null
             // A roster can locate the trainer, but a different active species
             // must not spend energy for the named performer during a handoff.
@@ -189,7 +221,7 @@ class ChargedMoveAnnouncementInference(
                 supportingIds = selection?.ids ?: return null
                 basis = "ANNOUNCEMENT_AND_PLAYER_BUTTON_LABEL_AND_VISIBLE_TOUCH"
             } else {
-                supportingIds = listOfNotNull(activeAtUse[side]?.id)
+                supportingIds = roster?.second ?: listOfNotNull(activeAtUse[side]?.id)
                 basis = "ANNOUNCED_NAMED_CHARGED_MOVE_AND_REFERENCE_ENERGY_COST"
             }
         } else {
@@ -229,7 +261,6 @@ class ChargedMoveAnnouncementInference(
             return null
         }
         recentSpends.addLast(spend)
-        while (recentSpends.size > 64) recentSpends.removeFirst()
         return ChargedMoveAnnouncementDerivation(
             payload = ChargedMoveEnergySpent(
                 side = side,

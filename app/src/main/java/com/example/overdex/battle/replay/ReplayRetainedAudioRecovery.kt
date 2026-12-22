@@ -53,6 +53,19 @@ object ReplayRetainedAudioRecovery {
     private const val SECOND = 1_000_000_000L
     private const val WHOLE_FIT_TOLERANCE_NANOS = 5_000_000L
     private const val FRAGMENT_SAMPLES = 4800
+    // Small pools are cheaper to score directly than to prepare four extra transforms.
+    private const val SCREEN_FROM_FRAGMENTS = 64
+    private const val WHOLE_CRY_TRIGGER = .80f
+
+    // A range during screening, a single measured onset during verification. Both limits
+    // are inclusive. The charge and match-end windows must overlap at the SAME onset.
+    internal fun eligibleForWholeCry(duration: Long, finalCharge: Long?, end: Long?,
+                                     earliestOnset: Long, latestOnset: Long = earliestOnset): Boolean {
+        if (duration !in 600_000_000L..2 * SECOND || finalCharge == null || end == null) return false
+        val first = maxOf(earliestOnset, finalCharge, end - 20 * SECOND)
+        return first <= latestOnset && first <= end && first - finalCharge in 0..5 * SECOND
+    }
+
     fun selectedArticles(archive: MatchArchive, captureWindow: LongRange? = null, includeOverlap: Boolean = false): List<ArchivedRealityArticle> {
         val end = captureWindow?.last ?: archive.articles.filter { it.matchId == archive.matchId && it.payload is ArchivedMatchEnded }
             .mapNotNull { it.monotonicTimeNanos }.minOrNull() ?: return emptyList()
@@ -111,9 +124,15 @@ object ReplayRetainedAudioRecovery {
                 CryWaveformReference(i + 1, ref.sha256, Pcm16Audio(8000, 1, mono.copyOfRange(offset, offset + length)))
             }, packedRealCorrelation = true))
         }
-        if (prepared.sumOf { it.offsets.size } > 384) return ReplayAudioRecovery(
+        val fragmentCount = prepared.sumOf { it.offsets.size }
+        if (fragmentCount > 384) return ReplayAudioRecovery(
             unavailableReferences = listOf("Reference fragments exceed recovery memory bound"))
         val missing = unavailableReferences + references.filter { r -> prepared.none { it.ref.name == r.name && it.ref.speciesId == r.speciesId && it.ref.sha256 == r.sha256 } }.map { it.name }
+        fun hitThreshold(ref: ReplayAudioReference) = when {
+            captureWindow != null && ref.charged && ref.name.equals(bannerMove, true) -> .90f
+            ref.speciesId != null -> .95f
+            else -> .98f
+        }
         val terminalCries = mutableMapOf<Int, MutableList<ReplayAudioFragment>>()
         val finalCharge = archive.articles.filter { it.matchId == archive.matchId && it.payload is ArchivedChargedMoveEnergySpent }
             .mapNotNull { it.monotonicTimeNanos }.maxOrNull()
@@ -146,13 +165,14 @@ object ReplayRetainedAudioRecovery {
             }
             onVerifiedClip()
             val mono = StatChangeSoundMatcher.mono8k(audio)
+            val normalized = Pcm16Audio(8000, 1, mono)
             shieldSearches[article.articleId]?.let { search ->
                 ReplayShieldCounter.measure(search, article, mono, references)?.let(overlaps::add)
             }
             if (article.sourceId == "FAST_MOVE_STREAM_AUDIO_CAPTURE" && mono.size <= 4 * 8000) {
                 val nearSliver = changes.any { article.monotonicTimeNanos!! in (it.at - 4 * SECOND)..(it.at + 2 * SECOND) }
                 if (nearSliver || end != null && article.monotonicTimeNanos!! >= end - 20 * SECOND) {
-                    val candidates = ReplayPartialCryRecovery.measure(audio, article.articleId,
+                    val candidates = ReplayPartialCryRecovery.measure(normalized, article.articleId,
                         article.monotonicTimeNanos!!, p.sha256, references)
                     partialCries += if (bannerMove == null) candidates else candidates.mapNotNull { candidate ->
                         // Verify the entire available clip against the cry. Keep its missing onset explicit.
@@ -161,7 +181,7 @@ object ReplayRetainedAudioRecovery {
                         val reference = StatChangeSoundMatcher.mono8k(ref.audio)
                         if (mono.size < 8000 || mono.size * 3 < reference.size * 2 || reference.size > 32000)
                             return@mapNotNull null
-                        val fit = CryWaveformMatcher(listOf(CryWaveformReference(1, p.sha256, audio)))
+                        val fit = CryWaveformMatcher(listOf(CryWaveformReference(1, p.sha256, normalized)))
                             .measureMono8k(reference).singleOrNull() ?: return@mapNotNull null
                         val fragment = ReplayAudioFragment(article.articleId, article.monotonicTimeNanos, p.sha256,
                             ref.sha256, 0, fit.offsetNanos, fit.durationNanos, fit.correlation)
@@ -175,16 +195,16 @@ object ReplayRetainedAudioRecovery {
                     .map { it.moveName.uppercase().filter(Char::isLetterOrDigit) }.toSet()
                 val eligible = references.filter { !it.charged && it.speciesId == null &&
                     it.name.uppercase().filter(Char::isLetterOrDigit) in names }
-                if (captureWindow == null && eligible.size <= 8) mixed += ReplayMixedAudioRecovery.measure(audio,
+                if (captureWindow == null && eligible.size <= 8) mixed += ReplayMixedAudioRecovery.measure(normalized,
                     article.articleId, article.monotonicTimeNanos!!, p.sha256, eligible)
                 if (captureWindow == null && nearSliver && eligible.size <= 8) mixed += ReplayMixedAudioRecovery.measure(
-                    audio, article.articleId, article.monotonicTimeNanos!!, p.sha256, eligible, shortFragments = true)
+                    normalized, article.articleId, article.monotonicTimeNanos!!, p.sha256, eligible, shortFragments = true)
                 val nearbyNames = fastSearches.filterKeys { at ->
                     article.monotonicTimeNanos!! in (at - 3 * SECOND)..at
                 }.values.flatten().toSet()
                 if (nearbyNames.size in 1..8) {
                     val pool = references.filter { it.speciesId == null && !it.charged && it.name in nearbyNames }
-                    mixed += ReplayMixedAudioRecovery.measure(audio, article.articleId, article.monotonicTimeNanos!!,
+                    mixed += ReplayMixedAudioRecovery.measure(normalized, article.articleId, article.monotonicTimeNanos!!,
                         p.sha256, pool, shortFragments = true).filter { match ->
                         match.fragments.all { it.correlation >= .8f }
                     }
@@ -195,20 +215,38 @@ object ReplayRetainedAudioRecovery {
                 // the terminal exchange. A mixed-in cry can obscure part of a longer effect.
                 val pool = references.filter { !it.charged && it.speciesId == null }
                 if (pool.size <= 16 && pool.distinctBy { it.name }.size <= 8) {
-                    mixed += ReplayMixedAudioRecovery.measure(audio, article.articleId,
+                    mixed += ReplayMixedAudioRecovery.measure(normalized, article.articleId,
                         article.monotonicTimeNanos!!, p.sha256, pool, shortFragments = true)
                 }
             }
             // A 1.2 s window keeps cached FFTs bounded for the full reference
             // pool. Half-window overlap covers every 600 ms reference fragment.
-            val window = 9600
-            val stride = 4800
+            val window = FRAGMENT_SAMPLES * 2
+            val stride = FRAGMENT_SAMPLES
             val starts = if (mono.size <= window) listOf(0) else
                 ((0..mono.size - window step stride).toList() + (mono.size - window)).distinct()
             for (startSample in starts) {
                 checkCancelled()
                 val slice = mono.copyOfRange(startSample, minOf(startSample + window, mono.size))
-                val query = CryWaveformMatcher.Query(slice)
+                // For a large pool, reject a window only if no fragment can qualify. Once
+                // any can, score EVERY original rival to preserve ties and runner-up margins.
+                val screen = fragmentCount >= SCREEN_FROM_FRAGMENTS && slice.size == window
+                val query = CryWaveformMatcher.Query(slice, screenHalfWindows = screen)
+                if (query.canScreen(FRAGMENT_SAMPLES)) {
+                    // onset = window start + query offset - reference offset. Include the
+                    // actual reference tail even if it falls between the regular strides.
+                    val windowStart = article.monotonicTimeNanos!! + startSample * SECOND / 8000
+                    val latestOnset = windowStart + (slice.size - FRAGMENT_SAMPLES) * SECOND / 8000
+                    val possible = prepared.any { r ->
+                        val wholeCryPossible = r.ref.speciesId != null && eligibleForWholeCry(
+                            r.duration, finalCharge, end,
+                            windowStart - r.offsets.last() * SECOND / 8000, latestOnset
+                        )
+                        val minimum = if (wholeCryPossible) WHOLE_CRY_TRIGGER else hitThreshold(r.ref)
+                        r.matcher.reaches(query, minimum)
+                    }
+                    if (!possible) continue
+                }
                 val fits = prepared.mapNotNull { r -> r.matcher.measureMono8k(query).firstOrNull()?.let { fit ->
                     Hit(r.ref, r.duration, ReplayAudioFragment(article.articleId, article.monotonicTimeNanos!!, p.sha256,
                         r.ref.sha256, startSample * SECOND / 8000 + fit.offsetNanos, r.offsets[fit.speciesId - 1] * SECOND / 8000,
@@ -221,9 +259,8 @@ object ReplayRetainedAudioRecovery {
                 // Keep this separate from standalone recognized cries.
                 val onset = best.fragment.estimatedOnsetNanos
                 val speciesId = best.ref.speciesId
-                if (speciesId != null && best.duration in 600_000_000L..2 * SECOND &&
-                    finalCharge != null && end != null && onset - finalCharge in 0..5 * SECOND &&
-                    end - onset in 0..20 * SECOND && best.fragment.correlation >= .80f &&
+                if (speciesId != null && eligibleForWholeCry(best.duration, finalCharge, end, onset) &&
+                    best.fragment.correlation >= WHOLE_CRY_TRIGGER &&
                     best.fragment.correlation - competitor.fragment.correlation >= .15f) {
                     val matcher = wholeMatchers.getOrPut(best.ref) {
                         CryWaveformMatcher(listOf(CryWaveformReference(speciesId, best.ref.sha256, best.ref.audio)))
@@ -235,7 +272,7 @@ object ReplayRetainedAudioRecovery {
                     val from = if (referenceSamples <= window) startSample else maxOf(0, predictedStart - 40)
                     val until = minOf(mono.size, predictedStart + referenceSamples + 40)
                     val whole = when {
-                        referenceSamples <= window -> matcher.measureMono8k(slice).singleOrNull()
+                        referenceSamples <= window -> matcher.measureMono8k(query).singleOrNull()
                         until - from >= referenceSamples -> matcher.measureMono8k(mono.copyOfRange(from, until)).singleOrNull()
                         else -> null
                     }
@@ -248,11 +285,7 @@ object ReplayRetainedAudioRecovery {
                         }
                     }
                 }
-                val threshold = when {
-                    captureWindow != null && best.ref.charged && best.ref.name.equals(bannerMove, true) -> .90f
-                    best.ref.speciesId != null -> .95f
-                    else -> .98f
-                }
+                val threshold = hitThreshold(best.ref)
                 if (best.fragment.durationNanos >= 600_000_000L && best.fragment.correlation >= threshold && best.fragment.correlation - competitor.fragment.correlation >= .15f) hits += best.copy(fragment = best.fragment.copy(runnerUpName = competitor.ref.name, runnerUpCorrelation = competitor.fragment.correlation))
             }
         }

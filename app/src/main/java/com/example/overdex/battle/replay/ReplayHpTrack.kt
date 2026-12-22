@@ -80,10 +80,10 @@ internal fun incomingChargeCameraHpIds(rows: List<ArchivedRealityArticle>, playe
 internal class ReplayHpEvidence(
     articles: List<ArchivedRealityArticle>,
     private val contradictedEmptyIds: Set<String> = emptySet(),
-    private val priorAppearanceIds: Set<String> = emptySet(),
+    private val unownedHpIds: Set<String> = emptySet(),
 ) {
     private val completeFrames = articles.mapNotNull { a ->
-        if (a.articleId in priorAppearanceIds) return@mapNotNull null
+        if (a.articleId in unownedHpIds) return@mapNotNull null
         val p = a.payload as? ArchivedCompleteHpBarObserved ?: return@mapNotNull null
         a.monotonicTimeNanos?.let { (p.side to it) to p }
     }.groupBy({ it.first }, { it.second })
@@ -204,6 +204,7 @@ internal class ReplayHpEvidence(
         (hp.side to at).takeIf { article.articleId in contradictedEmptyIds }
     }.toSet()
     private val measured = articles.sortedBy { it.monotonicTimeNanos }.mapNotNull { article ->
+        if (article.articleId in unownedHpIds) return@mapNotNull null
         val bar = article.payload as? ArchivedActiveHpBarMeasured ?: return@mapNotNull null
         val at = article.monotonicTimeNanos ?: return@mapNotNull null
         Triple(bar.side, at, bar)
@@ -289,7 +290,7 @@ internal class ReplayHpEvidence(
     fun accepts(article: ArchivedRealityArticle): Boolean = accepts(article, requireMatchAnchor = true)
 
     private fun accepts(article: ArchivedRealityArticle, requireMatchAnchor: Boolean): Boolean {
-        if (article.articleId in priorAppearanceIds) return false
+        if (article.articleId in unownedHpIds) return false
         if (article.payload is ArchivedActiveHpBarMeasured) {
             // Legacy missing confidence can retain historical display data, but cannot
             // pass confirmsLiveHp. Explicitly weak/invalid values cannot create damage.
@@ -372,6 +373,8 @@ internal class ReplayHpTrack(
     pendingTrailReviewToSource: (Long) -> Long? = { null },
     pendingTrailRecipientMatches: (String, Long) -> Boolean = { _, _ -> false },
     sameBattlefieldAppearances: (Long, Long) -> Boolean = { _, _ -> false },
+    projectedChargeReturns: Map<String, Long> = emptyMap(),
+    private val liveChargeImpacts: List<ReplayIncomingChargePan.LiveImpact> = emptyList(),
     uninterrupted: (Long, Long) -> Boolean = { _, _ -> true },
 ) {
     private val hpObservations = articles.filter { (it.payload as? ArchivedActiveHpBarMeasured)?.side == side }
@@ -587,10 +590,19 @@ internal class ReplayHpTrack(
                         }
                     } else null
                 val impact = owner?.impactAtNanos ?: impactFor(at, fraction)
+                val landing = projectedChargeReturns[article.articleId]
+                if (impact == null && landing != null && landing < at) {
+                    // Retain the original measurement too. An equal value on
+                    // return cannot animate a second decrease.
+                    add(Sample(landing, fraction, aligned = true, projectedUntil = at))
+                }
                 add(Sample(impact ?: at, fraction,
                     (article.payload as? ArchivedActiveHpBarDamageTickMeasured)?.beforeFraction,
                     aligned = impact != null))
             }
+        }
+        liveChargeImpacts.forEach { hit ->
+            add(Sample(hit.at, hit.live, aligned = true, projectedUntil = hit.until))
         }
         pendingRestorations.forEach { (at, fraction) -> add(Sample(at, fraction, settledFraction = fraction)) }
     }.groupBy { it.at }.map { (at, samples) ->
@@ -679,7 +691,9 @@ internal class ReplayHpTrack(
         val pulse = pulses.lastOrNull { it in maxOf(current.start, matchStart ?: Long.MIN_VALUE)..cursor }
         return ReplayHpState(
             filledFraction = fraction,
-            damageTrailFraction = recentDamage?.before?.takeIf { it > fraction },
+            damageTrailFraction = recentDamage?.let { hit ->
+                liveChargeImpacts.singleOrNull { it.at == hit.at }?.orangeEnd ?: hit.before
+            }?.takeIf { it > fraction },
             lastDamageSourceAtNanos = damage?.takeUnless { it.aligned }?.at,
             borderPulse = pulse != null && cursor - pulse < BORDER_PULSE_NANOS,
             assumedInitialFull = !measured && hpObservations.none {

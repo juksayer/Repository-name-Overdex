@@ -273,14 +273,19 @@ class Match(
     // A restarted observer replays the crop index from zero. A delayed predecessor
     // must neither duplicate a reading nor spend CPU on an abandoned attempt.
     private val opponentIconCursor = java.util.concurrent.atomic.AtomicLong(-1L)
+    private val gradeCropCursor = java.util.concurrent.atomic.AtomicLong(-1L)
 
-    internal fun claimOpponentIcon(crop: RealityArticle): Boolean {
+    internal fun claimOpponentIcon(crop: RealityArticle) = claimCrop(opponentIconCursor, crop)
+
+    internal fun claimGradeCrop(crop: RealityArticle) = !hasRecordedResult() && claimCrop(gradeCropCursor, crop)
+
+    private fun claimCrop(cursor: java.util.concurrent.atomic.AtomicLong, crop: RealityArticle): Boolean {
         val seq = crop.sequenceNumber ?: return false
         if ((crop.monotonicTimeNanos ?: return false) < observationAttemptStartedAtNanos) return false
         while (true) {
-            val previous = opponentIconCursor.get()
+            val previous = cursor.get()
             if (seq <= previous) return false
-            if (opponentIconCursor.compareAndSet(previous, seq)) return true
+            if (cursor.compareAndSet(previous, seq)) return true
         }
     }
 
@@ -313,6 +318,7 @@ class Match(
                 "PLAYER_SPECIES_OVERLAY_PIPELINE", "OPPONENT_SPECIES_OVERLAY_PIPELINE",
                 BattleWitnessContracts.opponentActiveTypeIconsCapture.witnessId,
                 BattleWitnessContracts.opponentActiveTypeIcons.witnessId,
+                BattleWitnessContracts.qteProgressTextCapture.witnessId,
                 FastMoveEffectivenessSources.PLAYER_CAPTURE, FastMoveEffectivenessSources.OPPONENT_CAPTURE,
                 "LOCALIZED_CRY_AUDIO_CAPTURE", com.example.overdex.battle.audio.CryDepartureEvidence.SOURCE) ||
                 payload is com.example.overdex.battle.custody.ActiveHpBarMeasured ||
@@ -327,7 +333,7 @@ class Match(
             monotonicTimeNanos = monotonicTimeNanos)
     }
 
-    /** Raw article is on the Timeline and broadcast; inline derivations may still be running. */
+    /** Stable Timeline identity is available. Ordered battle interpretation may still be running. */
     suspend fun awaitRawArticlePublished(sequence: Long): RealityArticle = rawArticlePublication.await(sequence)
 
     internal fun speciesCropPublicationTiming(sequence: Long): SpeciesCropPublicationTiming? =
@@ -335,7 +341,11 @@ class Match(
 
     internal val badgeAlarmJournal = BadgeAlarmJournal()
     internal val articleListenerDiagnostics = processingDiagnostics?.let { ArticleListenerDiagnostics() }
-    /** Accepted Timeline articles for downstream recognizers; the Timeline remains authoritative. */
+    /** Context-sensitive observers see receipts after the corresponding roster and species cues.
+     * The announcement reader needs only the original article, not this analysis cursor. */
+    private val announcementInputs = PublishedAnnouncementInputs()
+    internal val publishedUsedMoveInputs get() = announcementInputs.usedArticles
+
     val articles = articleListenerDiagnostics?.wrap(_articles.asSharedFlow()) ?: _articles.asSharedFlow()
 
     private val preBattleRoute = PreBattleArticleRoute()
@@ -345,7 +355,7 @@ class Match(
 
     internal val faintSignals = MatchFaintSignals(custody,
         com.example.overdex.battle.inference.LiveTeamLossHistory(ActivePokemonSide.OPPONENT, rebuildCounter("hud_faints"), faintHistoryCache),
-        realityTimeline::getArticles)
+        { realityTimeline.getArticles().filter { (it.sequenceNumber ?: Long.MIN_VALUE) <= interpretingSequence } })
     internal val finishingReviewDiagnostics = processingDiagnostics?.let { com.example.overdex.battle.inference.FinishingReviewDiagnostics() }
 
     private fun broadcastArticle(article: RealityArticle, alreadyAnnounced: Boolean = false) {
@@ -423,16 +433,23 @@ class Match(
     )
     val activeHpCropArticles = _activeHpCropArticles.asSharedFlow()
 
-    // Custody-to-Timeline delivery must keep moving while screen capture is busy.
-    // A dedicated serial lane also preserves the ledger order without borrowing
-    // the Default pool that image capture and image processing can saturate.
+    // The recorder owns only the ordered raw append and its delivery notifications.
+    // Neither a busy capture pool nor an expensive battle conclusion can hold it up.
+    private val recorderDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "overdex-recorder-$matchId").apply { isDaemon = true }
+    }.asCoroutineDispatcher()
+    private val recordedThrough = MutableStateFlow(Long.MIN_VALUE)
+
+    // Mutable battle interpretation remains serial and has a separate save barrier.
     private val matchDispatcher = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "overdex-match-$matchId").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val matchScope = CoroutineScope(matchDispatcher + SupervisorJob())
     private val publishedAvailabilitySequence = MutableStateFlow(Long.MIN_VALUE)
-    private val publishedTestimonySequence = MutableStateFlow(Long.MIN_VALUE)
+    @Volatile private var interpretingSequence = Long.MIN_VALUE
+    private val interpretedThrough = MutableStateFlow(Long.MIN_VALUE)
     private val playerConfigurationScope = PlayerTeamConfigurationScope()
+    private val chargeRosterHistory = mutableListOf<RealityArticle>()
     private val playerRosterBySlot = ConcurrentHashMap<Int, String>()
     private val playerRosterIdBySlot = ConcurrentHashMap<Int, Int>()
     private val playerRosterArticleBySlot = ConcurrentHashMap<Int, ArticleId>()
@@ -740,6 +757,7 @@ class Match(
                 realityTimeline.append(end)
                 endingCryReview?.arm(end, observationAttemptStartedAtNanos)
                 recordedEnd = end
+                DroidballOverlayPresentation.retireOpponentChargePreview(Long.MAX_VALUE, matchId)
                 movePublicationBarrier.seal()
                 appendMoveGate(end, "PENDING")
                 acceptedChargeCapturePreparation.close()
@@ -747,6 +765,46 @@ class Match(
             }
         }
         publishedOutcomeSequence.value = receipt.sequenceNumber
+    }
+
+    /** Outcome testimony is already recorded by the independent result publisher. */
+    private suspend fun recordTestimony(testimony: TestimonyRecord) {
+        val speciesCropCollectedAtNanos = if (testimony.payload is CropCaptured &&
+            (testimony.sourceId.id == BattleWitnessContracts.playerActiveSpeciesTextCapture.witnessId ||
+                testimony.sourceId.id == BattleWitnessContracts.opponentActiveSpeciesTextCapture.witnessId)
+        ) System.nanoTime() else null
+        val outcomePublished = testimony.isOutcomePublicationInput()
+        val article = if (outcomePublished) {
+            publishedOutcomeSequence.first { it >= testimony.sequenceNumber }
+            checkNotNull(realityTimeline.articleForSequence(testimony.sequenceNumber))
+        } else testimony.asRawArticle(publicationClockMillis())
+        val processingSpan = processingDiagnostics?.recording(testimony.payload.javaClass.simpleName)
+        processingSpan?.next("raw_publication.timeline_append")
+        val speciesCropAppendStartedAtNanos = speciesCropCollectedAtNanos?.let { System.nanoTime() }
+        if (!outcomePublished) realityTimeline.append(article)
+        val speciesCropAppendFinishedAtNanos = speciesCropCollectedAtNanos?.let { System.nanoTime() }
+        processingSpan?.next("raw_publication.hp_timing")
+        // Record the actual append boundary, independently of the HP
+        // reader's delivery/processing/submission clocks. The Timeline
+        // remains an uninterpreted ledger.
+        (article.payload as? com.example.overdex.battle.custody.ActiveHpBarMeasured)?.let { hp ->
+            if (article.sourceId.id == BattleWitnessContracts.playerActiveHpBar.witnessId ||
+                article.sourceId.id == BattleWitnessContracts.opponentActiveHpBar.witnessId ||
+                article.sourceId.id == "CHARGED_IMPACT_PLAYER_HP_BAR_FRAME_WITNESS" ||
+                article.sourceId.id == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS") {
+                article.monotonicTimeNanos?.let { sourceAt ->
+                    hpObservationDiagnostics.onTimelineRecorded(hp.side, sourceAt, System.nanoTime())
+                }
+            }
+        }
+        announcementInputs.published(article)
+        processingSpan?.next("raw_publication.receipt_notification")
+        rawArticlePublication.published(article, speciesCropCollectedAtNanos?.let {
+            SpeciesCropPublicationTiming(it, requireNotNull(speciesCropAppendStartedAtNanos),
+                requireNotNull(speciesCropAppendFinishedAtNanos), System.nanoTime())
+        })
+        processingSpan?.next("recorded")
+        recordedThrough.value = testimony.sequenceNumber
     }
 
     init {
@@ -770,9 +828,6 @@ class Match(
                 }
                 when (val move = article.payload) {
                     is FastMoveIdentified -> DroidballOverlayPresentation.recordOpponentFastMove(move)
-                    is com.example.overdex.battle.custody.ChargedMoveEnergySpent ->
-                        if (move.side == ActivePokemonSide.OPPONENT)
-                            DroidballOverlayPresentation.recordOpponentChargedMove(move.speciesName, move.moveName)
                     else -> Unit
                 }
                 opponentEnergyForecast.observe(article)
@@ -820,13 +875,26 @@ class Match(
         matchScope.launch(Dispatchers.Default) {
             custody.outcomePublicationFlow.collect(::publishOutcomeReceipt)
         }
+        matchScope.launch(recorderDispatcher) {
+            custody.testimonyFlow.collect(::recordTestimony)
+        }
+        matchScope.launch(Dispatchers.Default) {
+            val preview = OpponentAnnouncementPreview(matchId)
+            announcementInputs.articles.collect { article ->
+                if (recordedEnd == null) preview.accept(article, observationAttemptStartedAtNanos) { name, at ->
+                    recordedEnd == null && battleHasStartedAt(at) && speciesChecks.allowsOpponentForm(name, at)
+                }
+            }
+        }
         matchScope.launch {
             var matchStartRecorded = false
             custody.testimonyFlow.collect { testimony ->
-                val speciesCropCollectedAtNanos = if (testimony.payload is CropCaptured &&
-                    (testimony.sourceId.id == BattleWitnessContracts.playerActiveSpeciesTextCapture.witnessId ||
-                        testimony.sourceId.id == BattleWitnessContracts.opponentActiveSpeciesTextCapture.witnessId)
-                ) System.nanoTime() else null
+                // Custody retains every receipt. The watermark is a wake-up only, and
+                // this cursor always uses the very same article as the recorder.
+                if (recordedThrough.value < testimony.sequenceNumber)
+                    recordedThrough.first { it >= testimony.sequenceNumber }
+                val article = checkNotNull(realityTimeline.articleForSequence(testimony.sequenceNumber))
+                interpretingSequence = testimony.sequenceNumber
                 val processingSpan = processingDiagnostics?.begin(testimony.sequenceNumber, testimony.payload.javaClass.simpleName)
                 if (testimony.payload is AttackIncoming) {
                     Log.d("ATTACK_SLICE", "Match received TestimonyRecord: type=${testimony.payload::class.simpleName}, job=${sourceJobLabel(testimony.sourceId.id)}, confidence=${testimony.confidence}, sequence=${testimony.sequenceNumber}, refs=${testimony.evidenceReferences}")
@@ -836,14 +904,13 @@ class Match(
                     Log.d("SPECIES_SLICE", "Match received TestimonyRecord: type=${p::class.simpleName}, species=${p.species}, job=${sourceJobLabel(testimony.sourceId.id)}, confidence=${testimony.confidence}, sequence=${testimony.sequenceNumber}, refs=${testimony.evidenceReferences}")
                 }
 
-                val outcomePublished = testimony.isOutcomePublicationInput()
-                val article = if (outcomePublished) {
-                    publishedOutcomeSequence.first { it >= testimony.sequenceNumber }
-                    checkNotNull(realityTimeline.articleForSequence(testimony.sequenceNumber))
-                } else testimony.asRawArticle(publicationClockMillis())
                 processingSpan?.next("identity_preparation")
                 if (article.payload is ChargeMoveUsedAnnounced) {
                     article.monotonicTimeNanos?.let(acceptedChargeCapturePreparation::observeChargeCompletion)
+                }
+                if (article.payload is PlayerTeamSlotConfigured || article.payload is PlayerTeamRosterSlotWitnessed ||
+                    (article.payload as? PlayerTeamRosterConfirmation)?.confirmed == true) {
+                    chargeRosterHistory.add(article)
                 }
                 if (playerConfigurationScope.accept(article)) {
                     val priorIds = playerRosterBySlot.entries.mapNotNull { (slot, name) ->
@@ -922,37 +989,16 @@ class Match(
                     Log.d("SPECIES_SLICE", "Match created RealityArticle: articleId=${article.id.value}, matchId=${article.matchId?.value}, type=${p::class.simpleName}, species=${p.species}, job=${sourceJobLabel(article.sourceId.id)}, confidence=${article.confidence}, sequence=${article.sequenceNumber}, refs=${article.evidenceReferences}")
                 }
 
-                processingSpan?.next("raw_publication.timeline_append")
-                val speciesCropAppendStartedAtNanos = speciesCropCollectedAtNanos?.let { System.nanoTime() }
-                if (!outcomePublished) realityTimeline.append(article)
-                val speciesCropAppendFinishedAtNanos = speciesCropCollectedAtNanos?.let { System.nanoTime() }
                 if (article.payload == com.example.overdex.battle.custody.MatchRecordStarted && recordedEnd == null)
                     appendMoveGate(article, "WAITING_FOR_RESULT")
-                processingSpan?.next("raw_publication.hp_timing")
-                // Record the actual append boundary, independently of the HP
-                // reader's delivery/processing/submission clocks. The Timeline
-                // remains an uninterpreted ledger.
-                (article.payload as? com.example.overdex.battle.custody.ActiveHpBarMeasured)?.let { hp ->
-                    if (article.sourceId.id == BattleWitnessContracts.playerActiveHpBar.witnessId ||
-                        article.sourceId.id == BattleWitnessContracts.opponentActiveHpBar.witnessId ||
-                        article.sourceId.id == "CHARGED_IMPACT_PLAYER_HP_BAR_FRAME_WITNESS" ||
-                        article.sourceId.id == "CHARGED_IMPACT_OPPONENT_HP_BAR_FRAME_WITNESS") {
-                        article.monotonicTimeNanos?.let { sourceAt ->
-                            hpObservationDiagnostics.onTimelineRecorded(hp.side, sourceAt, System.nanoTime())
-                        }
-                    }
-                }
                 processingSpan?.next("raw_publication.species_cues")
                 cueSpeciesChecks(article)
                 processingSpan?.next("raw_publication.article_broadcast")
                 publishToArticleStreams(article)
-                processingSpan?.next("raw_publication.receipt_notification")
-                rawArticlePublication.published(article, speciesCropCollectedAtNanos?.let {
-                    SpeciesCropPublicationTiming(it, requireNotNull(speciesCropAppendStartedAtNanos),
-                        requireNotNull(speciesCropAppendFinishedAtNanos), System.nanoTime())
-                })
                 processingSpan?.next("identity_projection")
                 appendPlayerIdentityDerivations(article)
+                // These readers depend on earlier badge windows and HP tracker resets.
+                // Their crops are already recorded, but must not overtake those cues.
                 processingSpan?.next("crop_delivery")
                 val capturedCropName = (article.payload as? com.example.overdex.battle.custody.CropCaptured)
                     ?.cropProvenance?.cropName
@@ -1075,6 +1121,9 @@ class Match(
 
                 processingSpan?.next("charge_announcement")
                 appendChargedMoveAnnouncement(article)
+                if (article.sourceId.id == "ANNOUNCEMENT_WITNESS") {
+                    article.monotonicTimeNanos?.let { DroidballOverlayPresentation.retireOpponentChargePreview(it, matchId) }
+                }
 
                 processingSpan?.next("attack_and_cues")
                 interpreter.interpretAttackIncoming(article)?.let { derivedArticle ->
@@ -1127,19 +1176,47 @@ class Match(
                         battleMemory.timeline.record(derivedArticle)
                     }
                 }
-                // Publication includes this record's inline derivations and interpretation,
-                // not merely the initial raw article appended above.
+                // Saving waits for this point even if every raw article is already available.
                 processingSpan?.complete(testimony.sequenceNumber)
-                publishedTestimonySequence.value = testimony.sequenceNumber
+                interpretedThrough.value = testimony.sequenceNumber
             }
         }
+    }
+
+    // The entry tracker can know about badges from after this move. Only a
+    // roster established by capture time may fill in for a missing active badge.
+    private fun chargeRosterAt(name: String, at: Long): Pair<ActivePokemonSide, List<ArticleId>>? {
+        if (playerRosterContradicted || chargeRosterHistory.isEmpty()) return null
+        data class Slot(val name: String, val source: ArticleId, val witnessed: Boolean)
+        val slots = mutableMapOf<Int, Slot>()
+        for (row in chargeRosterHistory.filter { (it.monotonicTimeNanos ?: Long.MIN_VALUE) in observationAttemptStartedAtNanos..at }
+            .sortedBy { it.monotonicTimeNanos }) {
+            when (val p = row.payload) {
+                is PlayerTeamRosterConfirmation -> {
+                    slots.clear()
+                    p.speciesBySlot.forEachIndexed { i, member ->
+                        if (!member.isNullOrBlank()) slots[i + 1] = Slot(member, row.id, true)
+                    }
+                }
+                is PlayerTeamRosterSlotWitnessed -> slots[p.slot] = Slot(p.speciesName, row.id, true)
+                is PlayerTeamSlotConfigured -> {
+                    val prior = slots[p.slot]
+                    if (prior == null || TeamRosterSpeciesAttributor.speciesKey(prior.name) !=
+                        TeamRosterSpeciesAttributor.speciesKey(p.speciesName)) slots[p.slot] = Slot(p.speciesName, row.id, false)
+                }
+                else -> Unit
+            }
+        }
+        val side = TeamRosterSpeciesAttributor.sideFor(name, slots.values.map { it.name }) ?: return null
+        if (side == ActivePokemonSide.OPPONENT && slots.values.any { !it.witnessed }) return null
+        return side to slots.values.map { it.source }.distinct()
     }
 
     private suspend fun appendChargedMoveAnnouncement(article: RealityArticle) {
         chargedMoveAnnouncementInference
             .takeUnless { isRawPlayerSpecies(article) }
-            ?.accept(playerIdentityInference.projectFaint(article), ::sideForRosterKnownSpecies)
-            ?.let { derivation ->
+            ?.acceptAll(playerIdentityInference.projectFaint(article), ::chargeRosterAt)
+            ?.forEach { derivation ->
                 val derivedArticle = RealityArticle(
                     id = ArticleId(UUID.randomUUID().toString()),
                     perceivedAt = derivation.observedArticle.perceivedAt,
@@ -1154,10 +1231,11 @@ class Match(
                 broadcastArticle(derivedArticle)
                 battleMemory.timeline.record(derivedArticle)
                 appendChargeMoveQteDerivation(derivedArticle)
-                if (derivation.payload.side == ActivePokemonSide.OPPONENT) {
+                if (recordedEnd == null && derivation.payload.side == ActivePokemonSide.OPPONENT) {
                     DroidballOverlayPresentation.recordOpponentChargedMove(
                         derivation.payload.speciesName,
                         derivation.payload.moveName,
+                        derivedArticle.monotonicTimeNanos, matchId,
                     )
                 }
             }
@@ -1297,7 +1375,10 @@ class Match(
         if (at < observationAttemptStartedAtNanos) return
         val rosterId = playerRosterArticleBySlot[1] ?: return
         val rosterName = playerRosterBySlot[1] ?: return
-        val history = realityTimeline.getArticles()
+        // The recorder may be many observations ahead. Do not consult a future
+        // receipt when resolving the lead from this point in the ordered pass.
+        val through = boundary.sequenceNumber ?: interpretingSequence
+        val history = realityTimeline.getArticles().filter { (it.sequenceNumber ?: Long.MIN_VALUE) <= through }
         val roster = history.firstOrNull { it.id == rosterId } ?: return
         val rosterAt = roster.monotonicTimeNanos ?: return
         if (rosterAt !in observationAttemptStartedAtNanos..at) return
@@ -1462,6 +1543,7 @@ class Match(
         var accepted = custody.getRecords()
         while (true) {
             awaitPublicationOf(accepted)
+            announcementInputs.awaitUsedReceipts()
             val next = custody.getRecords()
             if (next.lastOrNull()?.sequenceNumber == accepted.lastOrNull()?.sequenceNumber) return
             accepted = next
@@ -1523,7 +1605,7 @@ class Match(
         val availabilitySequence = accepted.filterIsInstance<SourceAvailabilityRecord>()
             .maxOfOrNull { it.sequenceNumber }
         if (testimonySequence != null) {
-            publishedTestimonySequence.first { it >= testimonySequence }
+            interpretedThrough.first { it >= testimonySequence }
         }
         if (availabilitySequence != null) {
             publishedAvailabilitySequence.first { it >= availabilitySequence }
@@ -1542,6 +1624,7 @@ class Match(
         acceptedChargeCapturePreparation.close()
         speciesChecks.stop()
         matchScope.cancel("Match released")
+        recorderDispatcher.close()
         matchDispatcher.close()
         faintHistoryCache?.clear()
     }

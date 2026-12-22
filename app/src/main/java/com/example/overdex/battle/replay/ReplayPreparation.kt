@@ -2,7 +2,11 @@ package com.example.overdex.battle.replay
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.util.Log
+import com.example.overdex.battle.archive.ReplayArchiveAccess
+import com.example.overdex.battle.archive.ReplayArchiveIndexCache
+import com.example.overdex.battle.archive.openEntries
 import com.example.overdex.battle.archive.ArchivedAudioCaptured
 import com.example.overdex.battle.archive.ArchivedChargedMoveEnergySpent
 import com.example.overdex.battle.archive.ArchivedCompleteHpBarObserved
@@ -21,6 +25,7 @@ import com.example.overdex.model.Move
 import com.example.overdex.model.Pokemon
 import com.example.overdex.model.PokemonType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -134,7 +139,7 @@ private suspend fun reviewArchivedOpponentEntry(
         val seen = hashSetOf<String>()
         val contents = mutableMapOf<String, ByteArray>()
         try {
-            openArchive()?.let(::ZipInputStream)?.use { zip ->
+            openArchive.openEntries(targets.keys)?.let(::ZipInputStream)?.use { zip ->
                 val data = DataInputStream(zip)
                 while (true) {
                     ensureActive()
@@ -164,6 +169,24 @@ private suspend fun reviewArchivedOpponentEntry(
     return reviewed
 }
 
+/** Only a pinned saved revision can be shared across review stages. */
+private suspend fun withReplayArchive(
+    context: Context,
+    archive: MatchArchive,
+    uri: Uri?,
+    pinned: (() -> InputStream)?,
+    prepare: suspend CoroutineScope.(() -> InputStream?) -> ReplayPreparationState,
+): ReplayPreparationState = withContext(Dispatchers.Default) {
+    val access = if (archive.mediaIncluded && pinned != null) {
+        val cache = ReplayArchiveIndexCache(File(context.cacheDir, "replay-index"),
+            "${Build.FINGERPRINT}/${context.applicationInfo.targetSdkVersion}")
+        ReplayArchiveAccess(pinned, cache) { ensureActive() }
+    } else null
+    access.use {
+        prepare(access ?: pinned ?: { uri?.let(context.contentResolver::openInputStream) })
+    }
+}
+
 /** Builds both the quick scene and the reviewed scene used by the worker and the player. */
 internal suspend fun prepareReplay(
     context: Context,
@@ -176,11 +199,10 @@ internal suspend fun prepareReplay(
     openSavedRevision: (() -> InputStream)? = null,
     sharedReadings: ReplayReviewEvidence? = null,
     beforeReplacementReview: (suspend () -> Unit)? = null,
-): ReplayPreparationState = withContext(Dispatchers.Default) {
+): ReplayPreparationState = withReplayArchive(context, archive, uri, openSavedRevision) { openArchive ->
     val start = android.os.SystemClock.elapsedRealtime()
     val savedArchive = archive
     fun elapsed() = android.os.SystemClock.elapsedRealtime() - start
-    val openArchive = openSavedRevision ?: { uri?.let(context.contentResolver::openInputStream) }
     // Replay-only exports intentionally have no pixels. A shared reviewed
     // projection carries its sender's findings rather than promising a re-read
     // of assets that the share did not include.
@@ -188,7 +210,7 @@ internal suspend fun prepareReplay(
         onUpdate(ReplayPreparationState(progress = ReplayCropProgress("REVIEWING SWITCH BADGES")))
         val switchReview = reviewSavedPlayerSwitchBalls(savedArchive, openArchive)
         if (switchReview.blocked) {
-            return@withContext ReplayPreparationState(complete = true,
+            return@withReplayArchive ReplayPreparationState(complete = true,
                 error = "The saved switch badge check could not finish. Required images may be unavailable.")
         }
         switchReview.archive
@@ -218,7 +240,7 @@ internal suspend fun prepareReplay(
         reviewed ?: if (ReplayForcedReplacementFaint.countCoversCandidateEpisodes(withSavedEntry)) {
             // The count route already settles these losses; other readers must still finish.
             withSavedEntry
-        } else return@withContext ReplayPreparationState(complete = true,
+        } else return@withReplayArchive ReplayPreparationState(complete = true,
             error = "The saved replacement prompt check could not finish. Try opening Replay again.")
     } else withSavedEntry
     val videoReview = withContext(Dispatchers.IO) { ReplayVideoReview.read(context.filesDir, savedArchive) }
@@ -234,12 +256,12 @@ internal suspend fun prepareReplay(
     }
     val cached = sharedReadings ?: diskReview?.evidence
     if (cached?.hasAudioReaderFailure() == true) {
-        return@withContext ReplayPreparationState(complete = true, error = "A saved audio check could not finish.")
+        return@withReplayArchive ReplayPreparationState(complete = true, error = "A saved audio check could not finish.")
     }
     diskReview?.let { review ->
         val blocker = replayReaderBlocker(review.textDeferred, false, review.visualGaps.count)
         if (blocker != null) {
-            return@withContext ReplayPreparationState(complete = true, error = blocker)
+            return@withReplayArchive ReplayPreparationState(complete = true, error = blocker)
         }
     }
     if (sharedReadings == null && archive.mediaIncluded && uri == null &&
@@ -247,7 +269,7 @@ internal suspend fun prepareReplay(
             (it.payload is ArchivedAudioCaptured && loadAudio == null) ||
                 (it.payload is ArchivedCropCaptured && loadCrops == null)
         }) {
-        return@withContext ReplayPreparationState(complete = true, error = "Saved recording media is unavailable.")
+        return@withReplayArchive ReplayPreparationState(complete = true, error = "Saved recording media is unavailable.")
     }
     val cacheLookupMs = elapsed() - resultReviewMs
     val names = MatchReplayModel.referencedSpeciesNames(archive).toSet()
@@ -300,15 +322,16 @@ internal suspend fun prepareReplay(
         return PreparedReplay(reviewed, model, evidence.identities, fastMoves, chargedMoves, evidence)
     }
     Log.i("REPLAY_PREPARE", "${archive.matchId}: startup resultReview=${resultReviewMs}ms cacheLookup=${cacheLookupMs}ms " +
+        "indexReused=${(openArchive as? ReplayArchiveAccess)?.reusedIndex == true} " +
         "referenceLookup=${elapsed() - resultReviewMs - cacheLookupMs}ms reviewCache=${if (cached != null) "hit" else if (reviewKey == null) "unavailable" else "miss"}")
     if (cached != null) {
         val state = ReplayPreparationState(build(cached), complete = true)
         val source = if (sharedReadings != null) "Shared review" else "Disk cache"
         Log.i("REPLAY_PREPARE", "$source ready for ${archive.matchId} in ${elapsed()} ms; unavailable saved visual crops=${diskReview?.visualGaps?.count ?: 0}")
-        return@withContext state
+        return@withReplayArchive state
     }
     if ((uri == null || !archive.mediaIncluded) && loadAudio == null && loadCrops == null) {
-        return@withContext ReplayPreparationState(build(ReplayReviewEvidence()), complete = true)
+        return@withReplayArchive ReplayPreparationState(build(ReplayReviewEvidence()), complete = true)
     }
 
     var retryRequired = false
@@ -458,7 +481,7 @@ internal suspend fun prepareReplay(
         retryRequired || audioFailed)
     if (blocker != null) {
         Log.i("REPLAY_PREPARE", "Review blocked for ${archive.matchId}: $blocker")
-        return@withContext ReplayPreparationState(complete = true, error = blocker)
+        return@withReplayArchive ReplayPreparationState(complete = true, error = blocker)
     }
     progress(ReplayCropProgress("BUILDING REVIEWED REPLAY"))
     val finalReplay = build(evidence)

@@ -23,10 +23,10 @@ internal data class SpeciesCropPublicationTiming(
 }
 
 /**
- * Direct receipt lookup; completed Articles remain owned by the Timeline, not this registry.
- * Match publishes raw testimony in custody sequence order. The watermark avoids
- * exposing an appended article before its broadcast boundary. Availability has
- * a separate publication lane and must not use this testimony receipt API.
+ * The Timeline owns the articles. A receipt means the recorder has appended
+ * the original and notified its direct readers. Context-sensitive broadcasts
+ * and derived conclusions have a separate completion boundary. Availability
+ * has its own publisher and must not use this testimony receipt API.
  */
 internal class RawArticlePublication(private val lookup: (Long) -> RealityArticle?) {
     private val lock = Any()

@@ -74,7 +74,7 @@ object ArchivedEndingAudioRecognizer {
         val targets = ((if (captureWindow == null) handoffClips else handoffClips.filter { it.monotonicTimeNanos in captureWindow }) + endingClips).map { it.payload as ArchivedAudioCaptured }.associateBy { it.artifactPath }
         val bytes = mutableMapOf<String, ByteArray>()
         val seen = mutableSetOf<String>()
-        val stream = openArchive()
+        val stream = openArchive.openEntries(targets.keys)
         stream?.use { input -> ZipInputStream(input).use { zip ->
             while (true) {
                 coroutineContext.ensureActive()

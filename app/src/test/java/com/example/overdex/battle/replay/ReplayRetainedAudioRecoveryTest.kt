@@ -22,6 +22,105 @@ class ReplayRetainedAudioRecoveryTest {
     private fun recover(a: MatchArchive = archive(), refs: List<ReplayAudioReference> = listOf(ref, other),
                         read: (ArchivedAudioCaptured) -> ByteArray? = { if (it.artifactPath == "one") first else second }) =
         ReplayRetainedAudioRecovery.recover(a, refs, read = read)
+    @Test fun largePoolKeepsTheWinningFragmentsAndExactRunnerUp() {
+        // Eleven copies of the same rival exercise screening without changing its score.
+        val rivals = List(11) { other.copy(name = "Rival $it", sha256 = "ref$it") }
+        val small = recover(refs = listOf(ref, rivals.first()))
+        val large = recover(refs = listOf(ref) + rivals)
+        assertEquals(1, small.charges.size)
+        assertEquals(small.charges, large.charges)
+        assertTrue(large.charges.single().fragments.all { it.runnerUpName == "Rival 0" })
+
+        val competing = ref.copy(name = "Equally good", sha256 = "tie")
+        assertTrue(recover(refs = listOf(ref, competing) + rivals).charges.isEmpty())
+    }
+
+    @Test fun wholeCryScreenRequiresOnePossibleOnsetInsideBothInclusiveWindows() {
+        fun possible(first: Long, last: Long, charge: Long? = 10*S, end: Long? = 35*S, duration: Long = 2*S) =
+            ReplayRetainedAudioRecovery.eligibleForWholeCry(duration, charge, end, first, last)
+        // The last instant after the charge is also the first instant in the final 20 s.
+        assertTrue(possible(14*S, 15*S))
+        assertTrue(possible(15*S, 16*S))
+        assertTrue(possible(14*S, 16*S, duration = 600_000_000L))
+        assertFalse(possible(14*S, 15*S - 1))
+        assertFalse(possible(15*S + 1, 16*S))
+        assertFalse(possible(14*S, 16*S, end = 35*S + 1))
+        assertFalse(possible(14*S, 16*S, charge = null))
+        assertFalse(possible(14*S, 16*S, end = null))
+        assertFalse(possible(14*S, 16*S, duration = 599_999_999L))
+        assertFalse(possible(14*S, 16*S, duration = 2*S + 1))
+    }
+
+    private fun screenedPool() = List(12) { other.copy(name = "Rival $it", sha256 = "ref$it") }
+
+    @Test fun lastQueryOffsetCanAdmitAQuietCryEvenWhenTheWindowStartsBeforeTheCharge() {
+        val samples = noise(4800, 101)
+        val cry = ReplayAudioReference("Cry 148", false, 148, "cry", Pcm16Audio(8000, 1, samples))
+        val interference = noise(4800, 102)
+        val mixed = ShortArray(4800) { (samples[it] + interference[it] / 2).toShort() }
+        val bytes = wav(noise(4800, 103) + mixed)
+        val onset = 10*S + 600_000_000L
+        val rivals = screenedPool()
+        fun scan(charge: Long, pool: List<ReplayAudioReference>) = recover(archive().copy(articles = listOf(
+            event("start", 0, ArchivedMatchStarted), capture("clip", 10*S, bytes),
+            event("charge", charge, ArchivedChargedMoveEnergySpent("PLAYER", "Greninja", "Night Slash", 35, "announced")),
+            event("end", onset + 20*S, ArchivedMatchEnded("WIN"))
+        )), listOf(cry) + pool) { bytes }
+        val expected = scan(onset, rivals.take(1))
+        assertTrue(expected.cries.isEmpty())
+        assertEquals(onset, expected.terminalWholeCries.single().estimatedOnsetNanos)
+        assertEquals(expected.terminalWholeCries, scan(onset, rivals).terminalWholeCries)
+        assertTrue(scan(onset + 1, rivals).terminalWholeCries.isEmpty())
+    }
+
+    @Test fun terminalCryCanStartBeforeTheWindowThatContainsItsNonStrideTail() {
+        // Only the final 600 ms is strong enough to open verification. Its reference
+        // offset falls between strides, with the true onset exactly five seconds after use.
+        val samples = noise(13_111, 73)
+        val cry = ReplayAudioReference("Cry 148", false, 148, "cry", Pcm16Audio(8000, 1, samples))
+        val interference = noise(samples.size, 74)
+        val mixed = ShortArray(samples.size) {
+            val percent = if (it < samples.size - 4800) 95 else 55
+            (samples[it] + interference[it] * percent / 100).toShort()
+        }
+        val data = mixed + noise(4800, 75)
+        val bytes = wav(data)
+        val base = capture("tail", 10*S, bytes)
+        val clip = base.copy(payload = (base.payload as ArchivedAudioCaptured).copy(durationNanos = data.size * S / 8000))
+        val a = archive().copy(articles = listOf(event("start", 0, ArchivedMatchStarted),
+            event("charge", 5*S, ArchivedChargedMoveEnergySpent("PLAYER", "Greninja", "Night Slash", 35, "announced")),
+            clip, event("end", 16*S, ArchivedMatchEnded("WIN"))))
+        // A stronger rival wins both preceding windows. The last window starts at
+        // sample 8311 and must look back all 8311 samples to reach the eligible onset.
+        val overlap = other.copy(audio = Pcm16Audio(8000, 1, mixed.copyOfRange(4800, 9600)))
+        val rivals = screenedPool()
+        // Include both distinct rival waveforms in the exhaustive control.
+        val expected = recover(a, listOf(cry, overlap, rivals.first())) { bytes }
+        assertTrue(expected.cries.isEmpty())
+        assertEquals(10*S, expected.terminalWholeCries.single().estimatedOnsetNanos)
+        assertEquals(expected.terminalWholeCries, recover(a, listOf(cry, overlap) + rivals) { bytes }.terminalWholeCries)
+    }
+
+    @Test fun aCryOutsideTheChargeWindowCanStillWinOrVetoAnOtherwiseEligibleHit() {
+        val samples = effect.copyOf(4800)
+        val interference = noise(4800, 200)
+        val attack = ref.copy(charged = false, audio = Pcm16Audio(8000, 1, samples))
+        val rivals = screenedPool()
+        fun scan(percent: Int, pool: List<ReplayAudioReference>): ReplayAudioRecovery {
+            val mixed = ShortArray(4800) { (samples[it] + interference[it] * percent / 100).toShort() }
+            val cry = ReplayAudioReference("Cry 148", false, 148, "cry", Pcm16Audio(8000, 1, mixed))
+            return recover(refs = listOf(cry, attack) + pool)
+        }
+        // Neither noisy version can qualify independently. One narrows the winning
+        // margin below .15, and the other must appear with its exact runner-up score.
+        assertTrue(scan(50, rivals).fastEffects.isEmpty())
+        val expected = scan(70, rivals.take(1)).fastEffects
+        assertEquals("Cry 148", expected.single().fragments.single().runnerUpName)
+        assertEquals(expected, scan(70, rivals).fastEffects)
+        val standalone = attack.copy(name = "Cry 148", speciesId = 148)
+        assertEquals(10*S, recover(refs = listOf(standalone) + rivals).cries.single().estimatedOnsetNanos)
+    }
+
     @Test fun `reopen reuses completed fits and retries an unavailable archive`() = kotlinx.coroutines.runBlocking {
         val a = archive()
         val directory = java.nio.file.Files.createTempDirectory("ending-audio-test").toFile()

@@ -10,6 +10,29 @@ import com.example.overdex.battle.inference.LiveFinishingHitResolver
 
 /** Read the latest live decision in ledger order. A decision always points to a separate faint. */
 internal object ReplayRecordedFinishingCredits {
+    /** Only an explicit pair of saved decisions can close both appearances. A draw alone has no victims. */
+    fun simultaneousCries(archive: MatchArchive): Map<String, ReplayTimeBound> {
+        val result = archive.articles.singleOrNull { it.matchId == archive.matchId && it.payload is ArchivedMatchEnded }
+            ?: return emptyMap()
+        if ((result.payload as ArchivedMatchEnded).result != "DRAW" || !MatchEndAttackCredit.ready(archive)) return emptyMap()
+        val rows = archive.articles.filter { it.matchId == archive.matchId }
+        val faints = rows.filter { it.sourceId == "MATCH_END_INTERPRETER" &&
+            (it.payload as? ArchivedActivePokemonFaintedWitnessed)?.basis == MatchEndSimultaneousFaint.BASIS }
+        if (faints.size != 2 || faints.map { (it.payload as ArchivedActivePokemonFaintedWitnessed).side }.toSet() !=
+            setOf("PLAYER", "OPPONENT")) return emptyMap()
+        return faints.associate { row ->
+            val victim = row.payload as ArchivedActivePokemonFaintedWitnessed
+            val at = row.monotonicTimeNanos ?: return emptyMap()
+            if (at > (result.monotonicTimeNanos ?: return emptyMap()) || victim.speciesId == null) return emptyMap()
+            val refs = row.predecessorIds + row.evidenceReferences.orEmpty()
+            val cry = rows.singleOrNull {
+                it.articleId in refs && it.monotonicTimeNanos == at &&
+                    (it.payload as? ArchivedBattleCryLocalized)?.speciesId == victim.speciesId
+            } ?: return emptyMap()
+            row.articleId to ReplayTimeBound(at, cry.articleId)
+        }.takeIf { it.size == 2 && it.values.distinct().size == 2 }.orEmpty()
+    }
+
     /** A saved owner decision identifies a Pokémon without publishing an attack or landing. */
     fun readOwners(
         archive: MatchArchive,
@@ -112,13 +135,18 @@ internal object ReplayRecordedFinishingCredits {
                     appearanceAt(hit.damagedSide, onset) != targetAt) return@mapNotNull null
                 ReplayTimeBound(onset, id)
             }
+            val simultaneous = hit.basis == MatchEndSimultaneousFaint.BASIS
+            if (simultaneous && (move.payload !is ArchivedDepartureFastMoveSoundMeasured ||
+                    ko.basis != hit.basis || cry == null || (ko.timing as? ReplayFaintTiming.Cry)?.onset != cry ||
+                    hit.landingAtNanos != knockouts.filter { it.basis == hit.basis }.minOfOrNull { it.recordedAtNanos } ||
+                    hit.moveSourceAtNanos >= hit.landingAtNanos)) return@mapNotNull null
             when (val source = move.payload) {
                 is ArchivedAudioCaptured, is ArchivedFastMoveUseObserved, is ArchivedFastMoveSoundMeasured, is ArchivedDepartureFastMoveSoundMeasured -> {
                     if (source is ArchivedDepartureFastMoveSoundMeasured && (
                             !((move.sourceId == "DEPARTURE_FAST_MOVE_SOUND_WITNESS" && hit.basis == LiveFinishingHitResolver.CRY_AFTER_AUDIO) ||
-                                (move.sourceId == "MATCH_END_AUDIO_REVIEW" && hit.basis == MatchEndAttackCredit.BASIS)) ||
+                                (move.sourceId == "MATCH_END_AUDIO_REVIEW" && (hit.basis == MatchEndAttackCredit.BASIS || simultaneous))) ||
                             source.excerptAtNanos != hit.moveSourceAtNanos ||
-                            source.moveName != hit.moveName || clipAt != cry?.atNanos || clipAt != hit.landingAtNanos ||
+                            source.moveName != hit.moveName || clipAt != cry?.atNanos || (!simultaneous && clipAt != hit.landingAtNanos) ||
                             hit.faintArticleId !in move.evidenceReferences.orEmpty()
                         )) return@mapNotNull null
                     if (hit.moveKind != "FAST") return@mapNotNull null

@@ -1,5 +1,6 @@
 package com.example.overdex.battle.replay
 
+import com.example.overdex.battle.archive.openEntries
 import com.example.overdex.battle.archive.ArchivedForcedReplacementPromptWitnessed
 import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.data.observation.SharedLatinTextRecognizer
@@ -26,7 +27,7 @@ internal object ReplaySavedReplacementReader {
             try {
                 val bytes = mutableMapOf<String, ByteArray>()
                 val seen = hashSetOf<String>()
-                openArchive()?.let(::ZipInputStream)?.use { zip ->
+                openArchive.openEntries(targets.keys)?.let(::ZipInputStream)?.use { zip ->
                     val data = DataInputStream(zip)
                     while (true) {
                         ensureActive()

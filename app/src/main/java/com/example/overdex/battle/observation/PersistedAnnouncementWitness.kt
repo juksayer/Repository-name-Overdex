@@ -76,7 +76,11 @@ class PersistedAnnouncementWitness internal constructor(
                 match.protectedAnnouncementWakeups.collect { wake.trySend(Unit) }
             } else null
             val ordinaryIngress = witnessScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                val crops = if (directCapture) match.capturedAnnouncements else match.articles
+                val crops = when {
+                    gradeGate != null -> match.gradeInputs()
+                    directCapture -> match.capturedAnnouncements
+                    else -> match.articles
+                }
                 crops.collect { article ->
                     val at = article.monotonicTimeNanos ?: return@collect
                     if ((article.payload as? CropCaptured)?.cropProvenance?.cropName != cropContract.cropName) {
@@ -102,6 +106,7 @@ class PersistedAnnouncementWitness internal constructor(
                         }
                         return@collect
                     }
+                    if (gradeGate != null && !match.claimGradeCrop(article)) return@collect
                     if (!pending.canOffer(article)) return@collect
                     val visual = try { reader.inspect(article) }
                     catch (cancelled: CancellationException) { throw cancelled }

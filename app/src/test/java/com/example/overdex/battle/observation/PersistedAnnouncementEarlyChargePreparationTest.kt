@@ -237,7 +237,9 @@ class PersistedAnnouncementEarlyChargePreparationTest {
         fun start() = witness.start(match)
 
         suspend fun capture(): RealityArticle {
-            val record = custody.submitTestimony(SourceId("ANNOUNCEMENT_CAPTURE"), CropCaptured(
+            val capture = if (contract == BattleCropContracts.qteProgressText)
+                BattleWitnessContracts.qteProgressTextCapture else BattleWitnessContracts.announcementCropCapture
+            val record = custody.submitTestimony(SourceId(capture.witnessId), CropCaptured(
                 CropArtifactReference("artifacts/crops/charge-phase.png", "a".repeat(64), 1),
                 BattleCropProvenance(contract.cropName, 1080, 2400,
                     BattleCropBounds(100, 400, 900, 600))), 65_432L, null, emptyList(), capturedAt)

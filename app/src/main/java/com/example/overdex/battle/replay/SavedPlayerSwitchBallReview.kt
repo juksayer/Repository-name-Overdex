@@ -1,6 +1,7 @@
 package com.example.overdex.battle.replay
 
 import android.graphics.BitmapFactory
+import com.example.overdex.battle.archive.openEntries
 import com.example.overdex.battle.archive.ArchivedCropCaptured
 import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.battle.archive.PlayerSwitchBallReservation
@@ -29,7 +30,7 @@ internal suspend fun reviewSavedPlayerSwitchBalls(
     if (targets.isNotEmpty() && archive.mediaIncluded) {
         try {
             val seen = hashSetOf<String>()
-            open()?.let(::ZipInputStream)?.use { zip ->
+            open.openEntries(targets.keys)?.let(::ZipInputStream)?.use { zip ->
                 while (true) {
                     ensureActive()
                     val entry = zip.nextEntry ?: break

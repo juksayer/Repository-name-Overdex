@@ -68,6 +68,9 @@ data class OverlayMovePossibility(
     val energy: Int? = null,
     /** Repeated weak audio favors this candidate, without confirmation or energy attribution. */
     val isAudioFavored: Boolean = false,
+    /** Source time of the most recent announcement, used only to fit a crowded HUD. */
+    val lastAnnouncementNanos: Long? = null,
+    val isAnnouncementPreview: Boolean = false,
 ) {
     val hazardous: Boolean get() = effectivenessMultiplier > 1.0
     /** The increase over neutral damage, for a compact live HUD warning. */
@@ -238,12 +241,16 @@ object DroidballOverlayPresentation {
     private var activeOpponentFastMoves: List<Pair<String, PokemonType>> = emptyList()
     private var activeOpponentChargedMoves: List<Pair<String, PokemonType>> = emptyList()
     private var activeOpponentObservedAt = Long.MIN_VALUE
+    private var activeOpponentSince = Long.MIN_VALUE
     private var activeOpponentSpeciesName: String? = null
     private var activeMoveEnergy: Map<String, Int> = emptyMap()
     private val confirmedFastMovesBySpecies = mutableMapOf<String, String>()
     private var opponentFastMoveCandidateNames: Set<String>? = null
     private var opponentAudioFavoredMoveName: String? = null
-    private val confirmedChargedMovesBySpecies = mutableMapOf<String, MutableSet<String>>()
+    private val confirmedChargedMovesBySpecies = mutableMapOf<String, MutableMap<String, Long?>>()
+    private data class ChargePreview(val move: String, val atNanos: Long)
+    private var chargePreview: ChargePreview? = null
+    private var previewClosedThrough = Long.MIN_VALUE
     private val faintedSpeciesNames = mutableSetOf<String>()
 
     @Synchronized fun showSessionPhase(phase: DroidballSessionPhase) {
@@ -385,6 +392,9 @@ object DroidballOverlayPresentation {
         activeOpponentFastMoves = emptyList()
         activeOpponentChargedMoves = emptyList()
         activeOpponentObservedAt = Long.MIN_VALUE
+        activeOpponentSince = Long.MIN_VALUE
+        chargePreview = null
+        previewClosedThrough = Long.MIN_VALUE
         activeOpponentSpeciesName = null
         confirmedFastMovesBySpecies.clear()
         opponentFastMoveCandidateNames = null
@@ -493,6 +503,8 @@ object DroidballOverlayPresentation {
             }
         }
         if (activeOpponentSpeciesName != speciesName) {
+            chargePreview = null
+            activeOpponentSince = observedAtNanos ?: Long.MIN_VALUE
             opponentFastMoveCandidateNames = null
             opponentAudioFavoredMoveName = null
         }
@@ -547,6 +559,7 @@ object DroidballOverlayPresentation {
             } else observed
         }
         if (activeOpponentSpeciesName?.let(TeamLossResolver::speciesKey) == targetKey) {
+            chargePreview = null
             _activeOpponentMovePossibilities.value = null
         }
     }
@@ -555,6 +568,7 @@ object DroidballOverlayPresentation {
     @Synchronized fun markOpponentTeamFainted() {
         _opponentSpecies.value.forEach { faintedSpeciesNames += TeamLossResolver.speciesKey(it.speciesName) }
         _opponentSpecies.value = _opponentSpecies.value.map { it.copy(isFainted = true) }
+        chargePreview = null
         _activeOpponentMovePossibilities.value = null
     }
 
@@ -581,22 +595,72 @@ object DroidballOverlayPresentation {
         publishMovePossibilities()
     }
 
+    /** Highlight one existing row. A banner never spends energy or occupies a confirmed slot here. */
+    @Synchronized fun previewOpponentChargedMove(
+        speciesName: String,
+        moveName: String,
+        observedAtNanos: Long,
+        matchId: String,
+    ) {
+        if (energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT) return
+        if (!activeOpponentSpeciesName.equals(speciesName, ignoreCase = true) || observedAtNanos < activeOpponentSince) return
+        if (observedAtNanos <= previewClosedThrough || observedAtNanos <= (chargePreview?.atNanos ?: Long.MIN_VALUE)) return
+        val rows = _activeOpponentMovePossibilities.value?.chargedMoves ?: return
+        val move = normalizeMoveName(moveName)
+        if (move.isBlank() || rows.count { normalizeMoveName(it.name) == move } != 1) return
+        if (rows.any { (it.lastAnnouncementNanos ?: Long.MIN_VALUE) >= observedAtNanos }) return
+        chargePreview = ChargePreview(move, observedAtNanos)
+        publishMovePossibilities()
+    }
+
+    /** Ordered interpretation can finish before the display consumer even sees this banner. */
+    @Synchronized fun retireOpponentChargePreview(observedAtNanos: Long, matchId: String, pairChanged: Boolean = false) {
+        if (energyForecastMatchId != matchId) return
+        previewClosedThrough = maxOf(previewClosedThrough, observedAtNanos)
+        val preview = chargePreview ?: return
+        // A delayed handoff can invalidate the pair that justified a *later*
+        // preview. A delayed confirmation retires only its own or older previews.
+        if (pairChanged || preview.atNanos <= previewClosedThrough) {
+            chargePreview = null
+            publishMovePossibilities()
+        }
+    }
+
     /** A resolved named announcement confirms a move for that combatant across switches. */
-    @Synchronized fun recordOpponentChargedMove(speciesName: String, moveName: String) {
-        val confirmed = confirmedChargedMovesBySpecies.getOrPut(normalizeMoveName(speciesName)) { linkedSetOf() }
+    @JvmOverloads
+    @Synchronized fun recordOpponentChargedMove(
+        speciesName: String,
+        moveName: String,
+        observedAtNanos: Long? = null,
+        matchId: String? = null,
+    ) {
+        if (matchId != null && (energyForecastMatchId != matchId || _mode.value == DroidballOverlayMode.RESULT)) return
         val move = normalizeMoveName(moveName)
         if (move.isBlank()) return
-        if (confirmed.size < 2) confirmed += move
+        val confirmed = confirmedChargedMovesBySpecies.getOrPut(normalizeMoveName(speciesName)) { mutableMapOf() }
+        if (move in confirmed) {
+            if (observedAtNanos == null || observedAtNanos <= (confirmed[move] ?: Long.MIN_VALUE)) return
+        } else if (confirmed.size >= 2) return
+        confirmed[move] = observedAtNanos
+        if (observedAtNanos != null && activeOpponentSpeciesName.equals(speciesName, ignoreCase = true) &&
+            observedAtNanos >= (chargePreview?.atNanos ?: Long.MAX_VALUE)) {
+            chargePreview = null
+        }
         publishMovePossibilities()
     }
 
     private fun publishMovePossibilities() {
         val speciesName = activeOpponentSpeciesName ?: return
         if (TeamLossResolver.speciesKey(speciesName) in faintedSpeciesNames) {
+            chargePreview = null
             _activeOpponentMovePossibilities.value = null
             return
         }
         val confirmedCharged = confirmedChargedMovesBySpecies[normalizeMoveName(speciesName)].orEmpty()
+        val charged = activeOpponentChargedMoves.filter { confirmedCharged.size < 2 || normalizeMoveName(it.first) in confirmedCharged }
+        chargePreview?.let { preview ->
+            if (charged.count { normalizeMoveName(it.first) == preview.move } != 1) chargePreview = null
+        }
         val identifiedOpponentFastMove = confirmedFastMovesBySpecies[normalizeMoveName(speciesName)]
         fun scored(moves: List<Pair<String, PokemonType>>) = moves.map { (name, type) ->
             OverlayMovePossibility(name, type, type.damageMultiplierAgainst(activePlayerTypes), energy = activeMoveEnergy[normalizeMoveName(name)])
@@ -612,8 +676,15 @@ object DroidballOverlayPresentation {
                 isConfirmed = identifiedOpponentFastMove != null && normalizeMoveName(it.name) == normalizeMoveName(identifiedOpponentFastMove),
                 isAudioFavored = identifiedOpponentFastMove == null && normalizeMoveName(it.name) == opponentAudioFavoredMoveName,
             ) },
-            scored(activeOpponentChargedMoves.filter { confirmedCharged.size < 2 || normalizeMoveName(it.first) in confirmedCharged })
-                .map { it.copy(isConfirmed = normalizeMoveName(it.name) in confirmedCharged) }
+            scored(charged).map {
+                val key = normalizeMoveName(it.name)
+                val preview = chargePreview?.takeIf { value -> value.move == key }
+                it.copy(
+                    isConfirmed = key in confirmedCharged,
+                    lastAnnouncementNanos = preview?.atNanos ?: confirmedCharged[key],
+                    isAnnouncementPreview = preview != null,
+                )
+            }
         )
     }
 

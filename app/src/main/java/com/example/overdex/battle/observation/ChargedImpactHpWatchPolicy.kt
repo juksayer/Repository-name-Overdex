@@ -32,6 +32,7 @@ internal class ChargedImpactHpWatchPolicy {
         var anchor: ActiveHpBarMeasurement? = null, var anchorAt: Long? = null,
         var acquiredAt: Long? = null, var lastScanAt: Long? = null, var consumed: Boolean = false,
         var firstImpactAt: Long? = null,
+        var confirmedRecipientOutline: Boolean = false,
         var qteCueAt: Long? = null,
         val scanFrom: Long = preparedAt + PREPARATION_DELAY_NANOS,
         val fromReceivingPromptPixels: Boolean = false,
@@ -238,6 +239,50 @@ internal class ChargedImpactHpWatchPolicy {
         return Request(active.side, active.reference, anchor, active.token, active.cueArticleIds.toList())
     }
 
+    /** Read the existing source-ordered histories without changing the acquisition clock.
+     * A buffered check cannot borrow a newer pair or move the live anchor. */
+    @Synchronized fun disputedPlayerBar(
+        side: ActivePokemonSide, bar: ActiveHpBarMeasurement, at: Long,
+        complete: CompleteHpBarSample? = null,
+    ): IncomingChargePan? {
+        if (side != ActivePokemonSide.PLAYER) return null
+        val active = window ?: return null
+        val width = dimensions?.first ?: return null
+        if (active.side != side || at !in active.preparedAt..active.until ||
+            abs(bar.centerX - width / 2f) > width * .10f || active.followsRecipient(bar, at)) return null
+        return active.recentPair(at)?.takeIf {
+            it.disputesPlayer(width, at, bar, complete?.interiorColumns,
+                complete?.liveColumns, complete?.damageColumns ?: 0)
+        }
+    }
+
+    private fun Window.followsRecipient(bar: ActiveHpBarMeasurement, at: Long): Boolean {
+        val last = anchor ?: return false
+        return confirmedRecipientOutline && at - requireNotNull(anchorAt) in 0..MAX_TRACK_GAP_NANOS &&
+            abs(last.left - bar.left) <= 3 && abs(last.right - bar.right) <= 3 &&
+            abs(last.top - bar.top) <= last.bottom - last.top
+    }
+
+    private fun Window.recentPair(at: Long): IncomingChargePan? {
+        val players = references[ActivePokemonSide.PLAYER] ?: return null
+        val opponents = references[ActivePokemonSide.OPPONENT] ?: return null
+        var i = players.lastIndex
+        var j = opponents.lastIndex
+        while (i >= 0 && j >= 0) {
+            val player = players[i]
+            val opponent = opponents[j]
+            if (player.at >= at || player.at > opponent.at) { i--; continue }
+            if (opponent.at >= at || opponent.at > player.at) { j--; continue }
+            if (at - player.at > IncomingChargePan.MAX_AGE_NANOS || player.at < preparedAt) return null
+            val width = dimensions?.first ?: return null
+            if (player.bar.right <= width / 2 && opponent.bar.left >= width / 2)
+                return IncomingChargePan(player.at, player.bar, opponent.bar)
+            i--
+            j--
+        }
+        return null
+    }
+
     @Synchronized fun accept(request: Request, sample: TrackedTerminalHpBarSample, at: Long): Boolean {
         if (!acceptGeometry(request, sample.measurement, at)) return false
         if (sample.fillColor == HpBarFillColor.EMPTY) window?.consumed = true
@@ -245,12 +290,27 @@ internal class ChargedImpactHpWatchPolicy {
     }
 
     /** A complete outline can move while its orange/translucent interior has no valid HP amount. */
-    @Synchronized fun acceptGeometry(request: Request, geometry: ActiveHpBarMeasurement, at: Long): Boolean {
+    @Synchronized fun acceptGeometry(
+        request: Request, geometry: ActiveHpBarMeasurement, at: Long, complete: CompleteHpBarSample? = null,
+    ): Boolean {
         val active = window ?: return false
         if (active.token != request.token || active.consumed || at > active.until || at < active.preparedAt ||
             active.anchorAt?.let { at < it } == true || boundaries[active.side]?.let { at <= it } == true) return false
         if (!ActiveHpBarGeometry.matchesSize(geometry.width, geometry.bottom - geometry.top,
                 active.reference.width, active.reference.bottom - active.reference.top)) return false
+        // A genuine hit can settle at the attacker's percentage. Follow the
+        // same outline if its live + pending edge already identified the player.
+        if (active.side == ActivePokemonSide.PLAYER) {
+            active.confirmedRecipientOutline = active.followsRecipient(geometry, at) ||
+                (complete != null && complete.liveColumns > 0 && complete.confidence >= .8f &&
+                    active.recentPair(at)?.let { pair ->
+                        val end = complete.liveColumns + complete.damageColumns
+                        val prior = pair.player.filledFraction * complete.interiorColumns
+                        val attacker = pair.opponent.filledFraction * complete.interiorColumns
+                        abs(end - prior) <= IncomingChargePan.EDGE_TOLERANCE &&
+                            abs(end - attacker) > 2 * IncomingChargePan.EDGE_TOLERANCE
+                    } == true)
+        }
         active.anchor = geometry
         active.anchorAt = at
         if (active.acquiredAt == null) active.acquiredAt = at
