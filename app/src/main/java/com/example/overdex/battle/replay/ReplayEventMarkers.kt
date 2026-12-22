@@ -132,6 +132,8 @@ internal object ReplayEventMarkers {
                 sourceAtNanos = use.observedAtNanos, sourceArticleIds = use.articleIds.sorted(),
                 supportingArticleIds = cycle.cadenceSourceArticleIds.sorted(),
                 inferenceExplanation = when {
+                    ReplayPostChargeHit.BASIS in use.evidenceKinds ->
+                        "The HP loss matches an earlier hit on the same Pokémon. The recorded sound helps estimate timing only."
                     ReplayFastMoveHpTiming.OPENING in use.evidenceKinds ->
                         "Opening hits and HP between them are estimated from GO, the first measured HP and later matching losses."
                     ReplayFastMoveHpTiming.INTERMEDIATE in use.evidenceKinds ->

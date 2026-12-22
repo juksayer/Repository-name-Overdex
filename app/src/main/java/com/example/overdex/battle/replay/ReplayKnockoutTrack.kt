@@ -24,6 +24,7 @@ internal class ReplayKnockoutTrack(
     terminalVisualIntervals: Map<String, ReplayFaintVisualInterval> = emptyMap(),
     reviewedCountHandoffs: Map<String, ReplayReviewedCountHandoff> = emptyMap(),
     simultaneousCries: Map<String, ReplayTimeBound> = emptyMap(),
+    playerReturn: ReplayArchiveHpHandoff.PlayerReturn? = null,
 ) {
     // Conflicting duplicate IDs cannot supply a unique custody link.
     private val articlesById = articles.groupBy { it.articleId }.mapValues { (_, copies) -> copies.singleOrNull() }
@@ -111,13 +112,19 @@ internal class ReplayKnockoutTrack(
             val countAfter = ReplayTimeBound(resolution.sourceAtNanos, resolution.lossId)
             val by = replacementBound(faint.side, replacement)?.takeIf { it.atNanos < countAfter.atNanos } ?: countAfter
             val after = countBefore?.let { ReplayTimeBound(it.at, it.articleId) }
+            val repeat = if (reviewed == null && earlierHp == null && replacement != null && countBefore != null &&
+                at == resolution.sourceAtNanos && articlesById[resolution.lossId]?.pokeBallCount(faint.side)?.count == resolution.afterCount)
+                ReplayCountDepartureTiming.find(articles, articlesById, resolution, countBefore.at, appearance, replacement,
+                    appearanceRunsBySide[if (faint.side == "PLAYER") "OPPONENT" else "PLAYER"].orEmpty())
+            else null
             return@mapNotNull ReplayKnockout(
                 side = faint.side, speciesName = appearance.speciesName, appearanceAtNanos = appearance.atNanos,
                 recordedAtNanos = reviewed?.faintSourceAtNanos ?: earlierHp?.atNanos ?: at,
-                presentationAtNanos = reviewed?.faintSourceAtNanos ?: earlierHp?.atNanos ?: start,
+                presentationAtNanos = reviewed?.faintSourceAtNanos ?: earlierHp?.atNanos ?: repeat?.timing?.onset?.atNanos ?: start,
                 replacementAtNanos = replacement?.atNanos,
                 sourceArticleIds = (resolution.evidenceReferences + listOfNotNull(replacement?.articleId) +
-                    replacement?.evidenceArticleIds.orEmpty() + earlierHp?.evidenceReferences.orEmpty()).distinct(),
+                    replacement?.evidenceArticleIds.orEmpty() + earlierHp?.evidenceReferences.orEmpty() +
+                    repeat?.references.orEmpty()).distinct(),
                 // An aggregate count proves a set of owners, not the count
                 // after each earlier departure. In particular, do not move a
                 // later count of one to the first faint or fabricate count two.
@@ -129,7 +136,7 @@ internal class ReplayKnockoutTrack(
                 replacementHpArticleIds = resolution.replacementHpArticleIds,
                 timing = reviewed?.let { ReplayFaintTiming.Cry(ReplayTimeBound(it.faintSourceAtNanos, article.articleId)) }
                     ?: earlierHp?.let { ReplayFaintTiming.ZeroHp(ReplayTimeBound(it.atNanos, it.emptyArticleId)) }
-                    ?: ReplayFaintTiming.window(after, by),
+                    ?: repeat?.timing ?: ReplayFaintTiming.window(after, by),
             )
         }
         val current = appearances.indexOfLast { it.atNanos <= at }
@@ -149,7 +156,9 @@ internal class ReplayKnockoutTrack(
         }
         val appearance = appearances[index]
         val replacement = appearances.getOrNull(index + 1)
-        val start = if (replacement == null || at < replacement.atNanos) at else
+        val empty = playerReturn?.takeIf { it.lossId == article.articleId &&
+            it.identity.articleId == replacement?.articleId && it.empty.atNanos >= appearance.atNanos }?.empty
+        val start = empty?.atNanos ?: if (replacement == null || at < replacement.atNanos) at else
             maxOf(appearance.atNanos, replacement.atNanos - MIN_VISIBLE_KO_NANOS)
         val simultaneousCry = simultaneousCries[article.articleId]
         ReplayKnockout(
@@ -160,11 +169,14 @@ internal class ReplayKnockoutTrack(
                 replacement?.evidenceArticleIds.orEmpty() + resourceEvidence?.articleIds.orEmpty() +
                 article.evidenceReferences.orEmpty().takeIf { faint.basis == ReplayVideoReview.DEPARTURE_BASIS }.orEmpty()).distinct(),
             verifiedPokeBallsAfter = resourceEvidence?.remainingBalls,
+            verifiedPokeBallsAtNanos = if (empty != null) at else start,
             // Let independent departure evidence supersede a match-end estimate.
             basis = faint.basis.takeIf { simultaneousCry != null || (article.sourceId == "MATCH_END_INTERPRETER" && it == MatchEndAttackCredit.BASIS) ||
                 (article.sourceId == "REPLAY_VIDEO_REVIEW_DEPARTURE" && it == ReplayVideoReview.DEPARTURE_BASIS) },
-            timing = simultaneousCry?.let { ReplayFaintTiming.Cry(it) } ?: ReplayFaintTiming.Window(null,
-                replacementBound(faint.side, replacement)?.takeIf { it.atNanos < at } ?: ReplayTimeBound(at, article.articleId)),
+            timing = empty?.let { ReplayFaintTiming.ZeroHp(it) }
+                ?: simultaneousCry?.let { ReplayFaintTiming.Cry(it) }
+                ?: ReplayFaintTiming.Window(null, replacementBound(faint.side, replacement)?.takeIf { it.atNanos < at }
+                    ?: ReplayTimeBound(at, article.articleId)),
         )
     }.distinctBy { it.side to it.appearanceAtNanos }.let(::bounded)
 

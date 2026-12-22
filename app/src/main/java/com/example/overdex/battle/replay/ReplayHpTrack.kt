@@ -510,10 +510,14 @@ internal class ReplayHpTrack(
         pendingRestorationArticles, side, pendingIncomingCycles, evidence, sameAppearance, sameAttackerAppearance,
     )
 
-    private val pendingTrails = ReplayPendingHpRestoration.trails(
-        pendingRestorationArticles, side, pendingIncomingCycles, evidence, sameAppearance, pendingTrailReviews,
-        pendingTrailReviewToSource, pendingTrailRecipientMatches,
-    )
+    // The post-charge step requires a measured orange span at the later
+    // receipt. Moving the hit earlier must not clear it before that frame.
+    private val pendingTrails = incoming.filter { ReplayPostChargeHit.BASIS in it.witness.evidenceKinds }
+        .associate { it.impactAtNanos to ReplayPendingHpTrail(it.witness.observedAtNanos, null) } +
+        ReplayPendingHpRestoration.trails(
+            pendingRestorationArticles, side, pendingIncomingCycles, evidence, sameAppearance, pendingTrailReviews,
+            pendingTrailReviewToSource, pendingTrailRecipientMatches,
+        )
 
     private val samples = buildList {
         // Preserve an individually witnessed damage tick. When several supported
@@ -607,7 +611,8 @@ internal class ReplayHpTrack(
             add(Sample(hit.at, hit.live, aligned = true, projectedUntil = hit.until))
         }
         chargedBars.values.forEach { hit ->
-            add(Sample(hit.at, hit.live, before = hit.orangeEnd, projectedUntil = hit.clearBy))
+            add(Sample(hit.at, hit.live, before = hit.orangeEnd,
+                aligned = hit.firstObservedAt != hit.at, projectedUntil = hit.clearBy))
         }
         pendingRestorations.forEach { (at, fraction) -> add(Sample(at, fraction, settledFraction = fraction)) }
     }.groupBy { it.at }.map { (at, samples) ->
@@ -707,7 +712,7 @@ internal class ReplayHpTrack(
             damageTrailFraction = recentDamage?.let { hit ->
                 chargedBar?.orangeEnd ?: liveChargeImpacts.singleOrNull { it.at == hit.at }?.orangeEnd ?: hit.before
             }?.takeIf { it > fraction },
-            lastDamageSourceAtNanos = damage?.takeUnless { it.aligned }?.at,
+            lastDamageSourceAtNanos = chargedBar?.firstObservedAt ?: damage?.takeUnless { it.aligned }?.at,
             borderPulse = pulse != null && cursor - pulse < BORDER_PULSE_NANOS,
             assumedInitialFull = !measured && hpObservations.none {
                 it.monotonicTimeNanos?.let { time -> time in maxOf(current.start, matchStart ?: current.start)..cursor } == true

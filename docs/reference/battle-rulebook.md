@@ -427,6 +427,17 @@ TEAM-12 is the [faint tracker's](../../app/src/main/java/com/example/overdex/bat
 corroboration path, covered by [OpponentFaintTrackerTest](../../app/src/test/java/com/example/overdex/battle/observation/OpponentFaintTrackerTest.kt).
 Its species-ID match is not independent acoustic side/faint classification.
 
+For completed Replay, a single confirmed 3→2 or 2→1 loss with a known
+replacement can use the [second cry onset](../../app/src/main/java/com/example/overdex/battle/replay/ReplayCountDepartureTiming.kt)
+for the faint marker. Require the saved repeat witness to link two distinct
+localized cries of one appearance, with living HP between them. The second
+must score at least 0.59, follow the previous count and precede the loss by
+at most five seconds. A mirror, competing identity, interrupted track, later
+living HP or attack by that Pokémon keeps the existing timing. Preserve the
+count's source time and any earlier verified empty bar or reviewed handoff.
+This timing rule grants no attack credit. Standalone cry timing retains
+its 0.95 threshold and its own time limits.
+
 TEAM-13 is implemented by the aggregate owner-set resolver using the second
 [19:03 recording match](../verification/2026-11-11-moondrop-1903-connection-review.md)
 and [aggregate regressions](../../app/src/test/java/com/example/overdex/battle/inference/TeamLossResolverAggregateTest.kt).
@@ -843,6 +854,8 @@ frame, an exact intermediate damage trace, or an unobserved Fast Move.
 | HP-09a — camera return | After a source-timed charge cue, the ordinary reader misses the pair and a bounded search finds two successive frames with complete, visibly living outlines in normal player/opponent positions and freshly settled HP on at least one side. Geometry is stable and neither appearance changed. | Hand the freshly measured geometry back to the ordinary tracker, preserving the current appearances and source times. Publish only independently settled HP, not a value from the supporting outline. Use that first return as the ordinary Fast Move baseline, not a hit. If there was no viable close-up reference, the separate full-bar pair can still reacquire both sides. | A lone, covered, centered, clipped or empty outline cannot establish this handoff. Do not copy HP across frames, merge partial values, infer a hit from a camera jump, or apply a geometry hint across a switch, faint, resize or reset. |
 | HP-09b — incoming camera pan | During an opponent charge, a centered bar can still belong to the attacker. A recent simultaneous ordinary pair has different HP edges and the centered fill matches the attacker while falling short of the defender even with pending orange included. | Keep those pixels unassigned and continue searching for the recipient. Follow a confirmed defender outline as orange clears. For older saves require independent contradiction from the same appearances, either a separate recipient outline in that phase or the two ordinary bars returning. | Similar HP, a lone percentage, a missing frame or a switch cannot establish a correction. Protect live slivers. Orange alone cannot establish zero or a faint. When a single unblocked charge explains a verified decrease across a gap, Replay may align it to the projected landing once. Keep the measurement at its original time and mark the earlier display as estimated. |
 | HP-09c — charged impact timing in completed Replay | A named, unblocked, nonlethal charge has a verified recipient. The centered whole bar shows live fill plus pending orange reaching the earlier HP edge. A later reading without orange confirms the live edge on the same appearance. | Align projectile contact and the displayed decrease once at the first supported mixed bar. Estimate orange disappearance halfway between the last orange frame and the first corroborating clear frame. Keep the original readings and their times. Mark the intervening display as estimated. | Orange disappearance does not date settlement or imply another hit. Leave existing timing alone for a contradictory bar, a competing hit, a handoff, a block or a finishing move. Preserve a single live column. |
+| HP-09d — estimating a missing incoming impact | HP-09c lacks a measured mixed profile for a named, unblocked, nonlethal hit. The same player appearance has two settled whole bars with matching numeric readings. Between them, a complete centered impact crop and a second independent strip show the same live edge and a shrinking orange band. | Estimate contact at the previous live edge and clearance at zero orange using the measured shrink rate. Bound each extrapolation by one sample interval and keep both within release and the settled return. Mark timing as estimated and preserve both crop times. Use the later measured HP once. | A clipped second strip can refine timing only. Never derive an owner, faint, zero HP, or another attack from it. Discard the estimate on a handoff, interruption, competing hit, reversal, duplicated image, or inconsistent geometry. |
+| HP-09e — pending impact before a known player faint | A named, unblocked incoming charge with no shields remaining has two centered, whole player profiles tied to the status crop. Coherent orange with zero live columns matches the player's earlier HP edge and differs from the opponent's in the same ordinary frame. The next profile and simultaneous numeric reading show empty, and that frame independently anchors the existing faint. | Show projectile contact and pending damage together at the orange frame. Keep that HP display provisional through the gap. Clear orange by the confirmed empty frame without starting a second decrease. The December 21 Pixel draw exercises this in `RecordedSurfTimingTest`. | Orange cannot create or move the faint, settle damage, or award credit. A surviving column, competing edge, interruption, changed appearance, or missing empty proof prevents this timing refinement. The exact instant orange disappeared between frames remains unknown. |
 | HP-10 — completed Replay | Independent verified red-to-empty proof and a later resolved count loss identify the same side, species and appearance. | Present one fall at the earlier verified HP time with both evidence chains. Keep the count's existing presentation time separate. | Another visit by the same species, ambiguous proof, or another actor/side cannot backdate the fall. Earlier HP proof creates neither an extra count decrease nor a finishing move. Covered by original Sealeo and controlled ownership/resource tests. |
 | HP-19 · source-reviewed nonlethal Fast Move | A qualified sided Fast Move receipt has a corresponding archived whole bar and a calibrated sequence of complete source outlines from the preceding living fill through the first cleared damage trail. The same active pair, later archived loss and source-visible surviving fill agree. | Draw the living fill, narrowing orange trail, and observed outline at their own source times. The later archive reading does not start the same trail or inferred border pulse again. Preserve the original HP receipt and move clocks. | Fire, lingering effectiveness text, an opposite-side border pulse, or a partial bar cannot supply the recipient's HP animation. A switch, conflicting hit or faint closes the candidate. This display supplies no extra move, damage evidence, or KO credit. |
 | HP-20 · previous appearance's HP recheck in Replay | A check cites a single whole-bar profile stamped to the previous Pokémon, and a sided exact native send-in independently identifies a different current appearance before the profile's capture. | Keep the newer Pokémon on screen. Exclude the outdated profile and any unclassified same-frame fraction from that same outline when projecting HP and deciding whether identity needs to be checked again. | Keep the original profile and recheck in the archive. A missing stamp, competing identity, current-appearance reading, or independently qualified reading still uses the usual rules. |
@@ -1219,6 +1232,25 @@ change, a contradictory bar, a connection interruption, charge, shield or
 combat boundary. A living sliver stays positive. Orange alone supplies no
 settled step. These estimates cannot create a faint or a finishing attack.
 
+For ordinary hits captured close together, use the latest common beat that
+fits between each last higher bar and first supported lower bar. Keep the
+opening turn intact. After a charge, only the visible part of the first
+windup may be available. A missing release banner can leave the return open.
+Two clear bars followed by simultaneous losses on both sides with matching
+pending columns can establish that ordinary play has resumed. When three
+such paired ticks were combined, align them only if the intervening readings
+on both sides permit each beat. An unnamed move needs independent border
+cadence and stays unnamed.
+
+Two compressed losses without tick reports need a repeated high level,
+two distinct positive lower levels with matching pending columns, and a
+known move duration from the same appearance. A lone border pulse over a
+one-column fluctuation can share the subsequent supported hit if no separate
+tick exists. Keep the original readings and their capture times. This
+reconstruction alone supplies no new energy value or KO credit.
+See the [bar controls](../../app/src/test/java/com/example/overdex/battle/replay/ReplayOrdinaryBarsTest.kt)
+and [recorded exchanges](../../app/src/test/java/com/example/overdex/battle/replay/RecordedOrdinaryImpactTest.kt).
+
 **MOVE-04b — Energy balance in completed Replay.** Use the matching archived
 energy gain for each admitted Fast Move. When that derivation is missing, a
 confirmed move identity or a matching saved team move can supply the reference
@@ -1583,6 +1615,7 @@ cover delayed and in-flight delivery. See [verification and acceptance limits](.
 | CHARGE-01 | A dedicated accepted stream preserves the shield-choice prompt. | Start the opponent’s Replay wind-up at the first shield prompt. Show “Opponent charging…” and ease the rise until a matching announcement within ten seconds. In Team Leader and Rocket practice, a shield decision can close the wait early. Use the observed prompt-to-announcement interval even when it is well under 9.5 seconds. If the announcement is unavailable, the prompt-only cue expires after an estimated 9.5 seconds or an earlier interruption. | The prompt does not prove shield expenditure, name a move, debit that move's energy or invent a completed strike. Generic shield text from an unrelated crop is insufficient. |
 | CHARGE-01a — completed Replay, November 22 paired match | A later badge confirms the same continuous appearance during a charged move. | Keep the earlier preparation within that appearance. A switch or unresolved handoff bounds the estimate. | A repeated name cannot date the start of the charge. |
 | CHARGE-01b — completed Replay, November 22 Pixel | A retained native frame near a recorded block contains the shield-choice prompt while the attacker is unidentified. | Show opponent preparation at the prompt’s capture time. Independently check the attacker at release. | The prompt alone establishes neither the attacker’s name nor shield use. |
+| CHARGE-01c — incoming warning before depleted shields | A completed opponent charge has an earlier accepted incoming warning and a later depleted-shields status in the same uninterrupted exchange. | Start preparation at the warning. Show “No Protect Shields remaining!” on its own source clock. The immediately preceding blank OCR crop within one second may time the warning if both words match the native letter edges at their original positions. With HP-09e, a linked used-move banner missing its final letter can time the throw if the exact same actor and full move follow within one second. | A real shield choice retains CHARGE-01 timing. Status alone cannot establish an earlier warning, a block or a shield expense. A clipped banner cannot establish move identity. The Pixel 12:55 regression covers Surf. Other display scales remain unverified. |
 | CHARGE-07 — presentation parked; use fixed view during parity testing | Replay has a supported player QTE or opponent shield-choice/incoming preparation, followed by a completed charge. | Ease into the larger player / smaller opponent framing, hold through the presentation impact, then ease back over 750 ms. Framing is separate from the attack action so its return does not add an attack. | An uncompleted preparation has only its existing bounded expiry, not an invented impact. New preparation, replacement, restart and Match boundaries stop stale framing. Decision timer and disappearing controls are supporting cues, not proof of a named move, damage or shield expenditure. |
 | CHARGE-02 | A dedicated announcement/QTE reader accepts a qualifying phase cue from an already-preserved crop for the current Match, with valid source clocks and provenance. | It may prepare the bounded receiving-side HP watch immediately, before raw/accepted/typed publication completes, carrying the original crop reference and capture time. Continue the unchanged canonical evidence chain. | Scheduling is not an attack, impact, damage or faint. Recognition/receipt time cannot replace the source time, unknown text cannot supply a cue, and a stopped reader or ended Match cannot be reopened. |
 | CHARGE-02a | The charged-impact capture has an eligible source frame. | Preserve the calibrated announcement strip from that same frame on the charged-impact capture cadence. Keep both crop records and their original source clocks even when OCR reads the announcement late. | A preserved crop supplies pixels for recognition. It does not establish a move, damage, or a faint on its own. |
@@ -1716,6 +1749,7 @@ behavior or archived observations. Continue using
 | --- | --- | --- |
 | A late accepted Fast Move use corroborates the same beat by capture time and appearance. | Show one witnessed use with its sources. An estimated animation or landing time is a separate label, not an inferred occurrence. | A confirmed equipped move or repeating rhythm alone does not prove every intervening attack. |
 | Settled source HP profiles isolate one reception where Replay previously forecast beats. | Show **Hit observed**, with the supporting HP Articles. Keep a name carried over from rhythm labeled inferred. | Do not invent independent move identification, extra Fast Move energy, or KO credit from rhythm. |
+| Get Ready hides the opponent bar before the normal settling check for a predicted player attack. | Omit the predicted animation if the same move dealt measurable damage in this exchange, yet the bar stays level through a clean post-impact outline and a later reading beyond ordinary timing jitter, both before Get Ready. | Keep recorded attacks. Pending damage, a changed bar, or a missing follow-up prevents this shorter check from ruling out a prediction. |
 | An identified Fast Move provides gain or a charged move spends its own cost. | Keep one balance per fighter, capped at 100; discard any gain above the cap. On each charge control, show the number of whole uses that balance can afford, with a darker partial layer toward another attainable use. | The controls share the balance; their ready counts do not add together. An uncertain balance shows a range and draws only its supported minimum. |
 
 ### Native player Charge Move controls: fill height versus stored energy
@@ -2738,6 +2772,26 @@ cannot split the damage. A separately supported set of two or three hits may
 divide a single aggregate loss between trustworthy endpoints in the ordinary
 HP path. Neither projection awards energy or finishing-hit credit.
 
+**One Fast Move after a charged hit.** When the camera returns after an
+unshielded, nonlethal charge, compare the complete charged-impact bar with
+the next complete ordinary bar for the same living recipient. Require a gap
+shorter than one Fast Move, no switch or stat change, and an earlier
+independently measured hit from the same attacker against that recipient.
+The new live loss must be at least four columns and agree within one column
+with both the earlier hit and the new pending span. A subsequent HP reading
+must support the loss. Keep pending damage visible through the frame that
+shows it, even when the estimated impact precedes that frame by more than
+the ordinary animation duration. A reversal, competing receipt or ambiguous timing
+leaves the original HP readings in place.
+
+Two independent accepted sound matches must already establish the Fast Move
+for that attacker. A single compatible comparison to that same reference
+can then estimate the time of the measured loss. Apply the existing display
+floor and keep the original recognition verdict. Preserve the source times,
+show the step once as estimated, and grant no additional use count, energy
+or KO credit. The Pixel 12:55 control is Sableye against Corviknight just
+after Power Gem.
+
 **Replay Protect Shield at impact (December 3 Moondrop fixtures).** A
 recognizable perforated Protect Shield panel, scoped to one completed charged
 exchange with stable participants, can animate on the recipient even if the
@@ -2784,6 +2838,26 @@ cluster among attacks or attribute finishing credit. In the Dec. 5 8:03 a.m.
 archive, this retires Phantump's roughly 4% bar at the first confirmed Lileep
 field bar (GO+23.513), before the recorded drops at 23.773 and 24.599. The later
 count still supplies its own loss evidence, not a new exact faint time.
+
+**HP-HANDOFF-03 — return of the last player Pokémon.** When the completed
+match links a native two-to-one count loss to the outgoing player's empty
+bar, look between that bar and the count for a unique entrance cry. Require
+a unique team member and a later exact player badge that cites both its own
+native crop and the live field bar captured with the count. A mirror, missing
+link, interruption or competing identity leaves the handoff open. Show the
+outgoing fall at the empty bar, the return at the supported cry, and the
+ball change at its own capture. Keep all three source times.
+
+During this exchange a charged move can interrupt pending damage. Restore
+the opponent's pre-charge HP at the first returning bar only when repeated
+pending profiles extend back to that level and multiple returning profiles
+agree with it. Require the same opponent, the linked player loss and no
+competing hit. Keep a later uncredited player dip visible until independent
+whole bars after the player's charge confirm the last settled level. Neither
+restoration creates a hit. In the Dec. 21 Pixel draw, Surf leaves Lanturn
+at about 41% on return. Annihilape and Lanturn then each perform two
+recorded Fast Moves. See `RecordedSurfReturnTest`, `ReplayPlayerReturnTest`
+and `ReplayPendingHpRestorationTest`.
 
 **Completed Replay, independently reviewed recording.** A matching recording can
 supply a source-timed appearance, a cropped charge name, an observed shield

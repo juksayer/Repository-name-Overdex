@@ -24,7 +24,8 @@ internal object ReplayFastMoveHpTiming {
 
     private data class Read(val row: ArchivedRealityArticle, val bar: ArchivedActiveHpBarMeasured) {
         val at get() = requireNotNull(row.monotonicTimeNanos)
-        fun near(value: Float) = abs(bar.filledFraction - value) <= EPS
+        // Never let the tolerance classify both edges of a small loss as the same plateau.
+        fun near(value: Float, loss: Float = 1f) = abs(bar.filledFraction - value) <= minOf(EPS, loss * .45f)
     }
 
     private data class Hit(val cycle: ReplayFastMoveCycle, val damage: ReplayFastMoveDamage, val period: Long) {
@@ -39,6 +40,7 @@ internal object ReplayFastMoveHpTiming {
         pool: (String, Long) -> List<Move>,
         uninterrupted: (String, Long, Long) -> Boolean,
         fixed: (ReplayFastMoveCycle) -> Boolean,
+        recordedOpening: Long? = null,
     ): List<ReplayFastMoveCycle> {
         if (cycles.isEmpty()) return cycles
         val ticks = articles.filter { it.payload is ArchivedActiveHpBarDamageTickMeasured &&
@@ -58,15 +60,25 @@ internal object ReplayFastMoveHpTiming {
             val ordered = sameSide.sortedBy { it.impactAtNanos }
             fun linked(c: ReplayFastMoveCycle): Hit? {
                 val w = c.witness
-                if (c.hpDisplayStep != null || fixed(c) || !w.archivedUseWithDamage) return null
+                if (c.hpDisplayStep != null || fixed(c)) return null
                 val period = w.durationNanos ?: commonDuration(pool(side, w.observedAtNanos)) ?: return null
                 if (period !in TURN..10 * TURN || period % TURN != 0L) return null
-                val damage = w.articleIds.mapNotNull { id ->
+                val recorded = w.articleIds.mapNotNull { id ->
                     val row = ticks[id] ?: return@mapNotNull null
                     val tick = row.payload as ArchivedActiveHpBarDamageTickMeasured
                     if (tick.damagedSide != recipient) return@mapNotNull null
                     ReplayFastMoveDamage(row.monotonicTimeNanos!!, tick.beforeFraction, tick.afterFraction)
-                }.distinct().singleOrNull() ?: return null
+                }.distinct()
+                // A second pass over the native bar can corroborate a hit without a
+                // fused use article. Require the actual cited edge on this recipient.
+                val damage = if (w.archivedUseWithDamage) recorded.singleOrNull() else {
+                    if ("REPLAY_CORROBORATED_HP_STEP" !in w.evidenceKinds) return null
+                    val step = w.damageTicks.distinct().singleOrNull() ?: return null
+                    if (recorded.any { it != step } || bars.none {
+                            it.at == step.observedAtNanos && it.row.articleId in w.articleIds && it.near(step.after)
+                        }) return null
+                    step
+                } ?: return null
                 if (damage.before !in 0f..1f || damage.after !in 0f..1f || damage.after <= 0 ||
                     damage.before - damage.after < .006f || damage.observedAtNanos !in w.windowStartNanos until w.windowEndNanos ||
                     abs(damage.observedAtNanos - c.impactAtNanos) > period) return null
@@ -87,17 +99,24 @@ internal object ReplayFastMoveHpTiming {
                         val prior = run.last()
                         if (next.period != period || next.cycle.witness.moveName != first.cycle.witness.moveName ||
                             next.cycle.witness.windowStartNanos != first.cycle.witness.windowStartNanos ||
+                            next.cycle.witness.windowEndNanos != first.cycle.witness.windowEndNanos ||
                             abs(next.damage.before - prior.damage.after) > EPS ||
-                            next.at <= prior.at || next.at - beat !in -tolerance..period ||
+                            next.at <= prior.at || next.at - beat !in -(period / 2)..period ||
                             !uninterrupted(side, prior.at, maxOf(next.at, beat))) break
                         // A settled tick can be late. Find the first matching lower bar, and
                         // reject a beat contradicted by a surviving higher bar or earlier loss.
                         val between = bars.filter { it.at > prior.at && it.at <= maxOf(next.at, beat) }
-                        val edge = between.firstOrNull { it.near(next.damage.after) } ?: break
-                        if (abs(edge.at - beat) > tolerance || between.any {
+                        val edge = between.firstOrNull { it.near(next.damage.after, next.loss) } ?: break
+                        // The first capture can itself be late. A full cadence can
+                        // still fit between the last higher and first lower frames.
+                        // align() checks the shared phase against every surviving bar.
+                        val lateFirst = edge.at < beat - tolerance && edge.at == next.at &&
+                            abs(prior.loss - next.loss) <= EPS && prior.loss > 2 * EPS &&
+                            between.any { it.at < edge.at && it.near(next.damage.before, next.loss) }
+                        if ((!lateFirst && abs(edge.at - beat) > tolerance) || between.any {
                                 !replayHpBaselineContinues(edge.bar, it.bar) ||
-                                    (it.at >= beat && it.near(next.damage.before)) ||
-                                    (!it.near(next.damage.before) && !it.near(next.damage.after))
+                                    (it.at >= beat && it.near(next.damage.before, next.loss)) ||
+                                    (!it.near(next.damage.before, next.loss) && !it.near(next.damage.after, next.loss))
                             }) break
                         run.add(next)
                     }
@@ -106,7 +125,7 @@ internal object ReplayFastMoveHpTiming {
                     val singleLateTick = first.cycle.witness.durationNanos == null &&
                         first.at != first.cycle.impactAtNanos
                     val fitted = if (run.size < 2 && !singleLateTick) null
-                        else align(run, bars, go, previous, following, uninterrupted)
+                        else align(run, bars, go, recordedOpening, previous, following, uninterrupted)
                     addAll(fitted ?: run.map { it.cycle })
                     i += run.size
                 }
@@ -115,7 +134,7 @@ internal object ReplayFastMoveHpTiming {
     }
 
     private fun align(
-        run: List<Hit>, bars: List<Read>, go: Long?, previous: Long?, following: Long?,
+        run: List<Hit>, bars: List<Read>, go: Long?, opening: Long?, previous: Long?, following: Long?,
         uninterrupted: (String, Long, Long) -> Boolean,
     ): List<ReplayFastMoveCycle>? {
         val first = run.first()
@@ -125,11 +144,14 @@ internal object ReplayFastMoveHpTiming {
         // phase that puts no hit after its own linked loss. A late confirmation
         // cannot pull the entire series back past a still-higher bar.
         val phase = run.indices.minOf { run[it].at - it * period }
+        // A recovered edge cannot shorten the very first turn after a
+        // witnessed countdown. Keep the scheduled opening cadence intact.
+        if (!w.archivedUseWithDamage && opening != null && phase < opening + period) return null
         val end = run.last().at
         if (phase < w.windowStartNanos || run.indices.any { i ->
                 val hit = run[i]
                 val beat = phase + i * period
-                bars.any { it.at in beat until hit.at && it.near(hit.damage.before) }
+                bars.any { it.at in beat until hit.at && it.near(hit.damage.before, hit.loss) }
             }) return null
         if (end >= w.windowEndNanos || (following != null && end >= following)) return null
         val full = maxOf(phase - period, w.windowStartNanos, previous ?: Long.MIN_VALUE)
@@ -140,14 +162,14 @@ internal object ReplayFastMoveHpTiming {
             if (clipped >= phase || !uninterrupted(w.side, clipped, end)) return null
             clipped
         }
-        val baseline = bars.lastOrNull { it.at < first.at && it.near(first.damage.before) &&
+        val baseline = bars.lastOrNull { it.at < first.at && it.near(first.damage.before, first.loss) &&
             it.at >= maxOf(w.windowStartNanos, first.at - period * 2) } ?: return null
         val local = bars.filter { it.at in baseline.at..end }
         if (local.any { it.bar.filledFraction !in 0f..1f || !replayHpBaselineContinues(baseline.bar, it.bar) } ||
-            run.any { hit -> local.none { it.at == hit.at && it.near(hit.damage.after) } }) return null
-        val prefix = local.filter { it.at < first.at && !it.near(first.damage.after) }
-        val middle = prefix.filterNot { it.near(first.damage.before) }
-        val support = run.flatMap { it.cycle.witness.articleIds }.toSet()
+            run.any { hit -> local.none { it.at == hit.at && it.near(hit.damage.after, hit.loss) } }) return null
+        val prefix = local.filter { it.at < first.at && !it.near(first.damage.after, first.loss) }
+        val middle = prefix.filterNot { it.near(first.damage.before, first.loss) }
+        val support = run.flatMap { it.cycle.witness.articleIds }.toSet() + local.map { it.row.articleId }
         val lead = mutableListOf<ReplayFastMoveCycle>()
         // Only split an aggregate with a real intermediate reading, two independent
         // subsequent losses of the same size and repeated supporting endpoints.
@@ -162,7 +184,7 @@ internal object ReplayFastMoveHpTiming {
                 run.size < 3 || run.drop(1).take(2).any { abs(it.loss - step) > EPS } ||
                 extraStart < w.windowStartNanos || (previous != null && extraStart < previous) ||
                 mid.at < extraBeat || baseline.at > extraBeat || middle.any { !it.near(level) } ||
-                local.none { it.at in (first.at + 90_000_000L) until run[1].at && it.near(first.damage.after) } ||
+                local.none { it.at in (first.at + 90_000_000L) until run[1].at && it.near(first.damage.after, first.loss) } ||
                 !uninterrupted(w.side, extraStart, end)) return null
             val early = bars.filter { it.at in extraStart..baseline.at }
             if (early.none { it.at <= baseline.at - 90_000_000L } ||
@@ -194,13 +216,15 @@ internal object ReplayFastMoveHpTiming {
             }
             lead += inferred(mid, extraStart, extraBeat, high, level, INTERMEDIATE)
         }
-        val from = minOf(phase, local.firstOrNull { it.near(first.damage.after) }?.at ?: first.at)
+        val from = minOf(phase, local.firstOrNull { it.near(first.damage.after, first.loss) }?.at ?: first.at)
         return lead + run.mapIndexed { index, hit ->
             val at = phase + index * period
             val before = if (index == 0) lead.lastOrNull()?.hpDisplayStep?.after ?: first.damage.before
                 else run[index - 1].damage.after
             hit.cycle.copy(witness = hit.cycle.witness.copy(durationNanos = period),
                 startedAtNanos = if (index == 0) start else at - period, impactAtNanos = at, timingAdjusted = true,
+                cadenceSourceArticleIds = if (hit.cycle.cadenceSourceArticleIds.isEmpty()) support
+                    else hit.cycle.cadenceSourceArticleIds + support,
                 hpDisplayStep = ReplayCompressedHpSteps.DisplayStep(before, hit.damage.after, from..end))
         }
     }

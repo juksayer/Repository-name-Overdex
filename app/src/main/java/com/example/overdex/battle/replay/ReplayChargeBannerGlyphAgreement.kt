@@ -64,6 +64,50 @@ internal object ReplayChargeBannerGlyphAgreement {
         return checked.count { it == true } >= (bands + 1) / 2 && checked.last() == true && false !in checked
     }
 
+    /** The warning fades in over a changing scene. Select strong letter edges from
+     * the clean reference only, and require both words to agree at fixed positions. */
+    internal fun matchesWarning(
+        width: Int, height: Int, reference: IntArray, candidate: IntArray, words: List<OcrBox>,
+    ): Boolean {
+        if (width !in 20..2048 || height !in 20..256 || reference.size != width * height ||
+            candidate.size != reference.size || words.size != 2 || words[0].right > words[1].left ||
+            words.any { !(it.left >= STEP && it.top >= STEP && it.right <= width - STEP &&
+                it.bottom <= height - STEP && it.width >= 12 && it.height >= 12) }) return false
+        val original = reference.neutralChannel()
+        val observed = candidate.neutralChannel()
+        return words.all { box ->
+            val xs = floor(box.left).toInt() until ceil(box.right).toInt()
+            val ys = floor(box.top).toInt() until ceil(box.bottom).toInt()
+            val area = xs.count() * ys.count()
+            var originalEnergy = 0.0
+            var observedEnergy = 0.0
+            for (y in ys) for (x in xs) {
+                val i = y * width + x
+                val a = original.stroke(i, width).toDouble()
+                val b = observed.stroke(i, width).toDouble()
+                originalEnergy += a * a
+                observedEnergy += b * b
+            }
+            if (minOf(originalEnergy, observedEnergy) < area * 16.0 * 16.0) return@all false
+            val meanSquare = originalEnergy / area
+            var strokes = 0
+            var left = 0.0
+            var right = 0.0
+            var dot = 0.0
+            for (y in ys) for (x in xs) {
+                val i = y * width + x
+                val a = original.stroke(i, width).toDouble()
+                if (a * a <= meanSquare) continue
+                val b = observed.stroke(i, width).toDouble()
+                strokes++
+                left += a * a
+                right += b * b
+                dot += a * b
+            }
+            strokes >= 12 && right > 0.0 && dot >= .80 * sqrt(left * right)
+        }
+    }
+
     private fun IntArray.neutralChannel() = IntArray(size) { i ->
         val rgb = this[i]
         minOf(rgb shr 16 and 255, rgb shr 8 and 255, rgb and 255)

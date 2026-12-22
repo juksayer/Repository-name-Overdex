@@ -2,6 +2,7 @@ package com.example.overdex.battle.replay
 
 import com.example.overdex.battle.archive.ArchivedActiveHpBarMeasured
 import com.example.overdex.battle.archive.ArchivedCompleteHpBarObserved
+import com.example.overdex.battle.archive.ArchivedGetReadyWitnessed
 import com.example.overdex.battle.archive.ArchivedRealityArticle
 import com.example.overdex.battle.archive.ArchivedStatChangeObserved
 import com.example.overdex.battle.observation.ChargedImpactHpSource
@@ -31,6 +32,7 @@ internal class ReplayRhythmHp(
     private val uncertainFrames = mutableMapOf<String, java.util.TreeSet<Long>>()
     private val damageTrails = mutableMapOf<String, java.util.TreeSet<Long>>()
     private val statChanges = java.util.TreeSet<Long>()
+    private val playerCharges = mutableSetOf<Long>()
     private val measuredUses = supported.filter { it.witness.damageTicks.isNotEmpty() }
         .groupBy { it.witness.side to it.witness.moveName }
 
@@ -61,6 +63,7 @@ internal class ReplayRhythmHp(
                     if (hp.damageColumns > 0) damageTrails.getOrPut(hp.side) { java.util.TreeSet() }.add(time)
                 }
                 is ArchivedStatChangeObserved -> statChanges.add(time)
+                ArchivedGetReadyWitnessed -> playerCharges.add(time)
                 else -> Unit
             }
         }
@@ -81,7 +84,14 @@ internal class ReplayRhythmHp(
         }
     }
 
-    fun contradicts(anchor: ReplayFastMoveCycle, landingAtNanos: Long, windowStartNanos: Long, windowEndNanos: Long): Boolean {
+    fun contradicts(anchor: ReplayFastMoveCycle, landingAtNanos: Long, windowStartNanos: Long, windowEndNanos: Long) =
+        unchanged(anchor, landingAtNanos, windowStartNanos, windowEndNanos, projected = false)
+
+    fun contradictsProjection(anchor: ReplayFastMoveCycle, landingAtNanos: Long, windowStartNanos: Long, windowEndNanos: Long) =
+        unchanged(anchor, landingAtNanos, windowStartNanos, windowEndNanos, projected = true)
+
+    private fun unchanged(anchor: ReplayFastMoveCycle, landingAtNanos: Long, windowStartNanos: Long,
+                          windowEndNanos: Long, projected: Boolean): Boolean {
         val move = anchor.witness
         val duration = move.durationNanos ?: return false
         val bars = samples[if (move.side == "PLAYER") "OPPONENT" else "PLAYER"] ?: return false
@@ -90,7 +100,22 @@ internal class ReplayRhythmHp(
         val beforeAt = landingAtNanos - tolerance
         val afterAt = landingAtNanos + tolerance + 350_000_000L
         val before = bars.floorEntry(beforeAt) ?: return false
-        val after = bars.ceilingEntry(afterAt) ?: return false
+        val after = bars.ceilingEntry(afterAt)?.takeIf { it.key < windowEndNanos } ?: run {
+            // Get Ready can hide the bar before the next settled sample. Only a decorative
+            // beat can be vetoed by a clean post-impact outline and a separate later read
+            // beyond the jitter allowance. Never borrow the first frame after the charge.
+            if (!projected || move.side != "PLAYER" || windowEndNanos !in playerCharges) return false
+            val last = bars.lowerEntry(windowEndNanos) ?: return false
+            if (last.key < landingAtNanos + tolerance || windowEndNanos - last.key > 350_000_000L) return false
+            val outline = profiles["OPPONENT"]?.lowerEntry(windowEndNanos) ?: return false
+            val p = outline.value
+            if (outline.key <= landingAtNanos || outline.key >= last.key || outline.key !in bars ||
+                unusableProfiles[p.side]?.contains(outline.key) == true ||
+                !ReplaySliverExchange.whole(p) || !ReplaySliverExchange.inBattlePosition(p) ||
+                p.backgroundMaskedColumns != 0 || p.unmaskedUncertainColumns !in 0..4 ||
+                p.damageColumns != 0 || p.liveColumns <= 0) return false
+            last
+        }
         // A pair of actual samples can bracket one missed beat even on slower archived
         // captures. Use at most the ordinary damage reader's 1.25 s continuity interval.
         val bracketGap = (duration / 2).coerceIn(ReplayHpEvidence.FRESH_HP_NANOS, 1_250_000_000L)

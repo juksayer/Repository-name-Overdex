@@ -32,6 +32,7 @@ internal object ReplayFastMoveRhythm {
         contradicted: (anchor: ReplayFastMoveCycle, landing: Long, windowStart: Long, windowEnd: Long) -> Boolean,
         fixedImpact: (ReplayFastMoveCycle) -> Boolean = { false },
         oneReception: (ReplayFastMoveCycle, Long, Long, Long, Long) -> ReplayRhythmReception? = { _, _, _, _, _ -> null },
+        contradictedProjection: (ReplayFastMoveCycle, Long, Long, Long) -> Boolean = contradicted,
     ): List<ReplayFastMoveCycle> {
         if (endNanos <= startNanos || endNanos == Long.MAX_VALUE) return supported
         val resets = (resetAtNanos.filter { it in startNanos until endNanos } + startNanos + endNanos).distinct().sorted()
@@ -102,7 +103,7 @@ internal object ReplayFastMoveRhythm {
                                 cadenceSourceArticleIds = anchor.witness.articleIds)
                             break@interval
                         }
-                        if (contradicted(anchor, landing, from, until)) break@interval
+                        if (contradictedProjection(anchor, landing, from, until)) break@interval
                         val presentation = witness.copy(
                             windowStartNanos = from, windowEndNanos = until,
                             evidenceKinds = setOf(INFERRED), articleIds = emptySet(), sourceTimesNanos = emptySet(),

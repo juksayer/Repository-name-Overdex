@@ -11,11 +11,18 @@ internal fun isReplayAttackIncomingCue(article: ArchivedRealityArticle): Boolean
         isReplayShieldPromptCue(article)
 
 /** The explicit shield prompt also proves opponent preparation when its earlier warning was missed. */
-internal fun isReplayShieldPromptCue(article: ArchivedRealityArticle): Boolean {
-    if (article.sourceId !in ANNOUNCEMENT_PHASE_TEXT_SOURCES && article.sourceId != "MATCH_OUTCOME_TEXT_WITNESS") return false
-    val text = (article.payload as? ArchivedRawText)?.value ?: return false
-    return announcementContainsPhrase(text, "USEAPROTECTSHIELD") ||
-        announcementContainsPhrase(text, "NOPROTECTSHIELDSREMAINING")
+internal fun isReplayShieldPromptCue(article: ArchivedRealityArticle): Boolean =
+    shieldText(article)?.let { announcementContainsPhrase(it, "USEAPROTECTSHIELD") ||
+        announcementContainsPhrase(it, "NOPROTECTSHIELDSREMAINING") } == true
+
+/** A resource status can corroborate a charge but is not an offer to use a shield. */
+internal fun isReplayNoShieldsCue(article: ArchivedRealityArticle): Boolean =
+    shieldText(article)?.let { announcementContainsPhrase(it, "NOPROTECTSHIELDSREMAINING") &&
+        !announcementContainsPhrase(it, "USEAPROTECTSHIELD") } == true
+
+private fun shieldText(article: ArchivedRealityArticle): String? {
+    if (article.sourceId !in ANNOUNCEMENT_PHASE_TEXT_SOURCES && article.sourceId != "MATCH_OUTCOME_TEXT_WITNESS") return null
+    return (article.payload as? ArchivedRawText)?.value
 }
 
 internal fun isReplayGetReadyCue(article: ArchivedRealityArticle): Boolean =

@@ -45,6 +45,28 @@ class ReplayChargeFocusBoundaryTest {
         }
     }
 
+    @Test fun `a later depleted status cannot replace an earlier incoming warning or consume a shield`() {
+        val warning = at("warning", 2, ArchivedAttackIncoming).copy(recordedAt = 99_000)
+        val status = at("status", 4, ArchivedRawText("No Protect Shields remaining!"))
+            .copy(sourceId = "MATCH_OUTCOME_TEXT_WITNESS")
+        val named = at("named", 9, spend("OPPONENT"))
+        val model = MatchReplayModel(archive(named, status, warning))
+        assertTrue(model.sceneAt(2 * SECOND - 1).chargedMoveActions.isEmpty())
+        assertEquals(2 * SECOND, model.sceneAt(2 * SECOND).chargeFocus?.startedAtNanos)
+        val early = model.sceneAt(4 * SECOND - 1)
+        assertEquals("Attack incoming!", early.announcement)
+        assertFalse("SHIELD_PROMPT" in early.chargedMoveActions.single().evidenceKinds)
+        val later = model.sceneAt(4 * SECOND)
+        assertEquals("No Protect Shields remaining!", later.announcement)
+        assertEquals(2 * SECOND, later.chargedMoveActions.single().elapsedNanos)
+        assertEquals("Sneasel used Example Charge!", model.sceneAt(9 * SECOND).announcement)
+        assertFalse(model.sceneAt(9 * SECOND).chargedMoveActions.single().hitsProtectShield)
+        assertEquals(early, model.sceneAt(4 * SECOND - 1))
+        val alone = MatchReplayModel(archive(named, status))
+        assertTrue(alone.sceneAt(4 * SECOND - 1).chargedMoveActions.isEmpty())
+        assertEquals("No Protect Shields remaining!", alone.sceneAt(4 * SECOND).announcement)
+    }
+
     @Test fun `the shield prompt anchors the opponent rise until the recorded announcement`() {
         val prompt = at("prompt", 3, ArchivedRawText("Use a Protect Shield?"))
             .copy(sourceId = "ANNOUNCEMENT_WITNESS", recordedAt = 20_000)

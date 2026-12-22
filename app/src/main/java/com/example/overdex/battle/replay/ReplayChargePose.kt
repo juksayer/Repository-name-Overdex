@@ -46,7 +46,7 @@ data class ReplayChargePose(
             val gradeProgress = action.qteLevelProgress.coerceIn(0f, 1f)
             val gradeGrowth = if (action.qteLevel > 0) action.qteLevel.coerceAtMost(3) - 1f +
                 gradeProgress * gradeProgress * (3f - 2f * gradeProgress) else 0f
-            val shieldWindUp = !player && "SHIELD_PROMPT" in action.evidenceKinds
+            val shieldWindUp = !player && ("SHIELD_PROMPT" in action.evidenceKinds || "INCOMING_WARNING" in action.evidenceKinds)
             if (action.phase == ReplayChargePhase.CHARGING) return ReplayChargePose(
                 -amplitude * when {
                     shieldWindUp -> smooth(progress)

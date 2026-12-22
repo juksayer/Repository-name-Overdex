@@ -41,6 +41,9 @@ data class ReplayRetainedSliverEvidence(
     val impactLights: List<ReplayImpactLight> = emptyList(),
     val lastBallReadings: List<ReplayLastBallReading> = emptyList(),
     val visualDepartures: List<ReplayRetainedDepartureReading> = emptyList(),
+    val chargeBars: List<ReplayChargeBarSample> = emptyList(),
+    /** Accepted warning article ID to the immediately preceding matching crop ID. */
+    val earlierWarnings: Map<String, String> = emptyMap(),
 )
 
 /** Recheck bounded, source-timed terminal crops against complete native bar geometry. */
@@ -124,7 +127,14 @@ internal object ReplayRetainedSliverReader {
         val lights = mutableMapOf<String, ReplayImpactLight>()
         val lastBallFrames = ReplayLastBallReview.candidates(rows, end).filterKeys(::inScope)
         val lastBalls = mutableMapOf<String, ReplayLastBallReading>()
-        val targets = (lastBallFrames.keys.toList() + terminal + fields.values.map { it.frame } + impactFrames + visualTargets)
+        val chargeTargets = if (captureWindow == null) ReplayRetainedChargeBars.targets(rows) else emptyMap()
+        val chargeBars = mutableMapOf<String, ReplayChargeBarSample>()
+        val warningPairs = if (captureWindow == null) ReplayIncomingWarning.candidates(rows) else emptyList()
+        val warningCrops = warningPairs.flatMap { it.crops }
+        val warningIds = warningCrops.mapTo(hashSetOf()) { it.articleId }
+        val warningPixels = mutableMapOf<String, IntArray>()
+        val targets = (lastBallFrames.keys.toList() + terminal + fields.values.map { it.frame } + impactFrames +
+            visualTargets + chargeTargets.keys + warningCrops)
             .distinctBy { it.articleId }.groupBy { (it.payload as ArchivedCropCaptured).artifactPath }.mapNotNull { (path, copies) ->
                 copies.singleOrNull()?.let { path to it }
             }.toMap()
@@ -149,6 +159,8 @@ internal object ReplayRetainedSliverReader {
                     visualDepartures.remove(path)
                     lights.remove(path)
                     lastBalls.remove(path)
+                    chargeBars.remove(path)
+                    warningPixels.remove(path)
                     continue
                 }
                 val crop = row.payload as ArchivedCropCaptured
@@ -169,11 +181,16 @@ internal object ReplayRetainedSliverReader {
                     lastBallFrames[row]?.let { calibration ->
                         ReplayLastBallReview.inspect(row, calibration, bitmap::getPixel)?.let { lastBalls[path] = it }
                     }
-                    if (row.articleId in impactIds) {
+                    val chargeBar = chargeTargets[row]
+                    if (chargeBar != null || row.articleId in impactIds || row.articleId in warningIds) {
                         val width = bitmap.width
                         val pixels = IntArray(width * bitmap.height)
                         bitmap.getPixels(pixels, 0, width, 0, 0, width, bitmap.height)
-                        ReplayImpactLight.measure(row.articleId, width, bitmap.height) { x, y -> pixels[y * width + x] }
+                        if (row.articleId in warningIds) warningPixels[path] = pixels
+                        fun pixel(x: Int, y: Int) = pixels[y * width + x]
+                        if (chargeBar != null) ReplayRetainedChargeBars.inspect(row, chargeBar, ::pixel)
+                            ?.let { chargeBars[path] = it }
+                        if (row.articleId in impactIds) ReplayImpactLight.measure(row.articleId, width, bitmap.height, ::pixel)
                             ?.let { lights[path] = it }
                         continue
                     }
@@ -206,7 +223,9 @@ internal object ReplayRetainedSliverReader {
         }
         if (decoded.size != targets.size) onReadFailure()
         decoded.values.forEach(onDecodedCrop)
-        ReplayRetainedSliverEvidence(found.values.toList(), departures.values.toList(), lights.values.toList(), lastBalls.values.toList(), visualDepartures.values.toList())
+        ReplayRetainedSliverEvidence(found.values.toList(), departures.values.toList(), lights.values.toList(), lastBalls.values.toList(),
+            visualDepartures.values.toList(), chargeBars.values.toList(),
+            ReplayIncomingWarning.recognize(warningPairs, warningPixels))
     }
 
     /** The wide capture can locate the settled bar after both combatants move on screen. */

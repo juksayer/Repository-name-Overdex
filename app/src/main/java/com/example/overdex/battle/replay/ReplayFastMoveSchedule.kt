@@ -66,7 +66,7 @@ internal data class ReplayFastMoveCycle(
         at <= (witness.sourceTimesNanos.maxOrNull() ?: witness.observedAtNanos) + HP_SETTLE_NANOS
 
     companion object {
-        private const val IMPACT_HOLD_NANOS = 120_000_000L
+        const val IMPACT_HOLD_NANOS = 120_000_000L
         private const val HP_SETTLE_NANOS = 350_000_000L
     }
 }

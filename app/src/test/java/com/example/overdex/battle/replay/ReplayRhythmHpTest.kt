@@ -22,6 +22,26 @@ class ReplayRhythmHpTest {
                      start: Long = 0, end: Long = 10000, supported: List<ReplayFastMoveCycle> = emptyList()) =
         ReplayRhythmHp(samples, ReplayHpEvidence(samples), supported).contradicts(cycle, ms(5000), ms(start), ms(end))
 
+    @Test fun unchangedBarBeforeGetReadyCanVetoOnlyAPredictedBeat() {
+        fun read(t: Long, fill: Float) = hp(t, fill, left = 380)
+        fun profile(orange: Int) = article(5200, ArchivedCompleteHpBarObserved(
+            "OPPONENT", 380, 300, 572, 317, 660, 1400, 188, 95, orange, "LIVE_COLOR",
+            null, null, 229f, 88f, unmaskedUncertainColumns = 3), .99f, "complete")
+        val bars = listOf(read(2350, .605f), read(2500, .505f), read(4480, .505f), read(5200, .505f))
+        val cue = article(5630, ArchivedGetReadyWitnessed, 1f, "GET_READY_WITNESS")
+        val later = read(5470, .505f)
+        fun predicted(data: List<ArchivedRealityArticle>) =
+            ReplayRhythmHp(data, ReplayHpEvidence(data)).contradictsProjection(anchor, ms(5000), 0, ms(5630))
+        val clean = bars + profile(0) + cue
+        assertTrue(predicted(clean + later))
+        assertFalse(veto(clean + later, end = 5630))
+        assertFalse(predicted(clean + read(5800, .505f))) // The next visible bar is outside this exchange.
+        assertFalse(predicted(clean + read(5470, .455f)))
+        assertFalse(predicted(bars + profile(2) + cue + later))
+        assertFalse(predicted(bars + profile(0) + later))
+        assertFalse(predicted(bars + cue + later))
+    }
+
     @Test fun visibleSameExchangeDamageAndUnchangedWholeBarSuspendOnlyTheAttackingSide() {
         val samples = evidenceOfLoss + listOf(hp(4480, .505f), hp(5900, .505f))
         assertTrue(veto(samples))
