@@ -112,12 +112,16 @@ internal class ReplayKnockoutTrack(
             val countAfter = ReplayTimeBound(resolution.sourceAtNanos, resolution.lossId)
             val by = replacementBound(faint.side, replacement)?.takeIf { it.atNanos < countAfter.atNanos } ?: countAfter
             val after = countBefore?.let { ReplayTimeBound(it.at, it.articleId) }
-            val repeat = if (reviewed == null && earlierHp == null && replacement != null && countBefore != null &&
+            val cry = if (reviewed == null && earlierHp == null && replacement != null && countBefore != null &&
                 at == resolution.sourceAtNanos && articlesById[resolution.lossId]?.pokeBallCount(faint.side)?.count == resolution.afterCount)
-                ReplayCountDepartureTiming.find(articles, articlesById, resolution, countBefore.at, appearance, replacement,
-                    appearanceRunsBySide[if (faint.side == "PLAYER") "OPPONENT" else "PLAYER"].orEmpty())
+                ReplayCountDepartureTiming(articles, articlesById, resolution, countBefore.at, appearance, replacement,
+                    appearanceRunsBySide[if (faint.side == "PLAYER") "OPPONENT" else "PLAYER"].orEmpty()).find()
             else null
+            // An onset after the count may time artwork only. Keep the action cutoff,
+            // resource transition and all KO evidence on their original clocks.
+            val repeat = cry?.takeIf { it.closingChargeId == null }
             return@mapNotNull ReplayKnockout(
+                closingCry = cry?.takeIf { it.closingChargeId != null },
                 side = faint.side, speciesName = appearance.speciesName, appearanceAtNanos = appearance.atNanos,
                 recordedAtNanos = reviewed?.faintSourceAtNanos ?: earlierHp?.atNanos ?: at,
                 presentationAtNanos = reviewed?.faintSourceAtNanos ?: earlierHp?.atNanos ?: repeat?.timing?.onset?.atNanos ?: start,
@@ -284,6 +288,7 @@ internal data class ReplayKnockout(
     val timing: ReplayFaintTiming = ReplayFaintTiming.Unknown,
     val replacementHpArticleIds: Set<String> = emptySet(),
     val visualInterval: ReplayFaintVisualInterval? = null,
+    val closingCry: ReplayCountDepartureTiming.Match? = null,
 ) {
     // Leave a visible beat lying down before the next sprite replaces it.
     val finishByNanos: Long? get() = replacementAtNanos?.let {

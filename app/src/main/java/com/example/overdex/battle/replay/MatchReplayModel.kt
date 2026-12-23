@@ -1357,6 +1357,49 @@ class MatchReplayModel(
         }.sortedBy { it.presentationAtNanos }
     }
 
+    /** A retiring sprite is artwork only. The count still closes its active appearance. */
+    private data class CountedExit(
+        val faint: ReplayKnockout, val cry: ReplayCountDepartureTiming.Match, val sprite: ReplayCombatant,
+        val use: ReplayChargedMoveUse, val clearAt: Long,
+    ) {
+        val onset = cry.timing.onset.atNanos
+    }
+
+    private val countedExits by lazy {
+        if (checkedVideoReview != null) return@lazy emptyList()
+        presentedKnockouts.mapNotNull { faint ->
+            val cry = faint.closingCry ?: return@mapNotNull null
+            val count = faint.verifiedPokeBallsAtNanos
+            val next = faint.replacementAtNanos ?: return@mapNotNull null
+            val onset = cry.timing.onset.atNanos
+            val use = recordedChargedMoveUses.singleOrNull {
+                it.side == "PLAYER" && it.isCompleted && !it.moveName.isNullOrBlank() &&
+                    cry.closingChargeId in it.articleIds && it.visualEndAtNanos == count &&
+                    "PRESENTATION_FIT_BEFORE_SPECIES_CHANGE" in it.evidenceKinds
+            } ?: return@mapNotNull null
+            if (use in chargedDefense || use in archivedChargeVisuals ||
+                finishingAttributions.any { it.recipientSide == faint.side &&
+                    it.recipientAppearanceAtNanos == faint.appearanceAtNanos } ||
+                !canPerformReplayAction(use.side, use.sourceAtNanos, onset) ||
+                appearanceAt(faint.side, count - 1) != faint.appearanceAtNanos ||
+                opponentIdentityTrack.stableObservation(use.sourceAtNanos, count - 1) == null ||
+                recordedChargedMoveUses.any { it != use && it.displayPreparationAtNanos in count..onset })
+                return@mapNotNull null
+            val actor = combatantFor(faint.side, count - 1) ?: return@mapNotNull null
+            // The waveform dates the onset, not the last visible frame. Use the
+            // existing fall duration and never draw over an incoming appearance.
+            val vacancy = opponentIdentityTrack.gapAt(count) ?: return@mapNotNull null
+            if (vacancy.times.first != count || onset !in vacancy.times ||
+                (!vacancy.closedByCountBadge && vacancy.times.last < next - 1)) return@mapNotNull null
+            val fall = ReplayFaintPose.FALL_END_NANOS - ReplayFaintPose.FALL_START_NANOS
+            val clear = minOf(onset + fall, minOf(vacancy.times.last, next - 1) + 1)
+            val sprite = actor.copy(isFainted = true, faintedAtNanos = count,
+                knockoutPresentationAtNanos = onset, knockoutFinishByNanos = clear, knockoutBasis = faint.basis,
+                knockoutSourceArticleIds = (faint.sourceArticleIds + cry.references).distinct())
+            CountedExit(faint, cry, sprite, use, clear)
+        }
+    }
+
     private val unreviewedPresentationCycles by lazy {
         val inferred = finishingFastMoveAssociations.filter {
             it.basis in ReplayLastOpponentFastFinish.bases || it.basis == ReplayLastOpponentFastFinish.MIXED_NEAR_DEPARTURE ||
@@ -2274,7 +2317,8 @@ class MatchReplayModel(
     private fun faintMarker(
         knockout: ReplayKnockout?, link: ReplayFinishingAttribution?, marker: ReplayEventMarker,
     ): ReplayEventMarker {
-        val timing = finishingEvidence.faintTiming(knockout, link)
+        val exit = knockout?.closingCry?.let { countedExits.singleOrNull { it.faint == knockout } }
+        val timing = exit?.cry?.timing ?: finishingEvidence.faintTiming(knockout, link)
         val at = when (timing) {
             is ReplayFaintTiming.Cry -> timing.onset.atNanos
             is ReplayFaintTiming.Window -> {
@@ -2293,7 +2337,7 @@ class MatchReplayModel(
             link.landingAtNanos > link.faintSourceAtNanos) maxOf(at, link.landingAtNanos) else at
         val reviewedFaint = reviewedStalledExchange?.takeIf { it.finish == link }?.visual?.faintStartAtNanos
         return marker.copy(atNanos = reviewedFaint ?: seekAt, faintTiming = timing, sourceArticleIds = when (timing) {
-            is ReplayFaintTiming.Cry -> (marker.sourceArticleIds + timing.onset.articleId).distinct()
+            is ReplayFaintTiming.Cry -> (marker.sourceArticleIds + timing.onset.articleId + exit?.cry?.references.orEmpty()).distinct()
             is ReplayFaintTiming.Window -> (marker.sourceArticleIds + listOfNotNull(timing.after?.articleId, timing.by.articleId)).distinct()
             else -> marker.sourceArticleIds
         })
@@ -2359,7 +2403,7 @@ class MatchReplayModel(
         val timing = ReplayChargedBarTiming(actionArticles, hpEvidence)
         val retained = ReplayRetainedChargeBars.resolve(actionArticles, hpEvidence, retainedSliverEvidence.chargeBars)
         val playerTargets = ReplayPlayerChargeImpact.targets(exchangeArticles, playerBannerProofs)
-        recordedChargedMoveUses.mapNotNull { use ->
+        val impacts = recordedChargedMoveUses.mapNotNull { use ->
             if (!use.isCompleted || use.moveName.isNullOrBlank() || use in chargedDefense ||
                 finishingCharge(use) != null || use in archivedChargeVisuals ||
                 incomingPan.liveImpacts.any { it.release == use.sourceAtNanos }) return@mapNotNull null
@@ -2368,7 +2412,7 @@ class MatchReplayModel(
                 it.monotonicTimeNanos == use.sourceAtNanos && move?.side == use.side && move.moveName == use.moveName
             }
             val hit = release?.let { row ->
-                timing.find(row, use.preparationAtNanos)
+                timing.find(row, use.preparationAtNanos, countedExits.singleOrNull { it.use == use }?.faint)
                     ?: retained[row.articleId]
                     ?: use.noShieldsStatus?.let { timing.pendingBeforeEmpty(row, it, knockoutTrack.knockouts) }
             } ?: if (use.side == "PLAYER" && playerBannerProofs.any { it.ready.articleId in use.articleIds &&
@@ -2397,6 +2441,33 @@ class MatchReplayModel(
                 }) return@mapNotNull null
             use to hit
         }.toMap()
+        // Work from independently validated impacts only. An estimate from
+        // another use must never become the basis for a further estimate.
+        if (playerBannerProofs.isEmpty()) return@lazy impacts
+        impacts.mapValues { (use, hit) ->
+            if ("CONFIGURED_QTE_AND_MATCHED_BANNER" !in use.evidenceKinds ||
+                hit.before != use.sourceAtNanos || hit.live <= 0f) return@mapValues hit
+            val proof = playerBannerProofs.singleOrNull { !it.checkEmpty && it.frame.articleId in use.articleIds }
+                ?: return@mapValues hit
+            // Follow the matched template to its own named spend, even when
+            // the attacker has switched out and returned with the same card.
+            val other = impacts.keys.singleOrNull {
+                it.side == use.side && it.moveName == use.moveName && it.sourceAtNanos == proof.reading.at &&
+                    it.articleIds.any { id -> proof.reading.articleId in replayArticlesById[id]?.predecessorIds.orEmpty() }
+            } ?: return@mapValues hit
+            val banner = repeatedBannerReleases[other]?.takeIf { it.estimated } ?: return@mapValues hit
+            val defender = appearanceAt("OPPONENT", use.sourceAtNanos)
+            if (appearanceAt("OPPONENT", other.sourceAtNanos) != defender) return@mapValues hit
+            val repeat = impacts.getValue(other)
+            // Cite only the repeat's timing frames. Its later count loss and
+            // faint belong to that use alone.
+            val frames = repeat.sourceIds.filter { id ->
+                val time = replayArticlesById[id]?.monotonicTimeNanos
+                time == repeat.before || time == repeat.firstObservedAt
+            }
+            ReplayPlayerChargeImpact.estimateFromRepeat(hit, repeat, banner.at,
+                proof.sources + banner.sourceIds + frames)
+        }
     }
 
     private fun hpTrack(side: String) =
@@ -2599,13 +2670,16 @@ class MatchReplayModel(
                     ?: reviewedReceivingCharges[recorded]?.takeIf { it.shield?.choiceFrames != null }?.releaseAtNanos
                 val earlier = repeatedBannerReleases[recorded]
                 val matched = playerBannerProofs.singleOrNull { !it.checkEmpty && it.frame.articleId in recorded.articleIds }
+                val repeatTiming = matched?.let { chargedBarImpacts[recorded] }
+                    ?.takeIf { it.live > 0f && it.at < it.firstObservedAt }
                 val bannerExplanation = when {
+                    repeatTiming != null -> "The banner matches a later use of the same equipped move. Contact is estimated from that use’s HP frames and typical flight time."
                     matched != null -> "The saved banner matches a separately read use. Only one equipped move matches the QTE type."
                     earlier?.estimated == true -> "Release estimated halfway between the clear final-grade frame and the first confirmed banner."
                     else -> null
                 }
                 val sources = association?.evidenceArticleIds ?: (use.articleIds.sorted() + blockIds +
-                    matched?.sources.orEmpty() +
+                    matched?.sources.orEmpty() + repeatTiming?.sourceIds.orEmpty() +
                     preparation?.sourceArticleIds.orEmpty() +
                     listOfNotNull(stalled?.visual?.firstBannerArticleId.takeIf { recorded == stalled?.first }) +
                     guess?.evidenceArticleIds.orEmpty()).distinct()
@@ -3480,6 +3554,9 @@ class MatchReplayModel(
                 knockoutFinishByNanos = visual.faintClearAtNanos.takeIf { fainting },
                 finishingChargeAssociation = exchange.finish.takeIf { fainting })
         }
+        val countedExit = countedExits.singleOrNull {
+            monotonicTimeNanos in it.faint.verifiedPokeBallsAtNanos until it.clearAt
+        }
         val opponent = fieldCombatant("OPPONENT", monotonicTimeNanos)
         val replacement = reviewedOpponentFaintReplacements.singleOrNull { monotonicTimeNanos in it.frames }
         val replacementFraming = reviewedCountHandoffs.values.mapNotNull { handoff ->
@@ -3605,6 +3682,7 @@ class MatchReplayModel(
                 return@mapNotNull null
             if (receiving == null && reviewed == null && outgoing == null && shieldedOutgoing == null &&
                 !preparing && monotonicTimeNanos !in use.animationAtNanos until use.visualEndAtNanos &&
+                !(countedExit?.use == recordedUse && monotonicTimeNanos < countedExit.onset) &&
                 !(recordedUse in chargedDefense && ageNanos >= 0 && monotonicTimeNanos - use.impactAtNanos in 0 until 120_000_000L) &&
                 (capturedContact ?: association?.landingAtNanos)
                     ?.let { monotonicTimeNanos - it in 0 until 120_000_000L } != true)
@@ -3795,7 +3873,11 @@ class MatchReplayModel(
                     (visual.effectClearAtNanos - visual.effectContactAtNanos)).toFloat()
             ReplayPlayerChargeEffect(visual.move, chargedMoveType("PLAYER", visual.sourceAtNanos, visual.move), travel, contact)
         }
-        val opponentHp = opponent?.onField?.let { replayHpAt("OPPONENT", it, monotonicTimeNanos) }
+        val opponentHp = if (countedExit != null) {
+            val impact = chargedBarImpacts[countedExit.use]
+            ReplayHpState(0f, damageTrailFraction = impact?.orangeEnd?.takeIf { monotonicTimeNanos < countedExit.onset },
+                damageTimingReconstructed = true, lastDamageSourceAtNanos = impact?.firstObservedAt)
+        } else opponent?.onField?.let { replayHpAt("OPPONENT", it, monotonicTimeNanos) }
         val decisionTimer = if (stalledVisual != null || playerChargePresentation) null else decisionTimers.at(monotonicTimeNanos)
         val outgoingGrade = outgoingCharge?.grade?.takeIf {
             outgoingCharge.gradeFrames?.contains(monotonicTimeNanos) == true
@@ -3875,7 +3957,7 @@ class MatchReplayModel(
                     ?: reconfirmedHealthCheckSprite("PLAYER", monotonicTimeNanos, playerResourceTrack)
                     ?: if (ordinaryPlayback) continuedOrdinarySprite("PLAYER", monotonicTimeNanos, playerResourceTrack) else null
             } else null,
-            heldOpponentSprite = if (opponent == null) {
+            heldOpponentSprite = countedExit?.sprite ?: if (opponent == null) {
                 reconfirmedHealthCheckSprite("OPPONENT", monotonicTimeNanos, opponentResourceTrack)
                     ?: if (ordinaryPlayback) continuedOrdinarySprite("OPPONENT", monotonicTimeNanos, opponentResourceTrack) else null
             } else null,
