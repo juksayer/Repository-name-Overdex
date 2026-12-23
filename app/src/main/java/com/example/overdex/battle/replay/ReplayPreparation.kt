@@ -248,7 +248,7 @@ internal suspend fun prepareReplay(
     val reviewKey = if (openSavedRevision != null && cache != null) {
         val retainedFrames = withContext(Dispatchers.IO) { retainedEndingFramesKey(archive, frames) }
         val entryIds = archive.articles.drop(savedWithCredit.articles.size).map { it.articleId }
-        cache.key(listOf("prepared-review-v31") + entryIds + retainedFrames)
+        cache.key(listOf("prepared-review-v32") + entryIds + retainedFrames)
     } else null
     val previous = if (sharedReadings == null) reviewKey?.let { cache?.read<CachedReplayReview>(it) } else null
     val diskReview = previous?.takeIf {

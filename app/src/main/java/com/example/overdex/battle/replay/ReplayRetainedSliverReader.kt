@@ -44,6 +44,8 @@ data class ReplayRetainedSliverEvidence(
     val chargeBars: List<ReplayChargeBarSample> = emptyList(),
     /** Accepted warning article ID to the immediately preceding matching crop ID. */
     val earlierWarnings: Map<String, String> = emptyMap(),
+    /** Player banner crop ID to the separately accepted native reference reading. */
+    val playerBanners: Map<String, String> = emptyMap(),
 )
 
 /** Recheck bounded, source-timed terminal crops against complete native bar geometry. */
@@ -127,14 +129,16 @@ internal object ReplayRetainedSliverReader {
         val lights = mutableMapOf<String, ReplayImpactLight>()
         val lastBallFrames = ReplayLastBallReview.candidates(rows, end).filterKeys(::inScope)
         val lastBalls = mutableMapOf<String, ReplayLastBallReading>()
+        val playerPairs = if (captureWindow == null) ReplayPlayerChargeReview.candidates(rows) else emptyList()
+        val playerTargets = ReplayPlayerChargeImpact.targets(rows, playerPairs).associate { it.crop to it.bar }
         val chargeTargets = if (captureWindow == null) ReplayRetainedChargeBars.targets(rows) else emptyMap()
         val chargeBars = mutableMapOf<String, ReplayChargeBarSample>()
         val warningPairs = if (captureWindow == null) ReplayIncomingWarning.candidates(rows) else emptyList()
-        val warningCrops = warningPairs.flatMap { it.crops }
-        val warningIds = warningCrops.mapTo(hashSetOf()) { it.articleId }
-        val warningPixels = mutableMapOf<String, IntArray>()
+        val banners = warningPairs.flatMap { it.crops } + playerPairs.flatMap { listOf(it.frame, it.template) }
+        val bannerIds = banners.mapTo(hashSetOf()) { it.articleId }
+        val bannerPixels = mutableMapOf<String, IntArray>()
         val targets = (lastBallFrames.keys.toList() + terminal + fields.values.map { it.frame } + impactFrames +
-            visualTargets + chargeTargets.keys + warningCrops)
+            visualTargets + chargeTargets.keys + playerTargets.keys + banners)
             .distinctBy { it.articleId }.groupBy { (it.payload as ArchivedCropCaptured).artifactPath }.mapNotNull { (path, copies) ->
                 copies.singleOrNull()?.let { path to it }
             }.toMap()
@@ -160,7 +164,7 @@ internal object ReplayRetainedSliverReader {
                     lights.remove(path)
                     lastBalls.remove(path)
                     chargeBars.remove(path)
-                    warningPixels.remove(path)
+                    bannerPixels.remove(path)
                     continue
                 }
                 val crop = row.payload as ArchivedCropCaptured
@@ -181,18 +185,19 @@ internal object ReplayRetainedSliverReader {
                     lastBallFrames[row]?.let { calibration ->
                         ReplayLastBallReview.inspect(row, calibration, bitmap::getPixel)?.let { lastBalls[path] = it }
                     }
-                    val chargeBar = chargeTargets[row]
-                    if (chargeBar != null || row.articleId in impactIds || row.articleId in warningIds) {
+                    val chargeBar = chargeTargets[row] ?: playerTargets[row]
+                    if (chargeBar != null || row.articleId in impactIds || row.articleId in bannerIds) {
                         val width = bitmap.width
                         val pixels = IntArray(width * bitmap.height)
                         bitmap.getPixels(pixels, 0, width, 0, 0, width, bitmap.height)
-                        if (row.articleId in warningIds) warningPixels[path] = pixels
+                        if (row.articleId in bannerIds) bannerPixels[path] = pixels
                         fun pixel(x: Int, y: Int) = pixels[y * width + x]
                         if (chargeBar != null) ReplayRetainedChargeBars.inspect(row, chargeBar, ::pixel)
                             ?.let { chargeBars[path] = it }
                         if (row.articleId in impactIds) ReplayImpactLight.measure(row.articleId, width, bitmap.height, ::pixel)
                             ?.let { lights[path] = it }
-                        continue
+                        // A terminal visual can also be a departure reader's only frame.
+                        if (row !in playerTargets) continue
                     }
                     if (field != null) {
                         inspectField(field, bitmap::getPixel)?.let { found[path] = it }
@@ -225,7 +230,8 @@ internal object ReplayRetainedSliverReader {
         decoded.values.forEach(onDecodedCrop)
         ReplayRetainedSliverEvidence(found.values.toList(), departures.values.toList(), lights.values.toList(), lastBalls.values.toList(),
             visualDepartures.values.toList(), chargeBars.values.toList(),
-            ReplayIncomingWarning.recognize(warningPairs, warningPixels))
+            ReplayIncomingWarning.recognize(warningPairs, bannerPixels),
+            ReplayPlayerChargeReview.recognize(playerPairs, bannerPixels))
     }
 
     /** The wide capture can locate the settled bar after both combatants move on screen. */

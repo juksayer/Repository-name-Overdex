@@ -76,6 +76,7 @@ import com.example.overdex.battle.archive.ArchivedVsScreenWitnessed
 import com.example.overdex.battle.archive.ArchivedPlayerTeamRosterSlotWitnessed
 import com.example.overdex.battle.archive.ArchivedPlayerTeamSlotConfigured
 import com.example.overdex.battle.archive.ArchivedPlayerTeamConfiguration
+import com.example.overdex.battle.archive.ArchivedQteMoveTypeWitnessed
 import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.battle.archive.MatchEndConcession
 import com.example.overdex.battle.archive.withWitnessedBattleStart
@@ -545,9 +546,52 @@ class MatchReplayModel(
             articleIds = use.articleIds + listOfNotNull(earlier?.articleId))
     }
 
+    // Revalidate cached crop IDs against this recording and the active player's configured
+    // slots. The template's later move is evidence of the lettering, never a second spend.
+    private val playerBannerProofs by lazy {
+        val matches = retainedSliverEvidence.playerBanners
+        if (matches.isEmpty() || checkedVideoReview != null || peerChargeBanners.isNotEmpty()) return@lazy emptyList()
+        ReplayPlayerChargeReview.candidates(archive.articles.filter { it.matchId == archive.matchId }).filter { proof ->
+            if (matches[proof.frame.articleId] != proof.reading.articleId) return@filter false
+            val start = proof.ready.monotonicTimeNanos!!
+            val end = if (proof.checkEmpty) proof.reading.at else proof.release
+            val actor = combatantFor("PLAYER", end) ?: return@filter false
+            val slots = playerChargedMoveLoadout.movesFor(actor)
+            val type = (proof.glyph.payload as ArchivedQteMoveTypeWitnessed).type
+            val slot = slots.singleOrNull { it.type?.name == type } ?: return@filter false
+            val card = configuredPlayerMembers.singleOrNull { it.speciesName == actor.speciesName } ?: return@filter false
+            actor.speciesName == proof.reading.performer &&
+                slot.moveName == proof.reading.move && slots.none { it.type == null } &&
+                card.chargedMoveNames.filter { it.isNotBlank() } == slots.map { it.moveName } &&
+                listOf("PLAYER", "OPPONENT").all { side ->
+                    identityTrackFor(side).stableObservation(start, end) != null &&
+                        appearanceAt(side, start) == appearanceAt(side, end)
+                } && exchangeArticles.none { it.monotonicTimeNanos!! in (start + 1)..end &&
+                    (it.payload is ArchivedFastMoveUseObserved && hpEvidence.accepts(it) ||
+                        it.payload is ArchivedChargedMoveEnergySpent || it.payload is ArchivedActivePokemonFaintedWitnessed) }
+        }
+    }
+
+    private fun completePlayerCharge(use: ReplayChargedMoveUse): ReplayChargedMoveUse {
+        if (use.side != "PLAYER" || use.isCompleted || "PAIRED_HP_RETURN" !in use.evidenceKinds) return use
+        val proof = playerBannerProofs.singleOrNull { !it.checkEmpty && it.ready.articleId in use.articleIds &&
+            it.grade.articleId in use.articleIds && it.release in (use.lastEvidenceAtNanos + 1) until use.animationAtNanos
+        } ?: return use
+        if (use.moveName != null && use.moveName != proof.reading.move || sourceChargedMoveUses.any {
+                it != use && it.sourceAtNanos in use.preparationAtNanos..use.animationAtNanos }) return use
+        val card = playerTeamConfiguration.recordsAt().singleOrNull {
+            (it.payload as? ArchivedPlayerTeamSlotConfigured)?.speciesName == proof.reading.performer
+        } ?: return use
+        return use.copy(animationAtNanos = proof.release, sourceAtNanos = proof.release,
+            lastEvidenceAtNanos = proof.release, moveName = proof.reading.move, anchorPriority = 3,
+            visualDurationNanos = use.animationAtNanos - proof.release, visualFinishByNanos = use.animationAtNanos,
+            evidenceKinds = use.evidenceKinds - "OPEN_CHARGE_SEQUENCE" + "CONFIGURED_QTE_AND_MATCHED_BANNER",
+            articleIds = use.articleIds + proof.frame.articleId + proof.glyph.articleId + card.articleId)
+    }
+
     private val recordedChargedMoveUses by lazy {
         sourceChargedMoveUses.map { original ->
-            val use = incomingPhases(original)
+            val use = completePlayerCharge(incomingPhases(original))
             val nextFastStart = fastMoveCycles.firstOrNull {
                 it.witness.side == use.side && it.startedAtNanos > use.animationAtNanos
             }?.startedAtNanos
@@ -1728,7 +1772,11 @@ class MatchReplayModel(
         }
         val chargeWindows = fastMoveChargeWindows + chargeTransitions.speculativeQteWindows(supported) + reviewedChargeWindows + recordedChargedMoveUses.map { use ->
             val from = estimatedPlayerPreparations[use]?.displayAtNanos ?: use.preparationAtNanos
-            from..if (use.isCompleted) chargePresentation(use).impactAtNanos else use.lastEvidenceAtNanos
+            when {
+                !use.isCompleted -> from..use.lastEvidenceAtNanos
+                use.ordinaryReturnAtNanos != null -> from until use.ordinaryReturnAtNanos
+                else -> from..chargePresentation(use).impactAtNanos
+            }
         }
         // A QTE timeout or the end of a decorative flight is not a witnessed return
         // to ordinary combat. Either side's next supported cycle, or the charge
@@ -1759,7 +1807,7 @@ class MatchReplayModel(
             fixed = { finishingFastMove(it) != null || hasFixedReviewedImpact(it) }) { from, through ->
             hpDisplayCuts.higher(from)?.let { it > through } != false && sameFastMoveExchange(from, through) &&
                 bothActiveForRhythm("PLAYER", from, through) &&
-                recordedChargedMoveUses.any { it.animationAtNanos == from && "PAIRED_HP_RETURN" in it.evidenceKinds }
+                recordedChargedMoveUses.any { it.ordinaryReturnAtNanos == from }
         }
         val timed = ReplayFastMoveHpTiming.fit(receipts, exchangeArticles, hpEvidence, ::availableFastMoves,
             recordedOpening = recordedOpeningNanos,
@@ -2310,6 +2358,7 @@ class MatchReplayModel(
             recordedChargedMoveUses.none { it.isCompleted }) return@lazy emptyMap()
         val timing = ReplayChargedBarTiming(actionArticles, hpEvidence)
         val retained = ReplayRetainedChargeBars.resolve(actionArticles, hpEvidence, retainedSliverEvidence.chargeBars)
+        val playerTargets = ReplayPlayerChargeImpact.targets(exchangeArticles, playerBannerProofs)
         recordedChargedMoveUses.mapNotNull { use ->
             if (!use.isCompleted || use.moveName.isNullOrBlank() || use in chargedDefense ||
                 finishingCharge(use) != null || use in archivedChargeVisuals ||
@@ -2317,12 +2366,20 @@ class MatchReplayModel(
             val release = use.articleIds.mapNotNull(replayArticlesById::get).singleOrNull {
                 val move = it.payload as? ArchivedChargedMoveEnergySpent
                 it.monotonicTimeNanos == use.sourceAtNanos && move?.side == use.side && move.moveName == use.moveName
-            } ?: return@mapNotNull null
-            val hit = timing.find(release, use.preparationAtNanos)
-                ?: retained[release.articleId]
-                ?: use.noShieldsStatus?.let { timing.pendingBeforeEmpty(release, it, knockoutTrack.knockouts) }
-                ?: return@mapNotNull null
+            }
+            val hit = release?.let { row ->
+                timing.find(row, use.preparationAtNanos)
+                    ?: retained[row.articleId]
+                    ?: use.noShieldsStatus?.let { timing.pendingBeforeEmpty(row, it, knockoutTrack.knockouts) }
+            } ?: if (use.side == "PLAYER" && playerBannerProofs.any { it.ready.articleId in use.articleIds &&
+                    it.reading.move == use.moveName }) {
+                ReplayPlayerChargeImpact.resolve(exchangeArticles, playerTargets, retainedSliverEvidence.chargeBars,
+                    use.sourceAtNanos, hpEvidence, knockoutTrack.knockouts)
+            } else null
+            hit ?: return@mapNotNull null
             val from = minOf(hit.before, use.sourceAtNanos)
+            // The opponent's count loss begins the vacancy at the exact end of this interval.
+            val through = if (hit.side == "OPPONENT" && hit.live == 0f) hit.clearBy - 1 else hit.clearBy
             if (hit.at <= use.animationAtNanos || hit.at >= use.visualEndAtNanos ||
                 listOf("PLAYER", "OPPONENT").any { side ->
                     val track = identityTrackFor(side)
@@ -2332,8 +2389,8 @@ class MatchReplayModel(
                         it.spriteRecheckOnly && it.times.last < use.sourceAtNanos
                     }
                     val verifiedFrom = recheck?.let { it.times.last + 1 } ?: from
-                    track.stableObservation(verifiedFrom, hit.clearBy) == null ||
-                        appearanceAt(side, from) != appearanceAt(side, hit.clearBy)
+                    track.stableObservation(verifiedFrom, through) == null ||
+                        appearanceAt(side, from) != appearanceAt(side, through)
                 } || hpEvidenceFastCycles.any {
                     it.witness.side == use.side && it.impactAtNanos > from && it.impactAtNanos <= hit.clearBy &&
                         ReplayFastMoveRhythm.INFERRED !in it.witness.evidenceKinds
@@ -2541,7 +2598,14 @@ class MatchReplayModel(
                 val reviewedRelease = stalledRelease
                     ?: reviewedReceivingCharges[recorded]?.takeIf { it.shield?.choiceFrames != null }?.releaseAtNanos
                 val earlier = repeatedBannerReleases[recorded]
+                val matched = playerBannerProofs.singleOrNull { !it.checkEmpty && it.frame.articleId in recorded.articleIds }
+                val bannerExplanation = when {
+                    matched != null -> "The saved banner matches a separately read use. Only one equipped move matches the QTE type."
+                    earlier?.estimated == true -> "Release estimated halfway between the clear final-grade frame and the first confirmed banner."
+                    else -> null
+                }
                 val sources = association?.evidenceArticleIds ?: (use.articleIds.sorted() + blockIds +
+                    matched?.sources.orEmpty() +
                     preparation?.sourceArticleIds.orEmpty() +
                     listOfNotNull(stalled?.visual?.firstBannerArticleId.takeIf { recorded == stalled?.first }) +
                     guess?.evidenceArticleIds.orEmpty()).distinct()
@@ -2560,7 +2624,7 @@ class MatchReplayModel(
                     inferenceExplanation = if (guess != null) guess.explanation else if (stalled != null && stalledRelease != null) {
                         if (recorded == stalled.first) "Reviewed source frames show one shield spent. ${stalled.visual.defender} still had HP after impact."
                         else "Reviewed source frames show the later hit consuming the remaining HP. The earlier shield artwork is still visible."
-                    } else (listOfNotNull(estimatedOpening, pairedChargeBannerFor(recorded, use)?.let { banner ->
+                    } else (listOfNotNull(estimatedOpening, bannerExplanation, pairedChargeBannerFor(recorded, use)?.let { banner ->
                         ("Visual release timing estimated from the paired recording. " +
                             "Peer banner at %.3f s after GO. Alignment residual %.3f s.").format(java.util.Locale.ROOT,
                             banner.sourceOffsetNanos / 1e9, banner.alignmentResidualNanos / 1e9)
@@ -4102,6 +4166,8 @@ class MatchReplayModel(
     // The first accepted read can arrive second. Match its literal text to the spend's
     // own predecessor, so even an identical OCR error can time a previously named move.
     // Keep the source use intact for energy, ownership, defense and damage.
+    private data class BannerRelease(val at: Long, val sourceIds: List<String>, val estimated: Boolean)
+
     private val repeatedBannerReleases by lazy {
         if (checkedVideoReview != null || peerChargeBanners.isNotEmpty()) return@lazy emptyMap()
         val readings = literalSources.readings
@@ -4128,7 +4194,13 @@ class MatchReplayModel(
                     replayQteMilestones.none { !it.inferredFromUnlinkedMotion && it.side == use.side &&
                         it.atNanos in (earlier.at + 1)..at }
             } ?: return@mapNotNull null
-            use to first
+            val lower = playerBannerProofs.singleOrNull { it.checkEmpty && it.reading == first &&
+                it.ready.articleId in use.articleIds && it.grade.articleId in use.articleIds &&
+                it.release >= use.displayPreparationAtNanos && uninterruptedCharge(use, it.release) &&
+                replayQteMilestones.none { grade -> !grade.inferredFromUnlinkedMotion &&
+                    grade.side == use.side && grade.atNanos in (it.release + 1)..first.at }
+            }
+            use to BannerRelease(lower?.release ?: first.at, lower?.sources ?: first.sourceIds, lower != null)
         }.toMap()
     }
 
@@ -4637,7 +4709,8 @@ class MatchReplayModel(
         earlier?.let { start ->
             return use.copy(animationAtNanos = start, visualDurationNanos = use.impactAtNanos - start,
                 visualFinishByNanos = use.visualEndAtNanos,
-                evidenceKinds = use.evidenceKinds + "CORROBORATED_EARLIER_BANNER")
+                evidenceKinds = use.evidenceKinds + "CORROBORATED_EARLIER_BANNER" +
+                    if (repeatedBannerReleases[recorded]?.estimated == true) setOf("ESTIMATED_BANNER_RELEASE") else emptySet())
         }
         if (peerChargeBanners.isEmpty()) return use
         val banner = pairedChargeBannerFor(recorded, use) ?: return use
@@ -5429,7 +5502,7 @@ class MatchReplayModel(
                             sameFastMoveExchange(from, through)
                     }
                 } else null
-                use.copy(animationAtNanos = returned ?: limit,
+                use.copy(animationAtNanos = returned ?: limit, ordinaryReturnAtNanos = returned,
                     evidenceKinds = use.evidenceKinds + "OPEN_CHARGE_SEQUENCE" +
                         if (returned != null) setOf("PAIRED_HP_RETURN") else emptySet())
             } else if (use.preparationAtNanos < use.animationAtNanos) use else {
@@ -7708,6 +7781,8 @@ private data class ReplayChargedMoveUse(
     val shieldPromptAtNanos: Long? = null,
     val noShieldsStatus: ArchivedRealityArticle? = null,
     val incomingWarningAtNanos: Long? = null,
+    // The paired bars date the resumption of ordinary hits, even when an earlier throw is recovered.
+    val ordinaryReturnAtNanos: Long? = null,
 ) {
     val displayPreparationAtNanos get() =
         (incomingWarningAtNanos ?: shieldPromptAtNanos)?.coerceAtMost(animationAtNanos) ?: preparationAtNanos

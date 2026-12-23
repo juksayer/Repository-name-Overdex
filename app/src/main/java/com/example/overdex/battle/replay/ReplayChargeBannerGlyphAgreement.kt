@@ -68,9 +68,21 @@ internal object ReplayChargeBannerGlyphAgreement {
      * the clean reference only, and require both words to agree at fixed positions. */
     internal fun matchesWarning(
         width: Int, height: Int, reference: IntArray, candidate: IntArray, words: List<OcrBox>,
+    ): Boolean = words.size == 2 && compareWords(width, height, reference, candidate, words, 16.0, .80)
+
+    /** A second use can supply the template for a faint first banner. Require stronger agreement
+     * on every word, including the actor and suffix. A featureless crop is useful only as a
+     * lower bound at the final QTE grade. A failed match by itself never establishes that. */
+    fun playerBanner(
+        width: Int, height: Int, reference: IntArray, candidate: IntArray, words: List<OcrBox>, checkEmpty: Boolean,
+    ): Boolean = words.size >= 3 && compareWords(width, height, reference, candidate, words, 9.0, .90, checkEmpty)
+
+    private fun compareWords(
+        width: Int, height: Int, reference: IntArray, candidate: IntArray, words: List<OcrBox>,
+        contrast: Double, similarity: Double, checkEmpty: Boolean = false,
     ): Boolean {
         if (width !in 20..2048 || height !in 20..256 || reference.size != width * height ||
-            candidate.size != reference.size || words.size != 2 || words[0].right > words[1].left ||
+            candidate.size != reference.size || words.zipWithNext().any { (a, b) -> a.right > b.left } ||
             words.any { !(it.left >= STEP && it.top >= STEP && it.right <= width - STEP &&
                 it.bottom <= height - STEP && it.width >= 12 && it.height >= 12) }) return false
         val original = reference.neutralChannel()
@@ -88,7 +100,13 @@ internal object ReplayChargeBannerGlyphAgreement {
                 originalEnergy += a * a
                 observedEnergy += b * b
             }
-            if (minOf(originalEnergy, observedEnergy) < area * 16.0 * 16.0) return@all false
+            if (originalEnergy < area * 16.0 * 16.0) return@all false
+            if (checkEmpty) {
+                if (observedEnergy > area * 6.0 * 6.0 || ys.any { y -> xs.any { x ->
+                        val i = y * width + x
+                        candidate[i] ushr 24 != 255 || observed[i] !in 8..247
+                    } }) return@all false
+            } else if (observedEnergy < area * contrast * contrast) return@all false
             val meanSquare = originalEnergy / area
             var strokes = 0
             var left = 0.0
@@ -104,7 +122,8 @@ internal object ReplayChargeBannerGlyphAgreement {
                 right += b * b
                 dot += a * b
             }
-            strokes >= 12 && right > 0.0 && dot >= .80 * sqrt(left * right)
+            strokes >= 12 && if (checkEmpty) dot <= .25 * sqrt(left * right)
+                else right > 0.0 && dot >= similarity * sqrt(left * right)
         }
     }
 
