@@ -28,6 +28,61 @@ class ReplayOrdinarySpriteContinuityTest {
     private fun model(rows: List<ArchivedRealityArticle>) =
         MatchReplayModel(MatchArchive(matchId = "ordinary", articles = rows))
 
+    private fun badge(at: Long, side: String, name: String, dex: Int) =
+        row(at, "badge-$side-$at", ArchivedActivePokemonSpeciesWitnessed(side, name, dex,
+            name, "EXACT_CATALOGUE_TEXT_EXPECTED_CASE"), "${side}_SPECIES_OVERLAY_PIPELINE")
+            .copy(evidenceReferences = listOf("crop-$side-$at"))
+
+    @Test fun `a lingering badge cannot put a fainted body back in a cleared slot`() {
+        for (player in listOf(true, false)) for (withCrop in listOf(false, true)) {
+            val side = if (player) "PLAYER" else "OPPONENT"
+            val other = if (player) "OPPONENT" else "PLAYER"
+            val (name, dex) = if (player) "Corviknight" to 823 else "Sableye" to 302
+            val (next, nextDex) = if (player) "Oranguru" to 765 else "Gourgeist" to 711
+            val rows = listOf(
+                row(1, "go", ArchivedMatchStarted), badge(2, side, name, dex), badge(2, other, name, dex),
+                row(3, "faint", ArchivedActivePokemonFaintedWitnessed(side, name, dex, "${side}_POKE_BALL_COUNT_DECREASE")),
+                // The reader wakes later, but its vacancy started at the count drop.
+                check(side, "BALL_DECREASE").copy(monotonicTimeNanos = 4 * second),
+                badge(5, side, name, dex), badge(6, side, name, dex), badge(8, side, next, nextDex),
+            )
+            val recovered = if (withCrop) listOf(ReplayIdentityObservation(side, name, dex, 5 * second,
+                "RECONSTRUCTED FROM ARCHIVED SPECIES CROP", ocrMatchBasis = "EXACT_CATALOGUE_TEXT_EXPECTED_CASE"))
+            else emptyList()
+            val replay = MatchReplayModel(MatchArchive(matchId = "ordinary", articles = rows),
+                archivedCropIdentities = recovered)
+            fun ReplayScene.actor() = if (player) playerArtworkCombatant else opponentArtworkCombatant
+            assertEquals(name, replay.sceneAt(3 * second - 1).actor()?.speciesName)
+            assertEquals(next, replay.sceneAt(8 * second).actor()?.speciesName)
+            for (at in listOf(8 * second - 1, 5 * second, 3 * second, 6 * second)) {
+                val scene = replay.sceneAt(at)
+                assertNull("$side at $at", scene.actor())
+                assertNull(if (player) scene.playerHp else scene.opponentHp)
+                if (at >= 5 * second) {
+                    val outgoing = if (player) scene.player else scene.opponent
+                    assertEquals(3 * second, outgoing?.faintedAtNanos)
+                    assertEquals(true, outgoing?.isFainted)
+                }
+                val mirror = if (player) scene.opponentArtworkCombatant else scene.playerArtworkCombatant
+                assertEquals(name, mirror?.speciesName)
+                assertEquals(false, mirror?.isFainted)
+            }
+            assertEquals(next, replay.sceneAt(8 * second).actor()?.speciesName)
+            assertEquals(1, replay.eventMarkers.count { it.kind == ReplayEventMarkerKind.FAINT })
+        }
+    }
+
+    @Test fun `a check alone cannot erase a living fighter or prevent a switch and return`() {
+        val replay = model(start() + listOf(check("PLAYER", "BALL_DECREASE"),
+            badge(5, "PLAYER", "Camerupt", 323), badge(6, "PLAYER", "Oranguru", 765),
+            badge(8, "PLAYER", "Camerupt", 323)))
+        assertNull(replay.sceneAt(4 * second).playerArtworkCombatant)
+        assertEquals("Camerupt", replay.sceneAt(5 * second).playerArtworkCombatant?.speciesName)
+        assertEquals("Oranguru", replay.sceneAt(6 * second).playerArtworkCombatant?.speciesName)
+        assertEquals("Camerupt", replay.sceneAt(8 * second).playerArtworkCombatant?.speciesName)
+        assertTrue(replay.eventMarkers.none { it.kind == ReplayEventMarkerKind.FAINT })
+    }
+
     @Test fun `one accepted fighter on each side remains pictured during only an HP reread`() {
         val replay = model(start() + listOf(check("PLAYER"), check("OPPONENT"),
             row(9, "end", ArchivedMatchEnded("WIN"))))

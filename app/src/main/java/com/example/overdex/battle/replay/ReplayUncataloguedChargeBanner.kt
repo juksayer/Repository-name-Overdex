@@ -23,15 +23,21 @@ internal object ReplayUncataloguedChargeBanner {
     }
 
     class Sources(matchId: String, source: List<ArchivedRealityArticle>) {
-        private val rows = source.filter { it.matchId == matchId }
-            .groupBy { it.articleId }.mapNotNull { (id, copies) -> copies.distinct().singleOrNull()?.let { id to it } }
-            .toMap()
-        val releases = rows.values.filter {
-            it.sourceId == "CHARGE_MOVE_USED_ANNOUNCEMENT_WITNESS" && it.payload == ArchivedChargeMoveUsedAnnounced
-        }
-        val readings = rows.values.mapNotNull(::read).sortedBy { it.at }
+        val releases: List<ArchivedRealityArticle>
+        val readings: List<Reading>
 
-        private fun read(row: ArchivedRealityArticle): Reading? {
+        init {
+            // Replay shares these results across passes. Retain only the banner evidence.
+            val rows = source.filter { it.matchId == matchId }
+                .groupBy { it.articleId }.mapNotNull { (id, copies) -> copies.distinct().singleOrNull()?.let { id to it } }
+                .toMap()
+            releases = rows.values.filter {
+                it.sourceId == "CHARGE_MOVE_USED_ANNOUNCEMENT_WITNESS" && it.payload == ArchivedChargeMoveUsedAnnounced
+            }
+            readings = rows.values.mapNotNull { read(it, rows) }.sortedBy { it.at }
+        }
+
+        private fun read(row: ArchivedRealityArticle, rows: Map<String, ArchivedRealityArticle>): Reading? {
             if (row.sourceId != "ANNOUNCEMENT_WITNESS") return null
             val at = row.monotonicTimeNanos ?: return null
             val text = (row.payload as? ArchivedRawText)?.value ?: return null
