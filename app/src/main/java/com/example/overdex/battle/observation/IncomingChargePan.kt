@@ -30,8 +30,12 @@ internal data class IncomingChargePan(
                 abs(bar.filledFraction * columns - edge) > EDGE_TOLERANCE)) return false
         // Real damage can leave both bars at the same percentage. Keep a pending
         // segment that reaches the defender's former edge, and overlapping ranges.
+        // The centered bar may match the opponent's pre-charge bar whether
+        // the recipient started with more or less HP. In either direction the
+        // source frame is ambiguous between an attacker view and a swapped-in
+        // recipient, so keep it unassigned until the ordinary camera returns.
         return abs(opponent.filledFraction * columns - edge) <= EDGE_TOLERANCE &&
-            player.filledFraction * columns - (edge + pending) > 2 * EDGE_TOLERANCE
+            abs(player.filledFraction * columns - (edge + pending)) > 2 * EDGE_TOLERANCE
     }
 
     private fun compatible(previous: ActiveHpBarMeasurement, bar: ActiveHpBarMeasurement) =

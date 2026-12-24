@@ -145,6 +145,11 @@ internal class LiveActiveHpBarWitness(
     )
     private var lastEnabled: Boolean? = null
     private val lastSpeciesNames = mutableMapOf<ActivePokemonSide, String>()
+    // Keep the last accepted identity while a check is open. The currently
+    // displayed name may be cleared during a switch check, but that must not
+    // erase the comparison needed to stamp the next species at capture time.
+    private val lastConfirmedSpeciesNames = mutableMapOf<ActivePokemonSide, String>()
+    private val pendingSwitchAt = mutableMapOf<ActivePokemonSide, Long>()
     private val lastSpeciesAt = mutableMapOf<ActivePokemonSide, Long>()
     private val lastAppearanceAt = mutableMapOf<ActivePokemonSide, Long>()
     private val stateLock = Any()
@@ -581,6 +586,8 @@ internal class LiveActiveHpBarWitness(
         activeMatch = match
         lastEnabled = null
         lastSpeciesNames.clear()
+        lastConfirmedSpeciesNames.clear()
+        pendingSwitchAt.clear()
         lastSpeciesAt.clear()
         lastAppearanceAt.clear()
         val preparationEpoch = synchronized(stateLock) {
@@ -641,15 +648,29 @@ internal class LiveActiveHpBarWitness(
                         is ActivePokemonSpeciesWitnessed -> {
                             val at = article.monotonicTimeNanos ?: return@collect
                             val changed = synchronized(stateLock) {
-                                val appearanceAt = payload.appearanceStartedAtNanos?.takeIf { it in 0L..at } ?: at.takeIf {
-                                    article.sourceId.id == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS"
-                                }
+                                val explicitAppearance = payload.appearanceStartedAtNanos?.takeIf { it in 0L..at }
+                                val confirmedSwitch = pendingSwitchAt[payload.side]?.let { it <= at } == true
+                                val appearanceAt = HpAppearanceBoundary.startAt(
+                                    previousSpecies = lastConfirmedSpeciesNames[payload.side],
+                                    species = payload.speciesName,
+                                    observedAt = at,
+                                    explicitAppearanceAt = explicitAppearance,
+                                    entryAnnouncement = article.sourceId.id == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS",
+                                    confirmedSwitch = confirmedSwitch,
+                                )
                                 val newAppearance = appearanceAt != null &&
                                     appearanceAt > (lastAppearanceAt[payload.side] ?: Long.MIN_VALUE)
                                 if (at < (lastSpeciesAt[payload.side] ?: Long.MIN_VALUE)) false else {
                                     lastSpeciesAt[payload.side] = at
                                     if (newAppearance) lastAppearanceAt[payload.side] = appearanceAt!!
-                                    if (!newAppearance && lastSpeciesNames[payload.side] == payload.speciesName) false else {
+                                    if (confirmedSwitch) pendingSwitchAt.remove(payload.side)
+                                    val sameConfirmedSpecies = lastConfirmedSpeciesNames[payload.side]
+                                        ?.equals(payload.speciesName, ignoreCase = true) == true
+                                    lastConfirmedSpeciesNames[payload.side] = payload.speciesName
+                                    if (!newAppearance && sameConfirmedSpecies) {
+                                        lastSpeciesNames[payload.side] = payload.speciesName
+                                        false
+                                    } else {
                                         terminalWatch.reset(payload.side, appearanceAt ?: at)
                                         completeTrack.reset(payload.side, appearanceAt ?: at)
                                         hpLookback.clear()
@@ -672,6 +693,8 @@ internal class LiveActiveHpBarWitness(
                             val changed = synchronized(stateLock) {
                                 if (payload.appearanceStartedAtNanos <= (lastAppearanceAt[side] ?: Long.MIN_VALUE)) false else {
                                     lastAppearanceAt[side] = payload.appearanceStartedAtNanos
+                                    lastConfirmedSpeciesNames[side] = payload.speciesName
+                                    pendingSwitchAt.remove(side)
                                     terminalWatch.reset(side, payload.appearanceStartedAtNanos)
                                     completeTrack.reset(side, payload.appearanceStartedAtNanos)
                                     hpLookback.clear()
@@ -686,6 +709,9 @@ internal class LiveActiveHpBarWitness(
                         is SpeciesCheckMeasured -> if (payload.status == "OPENED" &&
                             payload.reason in setOf("EMPTY_HP", "SWITCH", "FAINT")) {
                             synchronized(stateLock) {
+                                if (payload.reason == "SWITCH") {
+                                    pendingSwitchAt[payload.side] = payload.triggerMonotonicNanos
+                                }
                                 terminalWatch.reset(payload.side, article.monotonicTimeNanos)
                                 completeTrack.reset(payload.side, article.monotonicTimeNanos)
                                 hpLookback.clear()
@@ -987,6 +1013,8 @@ internal class LiveActiveHpBarWitness(
         synchronized(stateLock) {
             ActivePokemonSide.entries.forEach(tracker::reset)
             lastSpeciesNames.clear()
+            lastConfirmedSpeciesNames.clear()
+            pendingSwitchAt.clear()
             lastSpeciesAt.clear()
             lastAppearanceAt.clear()
         }
@@ -995,6 +1023,22 @@ internal class LiveActiveHpBarWitness(
 
     private companion object {
         const val MAX_IMPACT_LOOKBACK_ATTEMPTS = 3
+    }
+}
+
+/** Resolve the HP appearance stamp from identity evidence captured on that frame. */
+internal object HpAppearanceBoundary {
+    fun startAt(
+        previousSpecies: String?,
+        species: String,
+        observedAt: Long,
+        explicitAppearanceAt: Long?,
+        entryAnnouncement: Boolean,
+        confirmedSwitch: Boolean,
+    ): Long? {
+        explicitAppearanceAt?.takeIf { it in 0L..observedAt }?.let { return it }
+        val speciesChanged = previousSpecies == null || !previousSpecies.equals(species, ignoreCase = true)
+        return observedAt.takeIf { entryAnnouncement || speciesChanged || confirmedSwitch }
     }
 }
 

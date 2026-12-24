@@ -277,6 +277,14 @@ class MatchTeamSelectLeadTest {
     @Test fun `even a strong pre-GO or wrong-channel cry stays raw while an in-battle cry can identify a combatant`() = runBlocking {
         Fixture().use { f ->
             f.acceptParty()
+            for ((slot, name, id) in listOf(Triple(1, "Golbat", 42), Triple(2, "Greninja", 658),
+                Triple(3, "Victreebel", 71))) {
+                f.publish(PlayerTeamRosterSlotWitnessed(slot, name, id), 2, "TEAM_SELECT_PLAYER_SLOT_${slot}_VISUAL_WITNESS")
+            }
+            for ((name, id) in listOf("Fomantis" to 753, "Camerupt" to 323, "Snorlax" to 143)) {
+                f.publish(ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, name, id),
+                    3, "OPPONENT_SPECIES_OVERLAY_PIPELINE")
+            }
             fun cry(runner: Float) = BattleCryCandidatesMeasured("SPECIES_ENTRY", listOf(
                 BattleCryCandidateMeasurement(42, "golbat", .97f), BattleCryCandidateMeasurement(658, "other", runner)))
             val source = com.example.overdex.battle.audio.BattleCryListeningCue.candidateWitnessId

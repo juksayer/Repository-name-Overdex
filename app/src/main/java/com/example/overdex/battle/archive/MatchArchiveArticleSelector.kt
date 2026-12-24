@@ -104,6 +104,7 @@ object MatchArchiveArticleSelector {
             "OPPONENT_TRAINER_HAND_CAPTURE" -> crop.cropName == "OpponentTrainerHandCrop"
             FINAL_HIT_CROP_SOURCE -> crop.cropName in setOf("PlayerHpEvidenceCrop", "OpponentHpEvidenceCrop", "AnnouncementCrop")
             "CHARGED_IMPACT_HP_CAPTURE" -> crop.cropName == "ChargedImpactHpCrop"
+            "OPPONENT_ENTRY_HP_PAIR_CAPTURE" -> crop.cropName == "OpponentEntryHpPairCrop"
             "CHARGED_IMPACT_ANNOUNCEMENT_CAPTURE" -> crop.cropName == "AnnouncementCrop"
             "FORCED_REPLACEMENT_MESSAGE_CAPTURE" -> crop.cropName == "ForcedReplacementMessageCrop"
             "PLAYER_TERMINAL_VISUAL_CAPTURE" -> crop.cropName == "PlayerTerminalVisualCrop"

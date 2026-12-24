@@ -235,6 +235,44 @@ class BattleHudOverlayGeometryTest {
             dock.copy(height = requested.height, badgeJointPx = 0), pixel, 3.5f))
     }
 
+    @Test fun upperRosterStaysInThePixelBadgeGapAndNeverSpansTheNativeBadge() {
+        val calibration = pixel.copy(
+            opponentTeamInfoRegion = pixel.opponentTeamInfoRegion.copy(height = .047083333f),
+            opponentActiveTypeRegion = AnchorRegion(.8611111f, .033750005f, .13388889f, .024999999f),
+            decisionTimerRegion = AnchorRegion(.4074074f, .038333334f, .18518518f, .08916664f),
+            pointerCoordinatesRegion = AnchorRegion(0f, .059166662f, .993571f, .013333335f),
+        )
+        val geometry = BattleHudOverlayGeometry
+        val lower = geometry.livePanelBox(1440, 3040, null, calibration, 3.5f)
+        val upper = requireNotNull(geometry.upperRosterBox(1440, 3040, lower, calibration, 3.5f, 98))
+        assertTrue(upper.left >= 860)
+        assertTrue(upper.left + upper.width < 1240)
+        assertTrue(upper.top >= 98)
+        assertTrue(upper.top + upper.height < 180)
+        assertTrue(upper.top + upper.height < lower.top)
+        assertEquals(null, geometry.upperRosterBox(1440, 3040, lower, calibration, 3.5f, 150))
+        assertEquals(null, geometry.upperRosterBox(1440, 3040, lower.copy(badgeJointPx = 0), calibration, 3.5f, 98))
+        val wideType = calibration.copy(opponentActiveTypeRegion = AnchorRegion(.59f, .03f, .4f, .05f))
+        assertEquals(null, geometry.upperRosterBox(1440, 3040, lower, wideType, 3.5f, 98))
+    }
+
+    @Test fun threePixelNativeBallCropOverhangKeepsTheCurvedPixelDock() {
+        val geometry = BattleHudOverlayGeometry
+        val shortenedBadge = pixel.copy(opponentTeamInfoRegion = pixel.opponentTeamInfoRegion.copy(height = .047083333f))
+        val dock = geometry.livePanelBox(1440, 3040, null, shortenedBadge, 3.5f)
+        assertEquals(860, dock.left)
+        assertEquals(553, dock.width)
+        assertEquals(38, dock.badgeJointPx)
+        assertEquals(356, dock.top + dock.badgeJointPx)
+        val rendered = geometry.fieldWindowBox(dock, 84)
+        assertTrue(rendered.top + dock.badgeJointPx >= kotlin.math.ceil(
+            (shortenedBadge.opponentPokeBallsRegion.y + shortenedBadge.opponentPokeBallsRegion.height) * 3040).toInt())
+        assertTrue(rendered.top + rendered.height < shortenedBadge.announcementRegion.y * 3040)
+        // A calibrated box with its ears on the badge selects the same safe dock.
+        val manuallyAligned = dock.copy(top = 314, height = 654, badgeJointPx = 0)
+        assertEquals(dock, geometry.livePanelBox(1440, 3040, manuallyAligned, shortenedBadge, 3.5f))
+    }
+
     @Test fun pixelBadgeDockLiftsFivePhysicalPixelsOnceWithoutChangingTheSavedSeam() {
         val geometry = BattleHudOverlayGeometry
         val oldAnchor = BattleHudOverlayGeometry.PanelBox(759, 649, 553, 654)

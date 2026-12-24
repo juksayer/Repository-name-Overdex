@@ -76,6 +76,15 @@ class IncomingChargePanTest {
             opponent = right.copy(filledFraction = .32f)).disputesPlayer(896, pan, upper.copy(filledFraction = .3145f)))
     }
 
+    @Test fun centeredBarMatchingTheOpponentsHigherHpIsWithheldDuringTheChargePan() {
+        val lowPlayer = left.copy(filledFraction = 10f / 251f)
+        val highOpponent = right.copy(filledFraction = 151f / 251f)
+        val centeredAttacker = upper.copy(filledFraction = 151f / 252f)
+        val pair = IncomingChargePan(before, lowPlayer, highOpponent)
+
+        assertTrue(pair.disputesPlayer(896, pan, centeredAttacker, interior = 252, live = 151, pending = 0))
+    }
+
     @Test fun aConfirmedDefenderRemainsEligibleWhenOrangeClearsToTheAttackersPercentage() {
         val watch = prepared()
         val request = requireNotNull(watch.request(896, 1892, pan))

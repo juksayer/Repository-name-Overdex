@@ -382,6 +382,10 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     @Volatile private var visibleStatusBarHeightPx = 0
     @Volatile private var capturedOverlayRegion: AnchorRegion? = null
     private var overlayParams: WindowManager.LayoutParams? = null
+    private var upperRosterView: FrameLayout? = null
+    private var upperRosterParams: WindowManager.LayoutParams? = null
+    private val upperRoster = androidx.compose.runtime.mutableStateOf<BattleHudOverlayGeometry.PanelBox?>(null)
+    private var upperRosterRejected = false
     // The renderer and native window share one physical canvas for this overlay.
     private var fieldBodyCanvasWidthPx = 1
     private var fieldWindowScreenOffsetY: Int? = null
@@ -1200,6 +1204,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             initialLayout = savedBattleHudLayout,
                             maxBattlePanelHeightPx = battleHudBox.value.height,
                             badgeJointPx = battleHudBox.value.badgeJointPx,
+                            rosterAboveBadge = upperRoster.value != null,
                             overlapsNativeBadge = battleHudBox.value.badgeJointPx == 0 && battleHudBox.value.top < badgeCalibration.opponentTeamInfoRegion.let {
                                 ((it.y + it.height) * bounds.height()).roundToInt()
                             },
@@ -1261,6 +1266,22 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 view.getLocationOnScreen(location)
                 fieldWindowScreenOffsetY = location[1] - params.y
             }
+            val topRoster = if (view != null && view.isShown && !registrationMode &&
+                overlayAnchoredToBattleHud && DroidballOverlayPresentation.battleBadgeSeen.value &&
+                fieldEditorOriginalPosition == null && !upperRosterRejected) {
+                BattleHudOverlayGeometry.upperRosterBox(bounds.width(), bounds.height(), battleHudBox.value,
+                    badgeCalibration, resources.displayMetrics.density,
+                    maxOf(visibleStatusBarHeightPx, overlayWindowScreenOffsetY(view, params)))
+            } else null
+            if (topRoster != upperRoster.value) {
+                // Apply on the UI queue rather than attach another window during drawing.
+                view?.post {
+                    if (overlayView === view && view.isShown && overlayAnchoredToBattleHud &&
+                        DroidballOverlayPresentation.battleBadgeSeen.value && fieldEditorOriginalPosition == null)
+                        syncUpperRoster(topRoster)
+                    else syncUpperRoster(null)
+                }
+            }
             capturedOverlayRegion = if (view != null && view.isShown && !registrationMode &&
                 (!overlayAnchoredToBattleHud || DroidballOverlayPresentation.battleBadgeSeen.value)) {
                 val location = IntArray(2)
@@ -1309,6 +1330,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     android.view.View.VISIBLE
                 } else android.view.View.INVISIBLE
                 if (!showField) {
+                    syncUpperRoster(null)
                     capturedOverlayRegion = null
                     if (journey.fieldOwnsBody) com.example.overdex.media.DroidballJourneySounds.hidden(journey)
                 }
@@ -1457,6 +1479,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         fieldEditorResumeAtNanos = System.nanoTime() + 250_000_000L
         _frames.resetReplayCache()
         if (open) {
+            syncUpperRoster(null)
             // Let Android screenshots include the editor. fieldEditorBlocksCapture
             // pauses our visual readers, so its text cannot become game evidence.
             if (fieldEditorOriginalPosition == null) fieldEditorOriginalPosition = params.x to params.y
@@ -1640,6 +1663,75 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         if (view.isAttachedToWindow) windowManager.updateViewLayout(view, params)
     }
 
+    /** Physically separate windows leave the native badge touchable and readable.
+     * Geometry admits the upper strip only outside the relevant capture crops;
+     * the main window's capture rectangle must never span the transparent gap. */
+    private fun syncUpperRoster(target: BattleHudOverlayGeometry.PanelBox?) {
+        if (target == null) {
+            val old = upperRosterView
+            upperRosterView = null
+            upperRosterParams = null
+            upperRoster.value = null
+            if (old?.isAttachedToWindow == true) runCatching { windowManager.removeView(old) }
+            return
+        }
+        if (upperRosterRejected || upperRoster.value == target) return
+        val main = overlayView ?: return
+        val mainParams = overlayParams ?: return
+        val screenOffsetY = overlayWindowScreenOffsetY(main, mainParams)
+        val params = upperRosterParams ?: WindowManager.LayoutParams(
+            target.width, target.height, mainParams.type,
+            droidballOverlayWindowFlags(false), PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.TOP or Gravity.START }
+        params.width = target.width
+        params.height = target.height
+        params.x = target.left
+        params.y = target.top - screenOffsetY
+        if (params.y < 0) return
+        try {
+            val existing = upperRosterView
+            if (existing != null && existing.isAttachedToWindow) {
+                upperRoster.value = target
+                windowManager.updateViewLayout(existing, params)
+                return
+            }
+            val content = ComposeView(this).apply {
+                setContent {
+                    val actual = upperRoster.value
+                    if (actual != null) com.example.overdex.ui.components.BattleHudUpperRoster(
+                        (actual.height / resources.displayMetrics.density).dp)
+                }
+            }
+            val window = FrameLayout(this).apply {
+                addView(content, android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+                setViewTreeLifecycleOwner(this@DroidballService)
+                setViewTreeViewModelStoreOwner(this@DroidballService)
+                setViewTreeSavedStateRegistryOwner(this@DroidballService)
+                // If the platform shifts the rectangle, do not expose it over native evidence.
+                addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    val current = upperRoster.value ?: return@addOnLayoutChangeListener
+                    val location = IntArray(2)
+                    v.getLocationOnScreen(location)
+                    if (location[0] != current.left || location[1] != current.top ||
+                        v.width != current.width || v.height != current.height) {
+                        v.visibility = android.view.View.INVISIBLE
+                        upperRosterRejected = true
+                        v.post { syncUpperRoster(null) }
+                    }
+                }
+            }
+            upperRosterView = window
+            upperRosterParams = params
+            upperRoster.value = target
+            windowManager.addView(window, params)
+        } catch (error: Exception) {
+            upperRosterRejected = true
+            syncUpperRoster(null)
+            Log.e("BATTLE_HUD_UPPER_ROSTER", "Unable to place independent roster strip", error)
+        }
+    }
+
     private fun applyBattleHudWindowPosition(
         view: android.view.View,
         params: WindowManager.LayoutParams,
@@ -1734,6 +1826,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         }
 
         overlayAnchoredToBattleHud = false
+        syncUpperRoster(null)
         draggedBattleHudLayout = null
         draggedBattleHudOffsetY = null
         if (wasAnchored) {
@@ -1938,6 +2031,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         
+        syncUpperRoster(null)
         try {
             overlayView?.let { 
                 if (it.isAttachedToWindow) {

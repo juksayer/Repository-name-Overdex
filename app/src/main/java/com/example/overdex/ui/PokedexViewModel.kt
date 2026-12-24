@@ -1299,6 +1299,9 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
             onDepartureBurst = teamResourceSnapshotGate::requestDepartureCheck,
         ))
         observationDispatcher.register(activeHpBarWitness)
+        observationDispatcher.register(com.example.overdex.battle.observation.OpponentEntryHpCaptureWitness(
+            input, cropArtifactStore, activeHpEvidenceLive,
+        ))
         observationDispatcher.register(CropCaptureWitness(
             input = input,
             calibration = calibration,

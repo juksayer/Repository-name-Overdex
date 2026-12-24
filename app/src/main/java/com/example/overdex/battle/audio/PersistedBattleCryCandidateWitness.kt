@@ -32,7 +32,10 @@ class PersistedBattleCryCandidateWitness(private val context: Context, private v
                 val bytes = File(root, audio.artifact.relativePath).takeIf { it.isFile }?.readBytes() ?: return@collect
                 if (sha(bytes) != audio.artifact.sha256) return@collect
                 val query = WavPcm16.decode(bytes) ?: return@collect
-                val candidates = CryAcousticMatcher.rankPrepared(query, references)
+                // Keep every measured reference for the bounded battle roster.
+                // Several references for one species can otherwise crowd a
+                // living mirror or a replacement out of the stored top five.
+                val candidates = CryAcousticMatcher.rankPrepared(query, references, references.size)
                     .map { BattleCryCandidateMeasurement(it.speciesId, it.referenceSha256, it.similarity) }
                 match.custody.submitTestimony(
                     SourceId(observerId.id),

@@ -33,6 +33,7 @@ internal object DecisiveBattleCryRule {
         payload: BattleCryCandidatesMeasured,
         cueAtNanos: Long? = null,
         matchStartedAtNanos: Long? = null,
+        excludedSpeciesIds: Set<Int> = emptySet(),
     ): DecisiveBattleCryMatch? {
         if (!BattleCryListeningCue.accepts(payload.cueKind) || payload.candidates.isEmpty()) return null
         // A departure or VS recording can remain useful audio evidence, but it
@@ -44,7 +45,9 @@ internal object DecisiveBattleCryRule {
         // short post-roll just after GO; it cannot begin tens of seconds later.
         if (countdown && (cueAtNanos == null || matchStartedAtNanos == null ||
                 cueAtNanos - matchStartedAtNanos !in 0L..OPENING_AUDIO_TAIL_NANOS)) return null
-        val ranked = payload.candidates.sortedByDescending(BattleCryCandidateMeasurement::similarity)
+        val ranked = payload.candidates.filterNot { it.speciesId in excludedSpeciesIds }
+            .sortedByDescending(BattleCryCandidateMeasurement::similarity)
+        if (ranked.isEmpty()) return null
         val best = ranked.first()
         val runnerUp = ranked.firstOrNull { it.speciesId != best.speciesId } ?: return null
         val margin = best.similarity - runnerUp.similarity
@@ -63,49 +66,44 @@ class DecisiveBattleCrySpeciesWitness(
     override val name: String = "Decisive Battle Cry Species",
 ) : Observer {
     private var scope: CoroutineScope? = null
-    private val openingSideGate = OpeningCrySideGate()
 
     override fun start(match: Match) {
         if (scope != null) return
-        openingSideGate.reset()
         val sourceId = SourceId(observerId.id)
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob()).also { witnessScope ->
             witnessScope.launch {
+                val history = BattleCryEntryHistory(match.faintHistoryCache)
+                val speciesNames = mutableMapOf<Int, String>()
                 match.articles.collect { article ->
+                    history.observe(article)
                     val candidates = article.payload as? BattleCryCandidatesMeasured ?: return@collect
                     if (article.sourceId.id != BattleCryListeningCue.candidateWitnessId) return@collect
                     val cueAt = article.monotonicTimeNanos ?: return@collect
                     if (!match.battleHasStartedAt(cueAt)) return@collect
                     val matchStartedAtNanos = match.matchStarted.replayCache.firstOrNull()?.monotonicTimeNanos
+                    val possibleSides = candidates.candidates.map { it.speciesId }.distinct().associateWith { id ->
+                        val name = speciesNames[id] ?: match.pokemonKnowledge.getPokemonById(id)?.name
+                            ?.also { speciesNames[id] = it }
+                        name?.let { history.possibleSides(it, cueAt) } ?: ActivePokemonSide.entries.toSet()
+                    }
                     val decisive = DecisiveBattleCryRule.match(
                         candidates,
                         cueAtNanos = cueAt,
                         matchStartedAtNanos = matchStartedAtNanos,
+                        excludedSpeciesIds = possibleSides.filterValues { it.isEmpty() }.keys,
                     ) ?: return@collect
                     val species = match.pokemonKnowledge.getPokemonById(decisive.speciesId) ?: return@collect
-                    val attribution = match.entrySpeciesAttribution(species.name)
-                    val leadId = match.playerLeadSpeciesId()
-                    val side = when {
-                        candidates.cueKind == "SPECIES_ENTRY" && decisive.speciesId == leadId &&
-                            matchStartedAtNanos != null && cueAt <= matchStartedAtNanos + 3_000_000_000L ->
-                            openingSideGate.sidesFor(
-                                candidates.candidates.map { it.speciesId to it.similarity },
-                                leadId,
-                            ).singleOrNull()
-                        attribution?.side == ActivePokemonSide.OPPONENT ->
-                            ActivePokemonSide.OPPONENT
-                        candidates.cueKind == "SPECIES_ENTRY" &&
-                            attribution?.side == ActivePokemonSide.PLAYER ->
-                            ActivePokemonSide.PLAYER
-                        else -> null
-                    } ?: return@collect
+                    val eligibleSides = possibleSides.getValue(decisive.speciesId)
+                    // A shared cry cannot identify its trainer while both
+                    // copies remain possible, including at the opening.
+                    val side = eligibleSides.singleOrNull() ?: return@collect
 
                     match.custody.submitTestimony(
                         sourceId = sourceId,
                         payload = ActivePokemonSpeciesWitnessed(side, species.name, species.id),
                         timestamp = article.perceivedAt,
                         confidence = decisive.similarity,
-                        evidenceReferences = (listOf(article.id.value) + attribution?.evidenceArticleIds.orEmpty()).distinct(),
+                        evidenceReferences = (listOf(article.id.value) + history.evidenceAt(cueAt)).distinct(),
                         monotonicTimeNanos = article.monotonicTimeNanos ?: System.nanoTime(),
                     )
                 }
@@ -116,6 +114,5 @@ class DecisiveBattleCrySpeciesWitness(
     override fun stop() {
         scope?.cancel("Decisive battle cry species witness stopped")
         scope = null
-        openingSideGate.reset()
     }
 }

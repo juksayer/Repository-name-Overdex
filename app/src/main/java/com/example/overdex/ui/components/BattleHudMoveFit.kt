@@ -60,3 +60,21 @@ internal fun fitHudMoves(
     }
     return placed
 }
+
+/** Fixed Fast/Charged columns in the badge corridor. Each independently fills
+ * with measured whole rows, including neutral and resisted candidates. */
+internal fun fitSplitHudMoves(rows: List<HudMoveRow>, heights: List<Int>, available: Int): List<HudMovePlacement> {
+    require(rows.size == heights.size)
+    if (available <= 0) return emptyList()
+    return (0..1).flatMap { column ->
+        val indices = rows.indices.filter { rows[it].isFast == (column == 0) }
+        var used = 0
+        val ordered = if (indices.sumOf { heights[it] } <= available) indices else indices.sortedWith(
+            compareByDescending<Int> { rows[it].move.lastAnnouncementNanos ?: Long.MIN_VALUE }
+                .thenByDescending { rows[it].move.isConfirmed }
+                .thenByDescending { rows[it].move.effectivenessMultiplier })
+        ordered.mapNotNull { i ->
+            if (heights[i] > available - used) null else HudMovePlacement(i, column, used).also { used += heights[i] }
+        }
+    }
+}

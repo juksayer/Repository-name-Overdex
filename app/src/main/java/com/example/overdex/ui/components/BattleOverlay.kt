@@ -98,12 +98,62 @@ internal object BattleHudOverlayGeometry {
             announcementRegion, qteProgressTextRegion)
     }
 
+    /**
+     * An independent roster window fits above the badge only where it cannot
+     * touch the native status, type, timer, name, count or pointer crops.
+     * Never represent the two windows by a rectangle spanning the native badge.
+     */
+    internal fun upperRosterBox(displayWidth: Int, displayHeight: Int, dock: PanelBox,
+                                calibration: BattleCalibration, density: Float,
+                                statusBottom: Int): PanelBox? {
+        if (dock.badgeJointPx <= 0 || dock.height - dock.badgeJointPx > 100 * density) return null
+        val badge = calibration.opponentTeamInfoRegion
+        val badgeTop = kotlin.math.floor(badge.y * displayHeight).toInt()
+        val left = maxOf(dock.left, kotlin.math.ceil(badge.x * displayWidth).toInt()) + 2
+        var right = minOf(dock.left + dock.width,
+            kotlin.math.floor((badge.x + badge.width) * displayWidth).toInt()) - 2
+        var bottom = badgeTop - 2
+        val top = maxOf(statusBottom + 2, badgeTop - (34 * density).roundToInt(), 0)
+        val protected = protectedRegions(calibration) + with(calibration) {
+            listOf(trainerActiveTypeRegion, opponentActiveTypeRegion, decisionTimerRegion,
+                pointerCoordinatesRegion, exitIconRegion, trainerHpRegion, opponentHpRegion,
+                chargedImpactHpRegion, countdownRegion, vsScreenRegion, chargeMoveExecutionRegion)
+        }
+        for (region in protected) {
+            val l = kotlin.math.floor(region.x * displayWidth).toInt() - 1
+            val r = kotlin.math.ceil((region.x + region.width) * displayWidth).toInt() + 1
+            val t = kotlin.math.floor(region.y * displayHeight).toInt() - 1
+            val b = kotlin.math.ceil((region.y + region.height) * displayHeight).toInt() + 1
+            if (l >= right || r <= left || t >= bottom || b <= top) continue
+            if (l > left && l - left >= 3 * 23 * density) right = minOf(right, l)
+            else if (t > top) bottom = minOf(bottom, t)
+            else return null
+        }
+        val w = right - left
+        val h = bottom - top
+        return if (w >= 3 * 23 * density && h >= 19 * density)
+            PanelBox(left, top, w, h) else null
+    }
+
     fun defaultPanelBox(displayWidth: Int, displayHeight: Int, height: Int,
                         calibration: BattleCalibration, density: Float): PanelBox {
         val badge = calibration.opponentTeamInfoRegion
         val left = (badge.x * displayWidth).roundToInt()
         val right = ((badge.x + badge.width) * displayWidth).roundToInt()
-        val top = ((badge.y + badge.height) * displayHeight).roundToInt() + 1
+        val badgeSeam = ((badge.y + badge.height) * displayHeight).roundToInt()
+        // Independently measured count crops can protrude a few pixels past the
+        // badge. Preserve the joint at the nearest safe seam rather than reject
+        // the entire dock and relocate the HUD. Large differences still fall back.
+        val edgeTolerance = (5f * displayWidth / REFERENCE_WIDTH).roundToInt().coerceAtLeast(1)
+        val countSeam = listOf(calibration.opponentPokeBallsRegion, calibration.opponentShieldsRegion)
+            .filter { row ->
+                row.x * displayWidth < right && (row.x + row.width) * displayWidth > left &&
+                    row.y * displayHeight < badgeSeam &&
+                    (row.y + row.height) * displayHeight > badgeSeam + 1
+            }.map { row -> kotlin.math.ceil((row.y + row.height) * displayHeight).toInt() }
+            .filter { it > badgeSeam && it <= badgeSeam + edgeTolerance }
+            .maxOrNull()?.plus(1) ?: badgeSeam
+        val top = maxOf(badgeSeam, countSeam) + 1
         val clearance = protectedRegions(calibration).filter { region ->
             (region.x + region.width) * displayWidth > left && region.x * displayWidth < right &&
                 (region.y + region.height) * displayHeight > top
@@ -388,6 +438,7 @@ fun BattleOverlay(
     maxBattlePanelHeightPx: Int? = null,
     overlapsNativeBadge: Boolean = true,
     badgeJointPx: Int = 0,
+    rosterAboveBadge: Boolean = false,
     onDrag: (Float, Float) -> Unit = { _, _ -> },
     onDragFinished: () -> Unit = {},
     onHalfPositionsChanged: (Float, Float, Float, Float) -> Unit = { _, _, _, _ -> },
@@ -514,6 +565,7 @@ fun BattleOverlay(
                 maxBattlePanelHeightPx,
                 overlapsNativeBadge,
                 badgeJointPx,
+                rosterAboveBadge,
                 fieldMenuWidthPx,
                 fieldMenuHeightPx,
                 fieldBody.takeIf { journey.fieldOwnsBody },
@@ -535,6 +587,7 @@ private fun OverlayPanel(
     maxBattlePanelHeightPx: Int?,
     overlapsNativeBadge: Boolean,
     badgeJointPx: Int,
+    rosterAboveBadge: Boolean,
     fieldMenuWidthPx: Int,
     fieldMenuHeightPx: Int,
     fieldBody: (@Composable () -> Unit)?,
@@ -595,7 +648,7 @@ private fun OverlayPanel(
                 .then(if (badgeJointPx > 0 || !tightDock && !attachedBelowBadge) Modifier.battleHudBadgeBackground()
                     else Modifier.background(BattleHudBadgeStyle.background, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)))
                 .padding(start = 8.dp, end = 8.dp, top = with(density) { rosterTop.toDp() }, bottom = if (tightDock) 0.dp else with(density) { rosterBottom.toDp() })) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                if (!rosterAboveBadge) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     repeat(3) { index ->
                         val observed = opponentSpecies.getOrNull(index)
                         val reported = observed != null && com.example.overdex.battle.inference.TeamLossResolver.speciesKey(observed.speciesName) in trainerFaints
@@ -657,7 +710,7 @@ private fun OverlayPanel(
                             MovePossibilityLine(listOf(move), moveLabels, readableAppearance,
                                 assumedMove = estimate?.takeUnless { !isFast || it.moveIdentified }?.assumedMoveName,
                                 energy = estimate?.energy?.takeUnless { isFast },
-                                fastGain = fastGain.takeUnless { isFast }, compactIcons = tightDock)
+                                fastGain = fastGain.takeUnless { isFast }, compactIcons = tightDock || rosterAboveBadge)
                         }
                     }
                 }
@@ -670,7 +723,7 @@ private fun OverlayPanel(
                         Box(Modifier.padding(end = 2.dp)) { OpponentHudStatus(estimate) }
                     }
                 } else {
-                    FitBattleHudMoves(moveModifier, moves, readableAppearance, moveColumn) { OpponentHudStatus(estimate) }
+                    FitBattleHudMoves(moveModifier, moves, readableAppearance, moveColumn, splitByMoveType = rosterAboveBadge) { OpponentHudStatus(estimate) }
                 }
             }
             // Once explicitly selected, keep the experiment reachable after
@@ -689,6 +742,7 @@ private fun FitBattleHudMoves(
     rows: List<HudMoveRow>,
     appearance: HudMoveAppearance,
     moves: @Composable (List<HudMoveRow>) -> Unit,
+    splitByMoveType: Boolean = false,
     status: @Composable () -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
@@ -696,8 +750,8 @@ private fun FitBattleHudMoves(
         val height = constraints.maxHeight
         val rowHeight = maxOf(13.dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
             appearance.rowPaddingDp.dp.roundToPx()
-        val twoColumns = width >= 174.dp.roundToPx() && rows.size > 2 &&
-            height < rows.size * rowHeight + 16.dp.roundToPx()
+        val twoColumns = splitByMoveType || (width >= 174.dp.roundToPx() && rows.size > 2 &&
+            height < rows.size * rowHeight + 16.dp.roundToPx())
         val gutter = 4.dp.roundToPx()
         val start = if (twoColumns) gutter else 8.dp.roundToPx()
         val bottom = 2.dp.roundToPx()
@@ -705,7 +759,8 @@ private fun FitBattleHudMoves(
         val items = rows.mapIndexed { i, row ->
             subcompose(i) { moves(listOf(row)) }.single().measure(Constraints.fixedWidth(columnWidth))
         }
-        val placements = fitHudMoves(rows, items.map { it.height }, height - bottom, twoColumns)
+        val placements = if (splitByMoveType) fitSplitHudMoves(rows, items.map { it.height }, height - bottom)
+            else fitHudMoves(rows, items.map { it.height }, height - bottom, twoColumns)
         val contentHeight = placements.maxOfOrNull { it.top + items[it.index].height + bottom } ?: 0
         val statusRow = if (height > contentHeight) {
             subcompose("status") {
@@ -718,6 +773,28 @@ private fun FitBattleHudMoves(
                 items[index].placeRelative(start + column * (columnWidth + gutter), top)
             }
             statusRow?.placeRelative(0, contentHeight)
+        }
+    }
+}
+
+/** The compact, separately attached top strip shares the same roster state and taps. */
+@Composable
+internal fun BattleHudUpperRoster(height: Dp) {
+    val species by DroidballOverlayPresentation.opponentSpecies.collectAsState()
+    val faint by DroidballOverlayPresentation.trainerReportedFaints.collectAsState()
+    val forecast by DroidballOverlayPresentation.opponentEnergyHud.collectAsState()
+    Row(Modifier.fillMaxWidth().height(height)
+        .background(BattleHudBadgeStyle.background, RoundedCornerShape(5.dp)),
+        horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+        repeat(3) { index ->
+            val observed = species.getOrNull(index)
+            val reported = observed != null && com.example.overdex.battle.inference.TeamLossResolver.speciesKey(observed.speciesName) in faint
+            val ready = observed != null && !observed.isProvisional &&
+                opponentEnergySpeciesKey(observed.speciesName) in forecast.readyBench
+            OpponentSpeciesCell(observed, reported, ready, height) {
+                if (observed != null && !observed.isFainted)
+                    DroidballOverlayPresentation.toggleTrainerFaintReminder(observed.speciesName)
+            }
         }
     }
 }

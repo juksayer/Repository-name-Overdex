@@ -33,6 +33,18 @@ class MatchArchiveArticleSelectorTest {
         val wrongPurpose = rows.first().copy(articleId = "wrong-purpose", payload = payload.copy(cropName = "PlayerHpEvidenceCrop"))
         assertEquals(rows, select(rows + listOf(wrongSource, wrongPurpose)))
     }
+    @Test fun `compact preserves raw entry HP pairs without making them battle testimony`() {
+        val hash = "a".repeat(64)
+        val payload = ArchivedCropCaptured("artifacts/crops/sha256/${hash}.png", hash,
+            1, "image/png", "OpponentEntryHpPairCrop", 896, 1892, 45, 700, 800, 1250)
+        val start = timed("start", ArchivedMatchStarted, 10000)
+        val pair = timed("pair", payload, 10500).copy(sourceId = "OPPONENT_ENTRY_HP_PAIR_CAPTURE")
+        val later = timed("later", payload, 11000).copy(sourceId = "OPPONENT_ENTRY_HP_PAIR_CAPTURE")
+        val wrongSource = pair.copy(articleId = "wrong-source", sourceId = "OTHER_CAPTURE")
+        val wrongName = pair.copy(articleId = "wrong-name", payload = payload.copy(cropName = "UnrelatedCrop"))
+        assertEquals(listOf(start, pair, later), select(listOf(start, pair, later, wrongSource, wrongName)))
+    }
+
     @Test fun `compact keeps paired charge announcement even when OCR did not run`() {
         val crop = ArchivedCropCaptured("artifacts/crops/sha256/${"a".repeat(64)}.png", "a".repeat(64),
             1, "image/png", "AnnouncementCrop", 672, 1419, 40, 299, 642, 356)

@@ -128,6 +128,15 @@ class SpeciesCheckCoordinator(
         return state.window?.takeIf { capturedAt >= it.openedAt }
     }
 
+    /** Raw entry evidence may arrive after OCR closes the check. Select by its
+     * immutable capture clock; never reopen a species read or extend its deadline. */
+    @Synchronized internal fun opponentEntryEvidenceWindowAt(capturedAt: Long): Window? {
+        if (stopped) return null
+        return states.getValue(ActivePokemonSide.OPPONENT).recentWindows.values
+            .lastOrNull { capturedAt >= it.openedAt }
+            ?.takeIf { capturedAt - it.openedAt <= TARGET_NANOS }
+    }
+
     /** Two agreeing, distinct source frames; raw contradictory reads remain separate testimony. */
     @Synchronized fun read(side: ActivePokemonSide, windowId: Long, species: String?, cropId: String): List<String>? {
         if (stopped) return null

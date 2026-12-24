@@ -51,6 +51,19 @@ class BattleHudMoveFitTest {
         assertEquals(listOf(1, 0), fitHudMoves(rows, listOf(15, 15, 35), 30, false).map { it.index })
     }
 
+    @Test fun splitHudUsesBothColumnsAndRetainsAllFittingCandidates() {
+        val rows = listOf(row(1.0, fast = true, confirmed = true), row(.625, fast = true),
+            row(2.56), row(1.6), row(.625), row(1.0))
+        val fit = fitSplitHudMoves(rows, List(rows.size) { 15 }, 60)
+        assertEquals(rows.indices.toList(), fit.map { it.index })
+        assertEquals(listOf(0, 0, 1, 1, 1, 1), fit.map { it.column })
+        val compact = fitSplitHudMoves(rows, List(rows.size) { 15 }, 30)
+        assertEquals(listOf(0, 1, 2, 3), compact.map { it.index })
+        assertTrue(compact.all { it.top + 15 <= 30 })
+        val fallback = fitSplitHudMoves(rows, List(rows.size) { 15 }, 15)
+        assertEquals(listOf(0, 2), fallback.map { it.index })
+    }
+
     @Test fun wrappedRowsNeverPushAnotherColumnOutsideTheWindow() {
         val rows = listOf(row(1.0), row(1.6), row(2.56), row(1.6), row(1.6), row(1.6))
         val heights = listOf(12, 35, 23, 13, 16, 8)

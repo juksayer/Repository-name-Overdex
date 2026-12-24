@@ -28,7 +28,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
@@ -41,6 +43,7 @@ import coil.compose.AsyncImage
 import com.example.overdex.CalibrationManager
 import com.example.overdex.model.AnchorRegion
 import com.example.overdex.ui.components.CalibrationMode
+import com.example.overdex.ui.components.BattleHudBadgeShape
 import com.example.overdex.ui.components.CalibrationRegion
 import com.example.overdex.ui.components.TerminalText
 import com.example.overdex.ui.theme.TerminalGreen
@@ -1032,21 +1035,27 @@ fun MatchCalibrationScreen(
             onLoading = { renderedReference = null },
         )
 
-        // Selected Region Overlay (Draw ONLY the selected region's rectangle)
+        // Selected Region Overlay: the HUD uses the same curved contour as the field HUD.
         Canvas(modifier = Modifier.fillMaxSize()) {
             val color = TerminalPurple
             val stroke = 1.dp.toPx()
 
             if (imageViewport.width > 0f && imageViewport.height > 0f) {
-                drawRect(
-                    color = color,
-                    topLeft = Offset(
-                        imageViewport.left + activeRegion.x * imageViewport.width,
-                        imageViewport.top + activeRegion.y * imageViewport.height
-                    ),
-                    size = Size(activeRegion.width * imageViewport.width, activeRegion.height * imageViewport.height),
-                    style = Stroke(width = stroke)
+                val topLeft = Offset(
+                    imageViewport.left + activeRegion.x * imageViewport.width,
+                    imageViewport.top + activeRegion.y * imageViewport.height
                 )
+                val regionSize = Size(activeRegion.width * imageViewport.width, activeRegion.height * imageViewport.height)
+                if (selectedRegion == CalibrationRegion.BATTLE_HUD && regionSize.width > 0f && regionSize.height > 0f) {
+                    // Draw the actual HUD outline at the adjustable box's size. The Y
+                    // coordinate is the top of the ears, not the lower central seam.
+                    val hudOutline = BattleHudBadgeShape.createOutline(regionSize, layoutDirection, this) as Outline.Generic
+                    translate(left = topLeft.x, top = topLeft.y) {
+                        drawPath(hudOutline.path, color, style = Stroke(width = stroke))
+                    }
+                } else {
+                    drawRect(color = color, topLeft = topLeft, size = regionSize, style = Stroke(width = stroke))
+                }
                 if (selectedRegion == CalibrationRegion.TRAINER_INACTIVE_POKEMON) {
                     val middleY = imageViewport.top + (activeRegion.y + activeRegion.height / 2f) * imageViewport.height
                     drawLine(
