@@ -23,5 +23,5 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "Overdex"
-include(":app")
+include(":app", ":replay-core")
  

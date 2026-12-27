@@ -1313,7 +1313,10 @@ private fun ReadyReplayContent(
         val arena = remember(replayArchive, battlefieldPreference, battlefieldReview) {
             resolveReplayArena(replayArchive, battlefieldPreference, battlefieldReview)
         }
-        ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena, preparedArt = preparedArt)
+        ReplayBattlefieldCapture(context) { captureModifier ->
+            ReplayBattlefield(scene, cursor, context, speciesTypes, playerTypeReference, arena,
+                preparedArt = preparedArt, modifier = captureModifier)
+        }
     }
 }
 
@@ -1421,8 +1424,9 @@ internal fun ReplayBattlefield(scene: ReplayScene, cursor: Long, context: Contex
                                speciesTypes: Map<String, List<PokemonType>> = emptyMap(),
                                playerTypeReference: String? = null,
                                arena: ReplayArenaChoice? = null,
-                               preparedArt: Map<ReplaySpriteArtKey, ReplaySpriteArt> = emptyMap()) {
-    Box(Modifier.fillMaxSize()) {
+                               preparedArt: Map<ReplaySpriteArtKey, ReplaySpriteArt> = emptyMap(),
+                               modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxSize()) {
         Box(
             Modifier
                 .fillMaxSize()
