@@ -1,5 +1,7 @@
 package com.example.overdex.battle.replay
 
+import com.example.overdex.battle.inference.FinishingCandidates
+
 import com.example.overdex.battle.archive.*
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -437,10 +439,10 @@ class ReplayFinishingAttributionTest {
         val charge = MatchReplayModel(match(chargeRows() + faint)).finishingChargeAssociations.single()
         val second = fast.copy(reception = null, moveArticleIds = fast.moveArticleIds + "same-use-audio",
             audioArticleIds = listOf("audio"), basis = "audio inference")
-        val merged = ReplayFinishingAttributions.resolve(listOf(fast, second)) { true }.single()
+        val merged = FinishingCandidates.resolve(listOf(fast, second)) { true }.single()
         assertEquals(fast.reception, merged.reception)
         assertTrue(merged.evidenceArticleIds.containsAll(listOf("audio", "same-use-audio")))
-        val conflict = ReplayFinishingAttributions.evaluate(listOf(fast, charge)) { null }
+        val conflict = FinishingCandidates.evaluate(listOf(fast, charge)) { null }
         assertTrue(conflict.links.isEmpty())
         assertEquals(setOf(fast, charge), conflict.rejections.map { it.candidate }.toSet())
         assertTrue(conflict.rejections.all { "disagree" in it.reason })

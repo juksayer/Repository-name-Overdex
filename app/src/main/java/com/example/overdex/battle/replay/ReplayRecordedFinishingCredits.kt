@@ -1,6 +1,7 @@
 package com.example.overdex.battle.replay
 
 import com.example.overdex.battle.archive.*
+import com.example.overdex.battle.inference.TerminalExchangeEvidence
 import com.example.overdex.battle.inference.FastMoveUseEvidence
 import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.battle.custody.FastMoveSoundMeasured
@@ -66,14 +67,29 @@ internal object ReplayRecordedFinishingCredits {
                     hit.attackerSpeciesName, null, false, refs + decision.articleId, ownerOnly = true,
                     attackerAppearanceAtNanos = owner.monotonicTimeNanos)
             }
-            if (hit.basis != LiveFinishingHitResolver.FINAL_CRY_OWNER) return@mapNotNull null
+            if (hit.basis == MatchEndAttackCredit.FOLLOWUP_BASIS) {
+                // Shared Match adjudication already selected a likely move, not a lethal
+                // occurrence. Do not promote its source use to a measured hit.
+                val useRow = byId[hit.moveArticleId] ?: return@mapNotNull null
+                val use = useRow.payload as? ArchivedFastMoveUseObserved ?: return@mapNotNull null
+                if (faintId !in refs || useRow.articleId !in refs || loss.side != hit.damagedSide ||
+                    loss.speciesName != hit.recipientSpeciesName || use.attackingSide != hit.attackingSide ||
+                    use.damagedSide != loss.side || use.attackerSpeciesName != hit.attackerSpeciesName ||
+                    hit.moveName.isBlank() || hit.cryArticleId != null ||
+                    useRow.monotonicTimeNanos != hit.moveSourceAtNanos || faint.monotonicTimeNanos != hit.landingAtNanos)
+                    return@mapNotNull null
+                return@mapNotNull faintId to ReplayLastWitnessedAttack(hit.landingAtNanos,
+                    hit.attackerSpeciesName, hit.moveName, false, refs + decision.articleId, ownerOnly = true)
+            }
+            val inferred = hit.basis == TerminalExchangeEvidence.FAST
+            if (!inferred && hit.basis != LiveFinishingHitResolver.FINAL_CRY_OWNER) return@mapNotNull null
             val cry = byId[hit.cryArticleId] ?: return@mapNotNull null
             val cryAt = cry.monotonicTimeNanos ?: return@mapNotNull null
             if (faintId !in refs || cry.articleId !in refs || loss.side != hit.damagedSide ||
                 !loss.speciesName.equals(hit.recipientSpeciesName, true) ||
                 (cry.payload as? ArchivedBattleCryLocalized)?.speciesId != loss.speciesId ||
                 cryAt != faint.monotonicTimeNanos) return@mapNotNull null
-            faintId to ReplayLastWitnessedAttack(cryAt, hit.attackerSpeciesName, null, false,
+            faintId to ReplayLastWitnessedAttack(cryAt, hit.attackerSpeciesName, hit.moveName.takeIf { inferred }, false,
                 refs + decision.articleId, ownerOnly = true)
         }.toMap()
     }
@@ -85,7 +101,7 @@ internal object ReplayRecordedFinishingCredits {
         otherLinks: List<ReplayFinishingAttribution>,
         actorAt: (String, Long) -> ReplayCombatant?,
         appearanceAt: (String, Long) -> Long,
-        revisions: List<ArchivedRealityArticle> = reviewedBannerCredits(archive),
+        revisions: List<ArchivedRealityArticle> = FinishingCreditContract.reconciledRows(archive),
         sameAnnouncementEpisode: (Long, Long) -> Boolean = { first, second -> first == second },
         matchEndChargeEvidenceByFaintId: Map<String, List<String>> = emptyMap(),
     ): List<ReplayFinishingAttribution> {
@@ -180,7 +196,7 @@ internal object ReplayRecordedFinishingCredits {
                             hit.basis != LiveFinishingHitResolver.CRY_EFFECT)) return@mapNotNull null
                     if (source is ArchivedFastMoveUseObserved && (source.attackingSide != hit.attackingSide ||
                             source.damagedSide != hit.damagedSide)) return@mapNotNull null
-                    val same = otherLinks.filterIsInstance<ReplayFinishingFastAssociation>().firstOrNull {
+                    val same = otherLinks.filterIsInstance<ReplayFinishingFastAssociation>().singleOrNull {
                         move.articleId in it.moveArticleIds && it.recipientAppearanceAtNanos == targetAt &&
                             it.attackerAppearanceAtNanos == ownerAt && it.attackingSide == hit.attackingSide }
                     ReplayFinishingFastAssociation(hit.attackingSide, owner.speciesName, hit.damagedSide, target.speciesName,

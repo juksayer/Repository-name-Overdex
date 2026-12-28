@@ -321,18 +321,19 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         }
 
         internal fun requestFinalExchangeAudio(side: com.example.overdex.battle.custody.ActivePokemonSide,
-            at: Long, attemptStart: Long): FinalExchangeAudio? = requestExchange(side, at, attemptStart)
+            at: Long, attemptStart: Long, extendedSliver: Boolean = false): FinalExchangeAudio? =
+            requestExchange(side, at, attemptStart, extendedSliver)
 
         internal fun requestEndingCryAudio(at: Long, attemptStart: Long): FinalExchangeAudio? =
             requestExchange(null, at, attemptStart)
 
         private fun requestExchange(side: com.example.overdex.battle.custody.ActivePokemonSide?,
-            at: Long, attemptStart: Long): FinalExchangeAudio? {
+            at: Long, attemptStart: Long, extendedSliver: Boolean = false): FinalExchangeAudio? {
             val service = activeService ?: return null
             return synchronized(service.audioCollectorLock) {
                 val (format, source) = service.runningAudioFormat ?: return@synchronized null
                 val ring = service.cueCenteredAudio
-                val ticket = if (side != null) ring.requestFinalExchange(side, at, attemptStart) else {
+                val ticket = if (side != null) ring.requestFinalExchange(side, at, attemptStart, extendedSliver) else {
                     if (source != "PLAYBACK_POKEMON_GO") return@synchronized null
                     ring.requestEndingCries(at, attemptStart)
                 }

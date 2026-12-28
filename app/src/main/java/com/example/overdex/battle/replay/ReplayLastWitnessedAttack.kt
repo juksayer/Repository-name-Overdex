@@ -13,8 +13,10 @@ data class ReplayLastWitnessedAttack internal constructor(
     /** Source-time appearance for terminal credit without an identified attack. */
     val attackerAppearanceAtNanos: Long? = null,
 ) {
+    internal val inferredFast get() = ownerOnly && moveName != null
     internal val label: String
-        get() = if (ownerOnly) "KO credited to ${BattleSpeciesDisplay.name(attackerSpeciesName)}" +
+        get() = if (inferredFast) "$moveName by ${BattleSpeciesDisplay.name(attackerSpeciesName)} · inferred"
+        else if (ownerOnly) "KO credited to ${BattleSpeciesDisplay.name(attackerSpeciesName)}" +
             if (attackerAppearanceAtNanos != null) " · move unknown" else ""
         else "${moveName ?: if (charged) "Charged Move" else "Fast Move"} by ${BattleSpeciesDisplay.name(attackerSpeciesName)}"
 

@@ -118,6 +118,26 @@ class ReplayTerminalEmptyChargeTest {
         assertNull(marker.finishingAttribution)
         assertFalse(model.finishingAttributions.any { it.recipientSpeciesName == "Bastiodon" })
         assertTrue(model.eventMarkers.none { it.kind == ReplayEventMarkerKind.FAINT && it.label.contains("Bastiodon") })
+        // The prepared renderer preserves the unverified charge hypothesis (and never
+        // promotes it to a faint or KO), including its exact evidence attachment.
+        val beforeEnd = model.sceneAt(model.endNanos)
+        val prepared = model.preparePlayback()
+        val trapped = java.lang.Boolean.getBoolean("overdex.finishingTrap.active")
+        if (trapped) {
+            System.clearProperty("overdex.finishingTrap.attempt")
+            System.setProperty("overdex.finishingTrap.armed", "true")
+        }
+        try {
+            val fresh = MatchReplayModel(prepared)
+            assertEquals(guess, fresh.likelyTerminalFinisher)
+            assertEquals(model.eventMarkers, fresh.eventMarkers)
+            assertEquals(beforeEnd, fresh.sceneAt(fresh.endNanos))
+            assertNull(fresh.sceneAt(guess.releaseAtNanos).likelyFinisher)
+            assertEquals(model.finishingAttributions, fresh.finishingAttributions)
+        } finally {
+            if (trapped) System.clearProperty("overdex.finishingTrap.armed")
+        }
+        if (trapped) assertNull(System.getProperty("overdex.finishingTrap.attempt"))
         assertEquals(before, MatchArchiveSerializer.serialize(original))
     }
 }

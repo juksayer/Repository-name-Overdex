@@ -1209,6 +1209,14 @@ connection interruption or match end cuts the rhythm. A first count only
 establishes a baseline. A count cut alone assigns no faint or KO credit.
 A charge or shield sequence pauses ordinary cycles. A late QTE grade can bound
 its opening when the previously visible charge buttons have disappeared.
+A complete first loss followed by a partial read of a displaced/smaller
+ring is not a return to ordinary play when an accepted grade corroborates
+the phase. A last supported damage receipt may share that first loss frame:
+retain it and withhold only later speculative cycles. A compatible returning
+control, subsequent supported attack, changed geometry, interruption or
+missing grade invalidates that estimate. Validated on the December 28 12:28
+Pixel recording: the +67.480 Confusion receipt survives, and speculative
++69.480/+71.480 cycles are removed; Trailblaze credit remains unchanged.
 Keep every supported attack in that interval. When the same pair returns,
 visible battlefield controls or a supported ordinary cycle can restart playback.
 Independently supported attacks already in flight keep their evidence. A
@@ -1217,7 +1225,22 @@ returning Pokémon needs a new timing anchor.
 When reliable whole-bar readings bracket a beat and rule out the previously
 measured damage to that recipient at the available pixel resolution, Replay
 suppresses the inferred attacks and waits for another supported use on that
-side. If two predicted attacks span one resolved loss, the measured live edge,
+side.
+A native incoming-charge cue can close the ordinary window before the usual
+settling delay. For an extra projected player beat only, a prior supported
+damage tick with paired native complete profiles and a later matching positive
+live edge with no orange, beyond the normal landing jitter and before the
+cue, can veto the projection. Require the same recipient appearance and
+ordinary geometry, corroborating continuous numeric readings, no intervening
+stat change, contradictory profile, other loss, or capture gap. Compare the
+relative live-edge changes so a consistent small rail offset is not itself
+damage. Do not use the moved camera bar. In the December 28 12:28 Pixel fixture,
+the source +12.413 Low Kick reduces Sneasel from 129 to 89 live columns with
+39 orange; the +14.114 complete ordinary profile retains 89 with zero orange
+before Attack incoming at +14.464. The source-timed hit survives; the
+extra +13.644 projected Low Kick is not a witnessed attack. This gate does not
+reject independently supported uses or assign damage or credit.
+ If two predicted attacks span one resolved loss, the measured live edge,
 orange trail and settled positive HP can place one inferred landing at the
 first frame showing that loss. Missing frames, an unreadable bar or an
 unresolvable change leave the timing open. At the end of a match, the losing
@@ -1348,6 +1371,27 @@ during QTE, or a team-count drop with unresolved ownership), do not promote
 the proposed explanation to a named faint. This is a presentation requirement,
 not authority to write an inferred Event back as original Testimony or a
 claim that every existing Replay path already meets it.
+
+**MOVE-05 — Finishing ownership across publication and playback.**
+
+Every confirmed faint opens one review keyed to that faint. Search the opposing
+attack history on the source clock. A late report may revise the same claim
+without creating another attack, faint or landing. A known opposing appearance
+can own a KO without a known move. That partial decision supplies no impact time
+or animation. Match results alone do not prove a faint. A native ball decrease
+leaves another team member, and a reading of zero balls is invalid.
+
+A saved performance with a named faint can remain credited when the sprite track
+has a gap. Require the cited occurrence, source side and time, consistent
+identities, and no block or stronger contradiction. A withdrawal removes that
+occurrence from consideration. Two conflicting candidates cannot be resolved by
+their order in the file. Simultaneous KOs require two directed decisions.
+
+Live suggestions remain provisional. Drain accepted testimony before publishing
+the final revision. Prepare the evidence available in a legacy archive once per
+view, keeping the original rows and clocks. Freeze the decisions, source citations,
+and which impacts were observed or inferred before exposing playback. Entering
+Replay, seeking, rewinding or casting must never select a different owner.
 
 **MOVE-05 — two paths to finishing-hit credit in completed Replay.**
 Either path can establish one KO link. In both paths, resolve the attacker,
@@ -1954,6 +1998,23 @@ the louder call. Preserve the measured scores and onsets, merge overlapping
 reports of the same call, and keep entrance sounds separate. A clipped onset
 alone cannot certify a complete cry. A call alone in this recording step
 assigns no side, faint or KO credit.
+
+### Naming an already-credited opponent Fast Move from repeated audio (completed review)
+
+If an independently confirmed final player faint already has a sided FAST KO credit
+but its move name is unknown, two distinct HP-border-supported opponent uses on the
+same appearance can corroborate a repeated candidate from two nonoverlapping,
+hash-verified audio clips. Require a complete appearance-scoped move reference pool
+matching the recorded search and current catalogue, exclude the player's configured
+move, use the existing coherent mixed-waveform fragments, and check both source-time
+spacing and mechanical duration. A competing candidate, charge, appearance change,
+missing clip/pulse, shared move or contradictory known identity leaves the name
+unresolved. Preserve both source measurements and append a named revision of the
+same existing credit; neither the hit clock nor the cry/faint clock changes.
+This is a completed-match inferred move name, not a new witnessed attack or an
+exact live energy award. Dec 21 07:50, Lopunny / Corviknight, is the initial
+recorded test; the screen recording and two separately retained clips support Low
+Kick. Do not derive a move name from legality or cadence alone.
 
 ### A retained announcement and a separate last-opponent cry
 
@@ -3290,3 +3351,189 @@ remain separate work.
 Compact archives must retain the bounded entry-pair crops even before an
 interpretation cites them; the exact capture source and purpose grant raw
 evidence retention only, never HP attribution.
+
+### Final knockout and terminal-credit classification (December 27, 2026, proposed)
+
+**END-CREDIT-01 — trainer direction.** On a confirmed final faint, resolve its
+cause separately from the faint, survivor count, result and appearance identity.
+A confirmed timeout may end the match without any final faint. Always compare
+the source-time ordering of the two sides' attacks, impact, pending damage,
+departure and match end. One terminal classification per independently established
+faint (per side for a simultaneous KO); one independently established ending
+reason per match. A missing cause must not prevent a confirmed faint.
+
+| Classification | If… | Then… |
+| --- | --- | --- |
+| Fast Move KO | A supported Fast Move lands on the final combatant and causes its departure. | Credit the identified attacker and that Fast Move. |
+| Charged Move KO | A supported, unblocked Charged Move lands and causes the final combatant's departure, without a separate lethal follow-up. | Credit the identified attacker and Charged Move. |
+| Post-charge follow-up KO | The combatant survives the Charged Move, but has insufficient HP to survive the next supported Fast Move, or a separately supported queued Fast Move resolves as the charged exchange ends. | Credit the actually lethal Fast Move to its attacker, not the preceding charge. Preserve any pending damage and its resolution/cancellation. A red sliver or proximity to a charge alone is insufficient. |
+| Secondary-effect KO | A supported secondary attack (for example, a spat-out fish/projectile) causes the final combatant's departure rather than the primary strike. | Credit the attacker and relevant attack; distinguish the secondary effect from its triggering move, retaining both where identifiable. This mechanism requires its own supporting observations; do not assume every such effect is lethal or enabled. |
+| Timeout | An independently supported battle timeout determines the result before a terminal knockout is established. | Attribute the ending to **Time**, not to a Pokémon or move. Do not manufacture a faint, KO, depletion or attack. See END-08. A real faint before timeout retains its own credit. |
+| Unresolved | The cause cannot yet be distinguished, or contrary evidence leaves more than one credible attack. | Preserve the known faint, optional owner-only credit and source references. Re-review surrounding evidence or accept attributed trainer review; resolve or leave unknown rather than fabricate a move. |
+
+A confirmed concession remains a distinct non-attack ending under END-07 and
+END-07a. A result animation, disconnect, blocked strike, living switch, stopped
+capture, or missing badge cannot alone prove a faint or timeout. A charged
+exchange is a phase, not necessarily the lethal action; distinguish a delayed
+charged impact from a Fast Move that lands afterward. An identified configured
+Fast Move establishes the move name for that appearance, not that it landed.
+Alternative corroboration may establish a hit when an individual witness
+misses it (EVIDENCE-ALT-01); disqualifying evidence must remain effective.
+
+**Decision ownership:** the shared battle resolver shall produce the cause,
+attacker/recipient appearances, relevant move or effect, confidence/status and
+source references before Replay presentation. Preserve performed/impact/faint
+timestamps separately (estimated times explicitly labeled). Export, statistics,
+and Replay consume that same decision. Re-review appends a new attributed
+decision rather than rewriting original testimony; no presentation-time
+independent cause determination or double KO award.
+
+**Acceptance, not implementation:** one positive and one contradiction control
+per branch; retain living switches, shields, concessions and the December 21
+12:55 simultaneous draw and both KO credits. December 27 Pixel 4 XL 18:36
+archive `e2e3703f-fe7c-466d-bd6b-6294808748b9` is a held-out ordinary Fast Move
+candidate: Corviknight enters at GO+143.476, configured Sand Attack identified
+at +144.227, Skeledirge's bar declines from 24 live columns to 9, final
+departure cry at +146.723, win at +152.114. The live record credits the owner
+but the move is unknown; the paired screen recording shows the final fast
+exchange. Recover the supported move without inventing a timed use or
+borrowing an earlier opponent's attack. Rule and terminology are proposed;
+no application code or validation claim is implied by this entry.
+
+**Finishing-credit preparation (December 27).** The live resolver checks the
+opposing history at the faint's source time. On drain, a supported name can
+extend an owner-only decision for that same faint. Preserve the earlier article
+and cite it from the revision. The latest valid decision describes one KO.
+The name-only Fast Move inference requires an established final cry, an
+identified opposing appearance and one compatible Fast Move, with corroborating
+complete bar measurements during the short exchange. Pending orange alone
+cannot establish a hit. On conflicting equipment, competing attacks, interrupted
+capture, bad measurements or later survival, withhold this inference.
+An inferred name supplies neither a performed time nor an observed impact.
+An explicit timeout cue can identify a non-KO ending. A result alone cannot.
+
+Prepare and freeze the finishing decisions before presenting frames. A renderer
+can interpolate at any position without reopening the decision. An older ZIP
+may have no final decision or insufficient appearance evidence. Prepare a
+read-only projection for that input and keep unresolved credits visible in
+the audit. This does not migrate the ZIP or certify a secondary-effect KO.
+
+**END-QUIT-01 — native opponent-quit notification (trainer report, December 27,
+2026; unverified capture).** The trainer saw text approximately “Opponent has
+quit the battle” nearer the VS-screen text position than the regular
+announcement position. It may have occurred with observation disabled; neither
+of today's two preserved match timelines contains that wording. Do not infer
+exact bounds, literal text, availability or duration from the report. Earlier
+[official PvP known-issue reporting](https://niantic.helpshift.com/hc/fr/6-pokemon-go/faq/5505-new-pvp-battle-system-known-issues/?contact=1&l=id&p=web)
+also identified that message during failed matchmaking, including incorrect
+losses; the English help-center page now redirects to an updated issues list.
+The notification alone is therefore not proof of voluntary surrender or win.
+
+If captured after confirmed battle start, preserve the complete native crop,
+exact text, source-frame clock, current phase and result as separate evidence.
+Recheck a bounded VS-centered region around a departure, terminal result cue
+or abrupt transition; measure it against an actual full-screen sample before
+selecting the crop or adding a reader. Retain the normal announcement and
+result checks. Corroborate the in-battle quit notification with cessation and
+the recorded result for an opponent-quit ending; distinguish voluntary
+concession from disconnect when possible. A pre-GO message, inconsistent loss,
+resumed play, or capture gap remains unresolved or a matchmaking interruption,
+not a fabricated concession, faint or attack credit. A controlled paired
+friendly battle with one trainer surrendering after GO would provide the first
+positive calibration fixture; use a pre-GO failed attempt or ordinary terminal
+KO as a counterexample. No implementation or coverage claim yet.
+
+Follow-up December 27: all four Moondrop archives were copied and hash-checked.
+Three contained losses, and the fourth stopped before an accepted Match Start.
+None supplied recognizable opponent-quit text. The positive fixture remains
+unavailable; no placement or reliability conclusion follows.
+
+**END-CREDIT-01 acceptance baseline (December 27):** the standalone
+[`TerminalCreditScenariosTest`](../../tools/replay-acceptance/TerminalCreditScenariosTest.kt)
+and [runner](../../tools/replay-acceptance/run-terminal-scenarios.sh) exercised
+the previously verified production JVM distribution: 13 passed, 2 failed, 1
+blocked. Named synthetic fast/charged, post-charge survival, unresolved/review,
+blocked-charge, living-switch, concession and recorded simultaneous-draw
+controls passed. The held-out 18:36 Pixel Sand Attack remains unnamed; a
+synthetic native timeout plus recorded result has no explicit Time attribution
+but does not invent a faint. Secondary-effect positive awaits source-reviewed
+fixture and effect witness; the unsupported-effect control passed. No
+production behavior changed by this acceptance suite. Keep these failures
+visible until the shared resolver/terminal result contract addresses them.
+
+**END-CREDIT-01 retention addendum (December 28, 2026).** In the 09:57
+Pixel match, two complete opponent LIVE_COLOR reads were 14 live of 251/250
+interior columns, with 23/20 orange damage columns. The screen recording
+shows Vaporeon surviving Rage Fist and then departing after Annihilape's
+Low Kick, while the archive contained only the first two faints and a WIN.
+
+A valid complete live bar at or below 10% live fill, even with no orange
+trail, now independently requests *raw evidence retention*. The new
+provisional route keeps spaced recipient-side samples from 0.75 seconds
+before to 4 seconds after the cue, with a 500 ms sampling interval except
+near the cue. It ranks below the existing complete-color attention
+and confirmed-faint routes, preserves the 24 MB crop cap, and requests
+a source-anchored 5.5-second audio clip (1.5 seconds pre-roll, 4 seconds
+post-roll), subject to genuine capture continuity and match boundaries.
+The compact archive retains these source-linked clips without requiring a
+recognition. Original strong color-trigger audio retains the prior duration.
+A low bar, orange trail, missing beam or WIN does not prove a faint or KO;
+only existing independent witnesses/resolvers decide those. Larger
+retention is a scheduling/recording policy, not a change to truth thresholds.
+The actual Pixel readings and bounded-memory/audio/compact-export controls
+are covered by executable regressions; new live-device acceptance remains
+necessary because the missing source frames cannot be retroactively captured.
+
+**END-CREDIT-02 — compare competing endings (trainer direction, December 28,
+2026).** At Match End with drained testimony, independently establish the final
+appearance and evaluate the plausible terminal outcomes rather than requiring
+a single departure witness. Consider direct fast hit, unblocked charge,
+post-charge follow-up, secondary effect, simultaneous departure, timeout,
+concession and unresolved. Rank by independent source-linked observations
+that fit the timeline and explicit evidence against the competing explanation;
+do not count repeated OCR of one banner or overlapping audio as independent
+votes. Stronger positive evidence supersedes a weaker candidate. Missing
+testimony is not contradictory testimony. A known living replacement,
+settled surviving HP, shield, supported later attack, concession, interrupted
+observation or incompatible result must limit or defeat the corresponding
+candidate. Do not interpret a missed badge or result alone as a KO.
+
+The winning explanation with a unique supported causal chain may be labeled
+**inferred** even in the absence of a particular cry, ball drop, empty rail,
+or particle witness. Preserve conflicting testimony and mark a tie or
+insufficient support unresolved; do not manufacture an attack onset, a
+measured landing, cry, or exact faint clock. Use a timed evidence window when
+the endpoint is not witnessed. The adjudicator belongs to Match completion
+and archive re-review; Replay consumes its finalized decision. A candidate
+ranking is not a probability or new witness. Validate against the two
+December 28 Pixel fixtures (Low Kick / Vaporeon and Hydro Pump / Solrock),
+the simultaneous 12:55 draw, living switch, blocked charge, concession,
+timeout and no-terminal-evidence controls. This rule is a proposed decision
+contract, not a claim that implementation or live acceptance is complete.
+
+**END-CREDIT-02 initial implementation and focused verification (December 28):**
+the existing completed-match resolver now has two independently supported
+routes when a timed departure is absent. A named charge, last native ball,
+same-appearance pre-impact live bar and repeated full-rail depleted live
+colour with consistent orange damage can support an inferred charge KO.
+A one-column reading between the two depleted observations is ambiguous,
+not a confirmed survival. A later positive bar or competing attack defeats
+that route. The follow-up route uses a named charge, two retained live-sliver
+observations and a subsequent correctly attributed Fast Move use with an
+identified move and last native team ball. It selects a likely move only,
+not the lethal use or its time; an unrecorded concession is still possible.
+The result is the upper bound on the inferred faint, not a witnessed cry.
+Match completion appends the inferred faint and its cited credit before
+the publication gate drains; archive review uses the same resolver. The
+presentation adapter neither awards extra energy nor creates a lethal
+Fast Move for the inferred follow-up.
+
+The saved 10:26 Hydro Pump/Solrock and 09:57 Low Kick/Vaporeon fixtures
+passed archive and sealed-live-ledger adapter checks, and Replay displays
+inferred credit with no observed impact time. Missing HP, blocked charge,
+later survival, interruption, timeout, explicit concession, and missing
+follow-up controls passed. Eight prior scorecard checks unchanged; 15
+terminal acceptance checks passed, one real secondary-effect KO remains
+blocked on a source-reviewed fixture. Fresh Android compilation and live
+device acceptance are separate requirements; no claim of universal
+coverage or exact terminal animation timing.

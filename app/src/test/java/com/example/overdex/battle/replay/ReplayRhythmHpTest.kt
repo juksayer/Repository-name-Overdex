@@ -22,6 +22,44 @@ class ReplayRhythmHpTest {
                      start: Long = 0, end: Long = 10000, supported: List<ReplayFastMoveCycle> = emptyList()) =
         ReplayRhythmHp(samples, ReplayHpEvidence(samples), supported).contradicts(cycle, ms(5000), ms(start), ms(end))
 
+    @Test fun nativeLiveEdgeSettledBeforeIncomingChargeVetoesOnlyAnExtraBeat() {
+        // A real 40-column Low Kick is followed by a pause. The opponent's
+        // warning hides the ordinary bar before the normal settle deadline.
+        val side = "OPPONENT"
+        fun read(t: Long, fill: Float, left: Int = 475) = article(t,
+            ArchivedActiveHpBarMeasured(side, left, 770, left + 257, 792, fill,
+                896, 1892, "YELLOW"), .92f, "${side}_ACTIVE_HP_BAR_WITNESS")
+        fun profile(t: Long, live: Int, orange: Int, appearance: Long = ms(100),
+                    left: Int = 475) = article(t, ArchivedCompleteHpBarObserved(
+            side, left, 770, left + 257, 792, 896, 1892, 251, live, orange, "LIVE_COLOR",
+            null, appearance, 230f, 100f, backgroundMaskedColumns = 0,
+            unmaskedUncertainColumns = 251 - live - orange), .99f, "COMPLETE_OPPONENT_HP_BAR_FRAME_WITNESS")
+        val cycle = anchor.copy(witness = anchor.witness.copy(moveName = "Low Kick",
+            durationNanos = ms(1000), observedAtNanos = ms(1000),
+            damageTicks = listOf(ReplayFastMoveDamage(ms(1000), .524f, .364f))),
+            startedAtNanos = ms(230), impactAtNanos = ms(1230))
+        val bars = listOf(read(770, .524f), profile(770, 129, 0),
+            read(1000, .366f), profile(1000, 89, 39),
+            read(1250, .364f), read(1500, .366f), read(1760, .364f),
+            read(2010, .366f), read(2260, .364f), read(2480, .366f),
+            read(2700, .368f), profile(2700, 89, 0))
+        val cue = article(3050, ArchivedAttackIncoming, 1f, "ATTACK_INCOMING_WITNESS")
+        fun projected(data: List<ArchivedRealityArticle>) =
+            ReplayRhythmHp(data, ReplayHpEvidence(data)).contradictsProjection(cycle, ms(2230), 0, ms(3050))
+        assertTrue(projected(bars + cue))
+        assertTrue(projected((bars + cue).reversed()))
+        assertFalse(ReplayRhythmHp(bars + cue, ReplayHpEvidence(bars + cue))
+            .contradicts(cycle, ms(2230), 0, ms(3050)))
+        assertFalse(projected(bars)) // No phase boundary.
+        assertFalse(projected(bars.filter { it.monotonicTimeNanos != ms(2700) } + cue))
+        val prefix = bars.filter { it.monotonicTimeNanos != ms(2700) }
+        assertFalse(projected(prefix + listOf(read(2700, .21f), profile(2700, 49, 40), cue)))
+        assertFalse(projected(prefix + listOf(read(2700, .368f), profile(2700, 89, 0, ms(200)), cue)))
+        assertFalse(projected(prefix + listOf(read(2700, .368f, 401), profile(2700, 89, 0, left = 401), cue)))
+        assertFalse(projected(prefix.filter { it.monotonicTimeNanos !in ms(1500)..ms(2260) } +
+            listOf(read(2700, .368f), profile(2700, 89, 0), cue)))
+    }
+
     @Test fun unchangedBarBeforeGetReadyCanVetoOnlyAPredictedBeat() {
         fun read(t: Long, fill: Float) = hp(t, fill, left = 380)
         fun profile(orange: Int) = article(5200, ArchivedCompleteHpBarObserved(

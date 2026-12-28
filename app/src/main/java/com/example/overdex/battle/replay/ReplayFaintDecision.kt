@@ -1,5 +1,7 @@
 package com.example.overdex.battle.replay
 
+import com.example.overdex.battle.inference.FinishingCandidates
+
 import com.example.overdex.battle.BattleSpeciesDisplay
 import com.example.overdex.battle.archive.ArchivedActivePokemonSpeciesWitnessed
 import com.example.overdex.battle.archive.ArchivedCompleteHpBarObserved
@@ -8,6 +10,7 @@ import com.example.overdex.battle.archive.ArchivedRealityArticle
 import com.example.overdex.battle.archive.ArchivedTerminalParticleObservations
 import com.example.overdex.battle.archive.MatchEndAttackCredit
 import com.example.overdex.battle.archive.MatchEndSimultaneousFaint
+import com.example.overdex.battle.archive.MatchEndRepeatedFastName
 
 data class ReplayDecisionEntry(val atNanos: Long, val description: String, val sourceArticleIds: List<String>)
 
@@ -39,7 +42,7 @@ internal class ReplayFaintDecisionReader(
     private val appearanceAt: (String, Long) -> Long,
     private val finishingEvidence: ReplayFinishingEvidence,
     private val hpEvidence: ReplayHpEvidence,
-    private val rejections: List<ReplayFinishingAttributions.Rejection>,
+    private val rejections: List<FinishingCandidates.Rejection>,
 ) {
     fun read(marker: ReplayEventMarker, appearance: Long?): ReplayFaintDecision {
         val link = marker.finishingAttribution
@@ -68,6 +71,11 @@ internal class ReplayFaintDecisionReader(
                             burst.map { it.articleId }))
                     }
                 }
+                val repeatedAudio = link.corroboratingArticleIds.mapNotNull(replayArticlesById::get)
+                    .filter { it.sourceId == MatchEndRepeatedFastName.AUDIO_SOURCE }
+                if (repeatedAudio.size == 2) add(ReplayDecisionEntry(link.moveSourceAtNanos,
+                    "Move name inferred from two independent, cadence-aligned sound matches; original hit time retained.",
+                    repeatedAudio.flatMap { listOf(it.articleId) + it.predecessorIds }.distinct()))
                 link.reception?.let { hit ->
                     add(ReplayDecisionEntry(hit.atNanos, "Measured hit on ${link.recipientSpeciesName}", hit.articleIds))
                 }
@@ -88,6 +96,7 @@ internal class ReplayFaintDecisionReader(
             val fallback = marker.lastWitnessedAttack
             if (fallback != null) add(ReplayDecisionEntry(fallback.atNanos,
                 when {
+                    fallback.inferredFast -> "${fallback.label} from the identified move and terminal exchange evidence. Exact hit time unknown."
                     fallback.attackerAppearanceAtNanos != null ->
                         "${fallback.label} · same opposing Pokémon throughout the supported faint window."
                     fallback.ownerOnly -> "${fallback.label} · active opponent at the confirmed final cry. Move unknown."

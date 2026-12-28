@@ -48,6 +48,20 @@ class CueCenteredPcmCollectorTest {
         assertArrayEquals(pcm(3_500, 7_500), clip.bytes)
     }
 
+    @Test fun liveSliverExchangeKeepsTheLaterCryWithinTheSameBoundedAudioHistory() {
+        val ring = collector()
+        feed(ring, 0, 5_000)
+        val extended = ring.requestFinalExchange(ActivePokemonSide.OPPONENT, 5_000_000_000L, 0, extendedSliver = true)
+        val ordinary = ring.requestFinalExchange(ActivePokemonSide.PLAYER, 5_000_000_000L, 0)
+        feed(ring, 5_000, 20_000)
+        val clip = ring.finishFinalExchange(extended, 18_000_000_000L) as FinalExchangePcm.Clip
+        assertEquals("COMPLETE", clip.status)
+        assertEquals(3_500_000_000L, clip.startNanos)
+        assertArrayEquals(pcm(3_500, 9_000), clip.bytes)
+        val oldClip = ring.finishFinalExchange(ordinary, 18_000_000_000L) as FinalExchangePcm.Clip
+        assertArrayEquals(pcm(3_500, 7_500), oldClip.bytes)
+    }
+
     @Test fun terminalTicketNeverStitchesAnInputGapOrTakesSoundFromAnotherAttempt() {
         val ring = collector()
         feed(ring, 0, 5_000)

@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -31,7 +32,7 @@ internal fun ReplayChargeButtons(moves: List<ReplayChargedMoveSlot>, energy: Rep
             val move = moves.firstOrNull { it.slot == slot }
             val meter = ReplayChargeMeter.from(move?.energyCost, energy)
             val ready = meter != null && meter.minimumReady > 0
-            Column(Modifier.widthIn(max = 132.dp).semantics(mergeDescendants = true) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {
                 contentDescription = "Player charged move $slot: ${move?.moveName ?: "not recorded"}"
                 stateDescription = when {
                     move?.energyCost == null || move.energyCost <= 0 -> "Energy requirement unknown"
@@ -39,7 +40,7 @@ internal fun ReplayChargeButtons(moves: List<ReplayChargedMoveSlot>, energy: Rep
                     else -> "Estimated energy ${energy.balanceLabel}, cost ${move.energyCost}, ${meter.readyLabel}"
                 }
             }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.size(52.dp).clip(CircleShape)
+                Box(Modifier.size(52.dp).testTag("replay-charge-icon-$slot").clip(CircleShape)
                     .background(Color(0xB812211C))
                     .border(if (ready) 2.dp else 1.dp,
                         if (ready) Color.White else Color(0xFF8AA499), CircleShape),
@@ -57,10 +58,13 @@ internal fun ReplayChargeButtons(moves: List<ReplayChargedMoveSlot>, energy: Rep
                         ?: Text("?", color = Color(0xFF8AA499), fontSize = 28.sp)
                 }
                 Text(move?.moveName ?: "—", color = Color(0xFFDBEDE4), fontSize = 11.sp,
-                    textAlign = TextAlign.Center, maxLines = 2, lineHeight = 13.sp,
-                    modifier = Modifier.padding(top = 4.dp))
-                if (meter != null && meter.maximumReady > 0)
-                    Text(meter.readyLabel, color = Color(0xFFDBEDE4), fontSize = 10.sp, maxLines = 1)
+                    textAlign = TextAlign.Center, minLines = 2, maxLines = 2, lineHeight = 13.sp,
+                    modifier = Modifier.widthIn(max = 132.dp).padding(top = 4.dp))
+                // Bottom-aligned controls must reserve the same height even before readiness is known.
+                Text(
+                    text = if (meter != null && meter.maximumReady > 0) meter.readyLabel else " ",
+                    color = Color(0xFFDBEDE4), fontSize = 10.sp, minLines = 1, maxLines = 1,
+                )
             }
         }
     }

@@ -236,6 +236,26 @@ class ReplayChargeTransitionsTest {
         assertEquals(1, windows(samples + at("grade2", 13.0, ArchivedRawText("GREAT!"), "QTE_PROGRESS_TEXT_WITNESS")).size)
     }
 
+    @Test fun `last damage receipt on the first lost frame survives but displaced QTE rings do not reopen play`() {
+        val grade = at("grade", 12.766, ArchivedRawText("NICE!"), "QTE_PROGRESS_TEXT_WITNESS")
+        val hit = at("hit", 10.0, ArchivedFastMoveUseObserved("observed", "PLAYER", "OPPONENT",
+            evidenceKinds = listOf("HP_DAMAGE_TICK"), basis = "TEST"))
+        val partial = lost(11.0).take(1) + seen(11.0).drop(1).map { row ->
+            val value = row.payload as ArchivedPlayerChargeButtonFillHeightMeasured
+            row.copy(payload = value.copy(centerX = value.centerX!! - 60, centerY = value.centerY!! - 35,
+                radius = value.radius!! - 25))
+        }
+        fun windows(samples: List<ArchivedRealityArticle>) =
+            ReplayChargeTransitions(samples) { ReplayCombatant("Scrafty", 560, 0) }.speculativeQteWindows(emptyList())
+        val samples = setup() + seen(8.0) + lost(10.0) + hit + partial + grade
+        assertEquals(listOf((nanos(10.0) + 1)..nanos(12.766)), windows(samples))
+        val realPartial = lost(11.0).take(1) + seen(11.0).drop(1)
+        assertTrue(windows(setup() + seen(8.0) + lost(10.0) + hit + realPartial + grade).isEmpty())
+        assertTrue(windows(samples + hit.copy(articleId = "new-hit", monotonicTimeNanos = nanos(11.5))).isEmpty())
+        assertTrue(windows(samples.filterNot { it.articleId == "grade" }).isEmpty())
+        assertTrue(windows(samples.filterNot { it.monotonicTimeNanos == nanos(10.0) }).isEmpty())
+    }
+
     @Test fun `unread controls and unrelated phases do not extend an unobserved QTE opening`() {
         val grade = at("grade", 12.766, ArchivedRawText("NICE!"), "QTE_PROGRESS_TEXT_WITNESS")
         fun windows(samples: List<ArchivedRealityArticle>) =

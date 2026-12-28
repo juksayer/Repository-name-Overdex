@@ -27,6 +27,26 @@ class MatchEndAttackCreditTest {
             row("end", 50, ArchivedMatchEnded(result))))
     }
 
+    @Test fun tieInAttackTimesShieldOrWithdrawalCannotBeResolvedByOrder() {
+        for (result in listOf("WIN", "LOSS")) {
+            val base = decisiveMatch(result)
+            val use = base.articles.single { it.articleId == "older" }.copy(monotonicTimeNanos = 30L)
+            val blocked = row("blocked", 31, ArchivedRawText("Blocked!"))
+            for (extra in listOf(use, blocked)) {
+                for (rows in listOf(base.articles + extra, listOf(extra) + base.articles)) {
+                    val input = base.copy(articles = rows)
+                    assertTrue(FinishingCreditContract.decisions(MatchEndAttackCredit.resolve(input)).isEmpty())
+                }
+            }
+            val assessed = MatchEndAttackCredit.resolve(base)
+            val first = FinishingCreditContract.decisions(assessed).single()
+            val withdrawal = first.copy(articleId = "withdrawn", payload =
+                (first.payload as ArchivedFinishingHitCredited).copy(valid = false))
+            val input = assessed.copy(articles = assessed.articles + withdrawal)
+            assertEquals(input, MatchEndAttackCredit.resolve(input))
+        }
+    }
+
     @Test fun chargesAndFastMovesCompeteOnSourceTimeWhenFaintAlreadyEstablished() {
         for (outcome in listOf("WIN", "LOSS")) {
             val archive = decisiveMatch(outcome)
@@ -90,6 +110,22 @@ class MatchEndAttackCreditTest {
             assertFalse((checked.articles.last().payload as ArchivedFinishingHitCredited).valid)
             assertTrue("faint" in checked.articles.last().evidenceReferences.orEmpty())
             assertEquals(checked, MatchEndAttackCredit.resolve(checked))
+        }
+    }
+
+    @Test fun resultCannotMakeACitedCountDropTerminal() {
+        for (outcome in listOf("WIN", "LOSS")) for (previous in 1..3) {
+            val archive = decisiveMatch(outcome)
+            val side = if (outcome == "WIN") "OPPONENT" else "PLAYER"
+            fun count(id: String, at: Long, n: Int) = row(id, at, if (side == "PLAYER")
+                ArchivedPlayerPokeBallCountMeasured(n, 3) else ArchivedOpponentBattleResourceCountMeasured("POKE_BALLS", n, 3))
+                .copy(sourceId = "${side}_POKE_BALLS_WITNESS")
+            val cut = archive.copy(articles = archive.articles.map { r ->
+                val loss = r.payload as? ArchivedActivePokemonFaintedWitnessed ?: return@map r
+                r.copy(payload = loss.copy(basis = "${side}_POKE_BALL_COUNT_DECREASE"),
+                    evidenceReferences = listOf("before", "after"))
+            } + count("before", 15, previous) + count("after", 45, previous - 1))
+            assertEquals(cut, MatchEndAttackCredit.resolve(cut))
         }
     }
 

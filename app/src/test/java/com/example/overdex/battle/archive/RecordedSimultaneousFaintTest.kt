@@ -149,6 +149,11 @@ class RecordedSimultaneousFaintTest {
         val model = MatchReplayModel(saved, mapOf("Annihilape" to 979, "Gourgeist" to 711, "Lanturn" to 171,
             "Oranguru" to 765, "Corviknight" to 823, "Sableye" to 302))
         val end = saved.articles.single { it.payload is ArchivedMatchEnded }.monotonicTimeNanos!!
+        // Snapshot the shared decision before asking for any markers or scenes.
+        val committed = model.finalizedCredits
+        val pair = committed.filter { it.basis == MatchEndSimultaneousFaint.BASIS }
+        assertEquals(expected.map { it.drop(1) }.toSet(), pair.map { listOf(it.attacker, it.move, it.recipient) }.toSet())
+        assertTrue(pair.all { c -> c.sources.isNotEmpty() && c.sources.all { it.articleId in c.citations } })
         val links = model.finishingAttributions.filter { it.basis == MatchEndSimultaneousFaint.BASIS }
         println("Replay credits ${links.map { listOf(it.attackerSpeciesName, it.moveName, it.recipientSpeciesName) }}")
         assertEquals(2, links.size)
@@ -157,6 +162,10 @@ class RecordedSimultaneousFaintTest {
         assertTrue(allFaints.map { it.label }.toString(), allFaints.any { it.label.startsWith("Faint · Oranguru") })
         val at = links.map { it.landingAtNanos }.distinct().single()
         assertTrue(at - model.matchStartNanos!! in 198_209_040_000L..198_240_040_000L)
+        model.sceneAt(end)
+        model.sceneAt(model.startNanos)
+        assertSame(committed, model.finalizedCredits)
+        assertEquals(allFaints.size, committed.size)
         val last = model.sceneAt(at - 1)
         assertTrue(last.playerHp!!.filledFraction!! > 0f)
         assertTrue(last.opponentHp!!.filledFraction!! > 0f)

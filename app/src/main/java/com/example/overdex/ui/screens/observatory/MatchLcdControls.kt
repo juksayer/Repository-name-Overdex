@@ -415,6 +415,7 @@ internal fun ReplayMarkerLegend() {
                 ReplayEventMarkerKind.BUFF -> "Stat rose"
                 ReplayEventMarkerKind.DEBUFF -> "Stat fell"
                 ReplayEventMarkerKind.POSSIBLE_CRY -> "Possible Pokémon cry"
+                ReplayEventMarkerKind.TIMEOUT -> "Time"
                 ReplayEventMarkerKind.CONCESSION -> "Concession"
             })
         }
@@ -526,5 +527,5 @@ private fun replayMarkerColor(kind: ReplayEventMarkerKind): Color = when (kind) 
     ReplayEventMarkerKind.ACTIVE_CHANGE -> Color(0xFF80DEEA)
     ReplayEventMarkerKind.SHIELD -> Color(0xFF90B6FF)
     ReplayEventMarkerKind.POSSIBLE_CRY -> Color(0xFFCE93D8)
-    ReplayEventMarkerKind.CONCESSION -> Color.White
+    ReplayEventMarkerKind.TIMEOUT, ReplayEventMarkerKind.CONCESSION -> Color.White
 }

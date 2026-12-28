@@ -188,17 +188,58 @@ internal class ReplayChargeTransitions(
             if (index < 0 || index == nearby.lastIndex) return@mapNotNull null
             val baseline = nearby[index]
             val losses = nearby.subList(index + 1, nearby.size)
-            if (losses.any { !it.unavailable() || it.geometry != baseline.geometry } ||
+            // The transition needs an actual complete loss first. During QTE
+            // a bubble can resemble one button, but a displaced/smaller ring
+            // cannot restore the original battlefield controls. Never dismiss
+            // a partial read that matches its last measured control.
+            if (!losses.first().unavailable() ||
+                losses.any { !it.lostOrDisplacedFrom(baseline) } ||
                 phaseBoundaries.higher(baseline.at)?.let { it <= grade } == true ||
                 grades.any { it >= baseline.at && it < grade } ||
                 captureGaps.any { (start, end) -> start < grade && end > baseline.at } ||
                 availability.any { it.monotonicTimeNanos!! in baseline.at..grade &&
                     !(it.payload as ArchivedWitnessOperating).operating }) return@mapNotNull null
             val latestAction = actions.floor(grade)
-            if (latestAction != null && latestAction >= losses.first().at) return@mapNotNull null
+            if (latestAction != null && latestAction > losses.first().at) return@mapNotNull null
+            // A damage receipt and the first unavailable-control frame can
+            // share a capture clock. Keep that supported hit; only speculative
+            // continuation after it is withheld.
+            if (latestAction == losses.first().at && ordered.none { row ->
+                    row.monotonicTimeNanos == latestAction &&
+                        (row.payload as? ArchivedFastMoveUseObserved)?.evidenceKinds
+                            ?.contains("HP_DAMAGE_TICK") == true
+                }) return@mapNotNull null
             // An already witnessed landing can follow the last visible reading.
             // It remains at its source time and narrows the left side of the interval.
             (maxOf(baseline.at, latestAction ?: baseline.at) + 1)..grade
+        }
+    }
+
+    private fun Frame.lostOrDisplacedFrom(baseline: Frame): Boolean {
+        if (!complete || geometry != baseline.geometry) return false
+        if (unavailable()) return true
+        // A real reacquired control (even just one slot) contradicts the loss.
+        // Require one missing slot and a geometrically incompatible candidate
+        // in the other, rather than treating every failed fill read as absence.
+        if (values.none { it.rimUnavailable() }) return false
+        return values.all { current ->
+            if (current.rimUnavailable()) true
+            else {
+                val previous = baseline.values.single { it.slot == current.slot }
+                val x = current.centerX
+                val y = current.centerY
+                val r = current.radius
+                val bx = previous.centerX
+                val by = previous.centerY
+                val br = previous.radius
+                if (current.status !in setOf("UNKNOWN_SEPARATOR", "EXPERIMENTAL_SEPARATOR") ||
+                    x == null || y == null || r == null || bx == null || by == null || br == null) false
+                else {
+                    val tolerance = maxOf(2 * maxOf(current.pixelTolerance, previous.pixelTolerance), br / 4f)
+                    kotlin.math.abs(x - bx) > tolerance || kotlin.math.abs(y - by) > tolerance ||
+                        kotlin.math.abs(r - br) > tolerance
+                }
+            }
         }
     }
 

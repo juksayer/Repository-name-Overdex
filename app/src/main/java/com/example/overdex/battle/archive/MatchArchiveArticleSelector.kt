@@ -8,6 +8,7 @@ import com.example.overdex.battle.audio.ENDING_CRY_LOOKBACK
 import com.example.overdex.battle.audio.ENDING_CRY_TAIL
 import com.example.overdex.battle.audio.FINAL_EXCHANGE_AUDIO_SOURCE
 import com.example.overdex.battle.audio.FINAL_EXCHANGE_AUDIO_CUE
+import com.example.overdex.battle.audio.FINAL_EXCHANGE_MAX_DURATION_NANOS
 
 /** Selects a self-contained Timeline slice for a requested archive profile. */
 object MatchArchiveArticleSelector {
@@ -88,7 +89,7 @@ object MatchArchiveArticleSelector {
             }
             val hp = cue.payload as? ArchivedCompleteHpBarObserved ?: continue
             val cueAt = cue.monotonicTimeNanos ?: continue
-            if (pcm.cueKind != FINAL_EXCHANGE_AUDIO_CUE || pcm.durationNanos !in 1..4_000_000_000L ||
+            if (pcm.cueKind != FINAL_EXCHANGE_AUDIO_CUE || pcm.durationNanos !in 1..FINAL_EXCHANGE_MAX_DURATION_NANOS ||
                 cueAt < at || cueAt - at > pcm.durationNanos || row.matchId != cue.matchId ||
                 hp.side !in setOf("PLAYER", "OPPONENT") || cue.sourceId != "COMPLETE_${hp.side}_HP_BAR_FRAME_WITNESS") continue
             val key = row.matchId to hp.side

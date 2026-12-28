@@ -102,7 +102,10 @@ internal data class PreparedReplay(
     val fastMoves: Map<String, List<Move>>,
     val chargedMoves: Map<String, List<Move>>,
     val reviewEvidence: ReplayReviewEvidence = ReplayReviewEvidence(),
-)
+) {
+    val playback = model.preparePlayback()
+    val finishingCredits = playback.credits
+}
 
 internal data class ReplayPreparationState(
     val replay: PreparedReplay? = null,
@@ -308,7 +311,7 @@ internal suspend fun prepareReplay(
         } ?: false
         val fastMoves = fast.toMap()
         val chargedMoves = charged.toMap()
-        val model = MatchReplayModel(reviewed, ids.toMap(), evidence.identities, fastTypes,
+        val preparationModel = MatchReplayModel(reviewed, ids.toMap(), evidence.identities, fastTypes,
             fastMoves, chargedTypes, chargedMoves, evidence.audio, evidence.impact, evidence.fastFinish,
             evidence.retainedSliverEvidence, evidence.endingReview.announcements, evidence.endingReview.darkCropIds,
             shieldPanelReadings = evidence.endingReview.shieldPanels, shieldImpactReadings = evidence.endingReview.shieldImpacts,
@@ -316,6 +319,7 @@ internal suspend fun prepareReplay(
             recoveredChargeBanners = evidence.endingReview.recoveredChargeBanners,
             shieldCountReviews = evidence.endingReview.shieldCountReviews,
             earlyShieldedCharges = evidence.endingReview.earlyShieldedCharges, regionalForms = regionalForms)
+        val model = MatchReplayModel(preparationModel.preparePlayback())
         model.eventMarkers
         model.attackSoundEvents
         model.matchEndNanos?.let(model::sceneAt)

@@ -52,6 +52,7 @@ internal class FinalHitRecording(
         val sourceTime: Long,
         val side: ActivePokemonSide?,
         val sampled: Boolean,
+        val sparseSampled: Boolean,
     )
 
     private data class HpRead(
@@ -92,6 +93,7 @@ internal class FinalHitRecording(
         collector = CoroutineScope(Dispatchers.IO).launch {
             var lastSampleAt = 0L
             var lastCandidateSampleAt = 0L
+            var lastSparseSampleAt = 0L
             input.supplyFrames { frame ->
                 val at = frame.capturedAtMonotonicTimeNanos
                 if (!acceptsFrame() || at - lastSampleAt < SAMPLE_INTERVAL_NANOS) return@supplyFrames
@@ -99,7 +101,9 @@ internal class FinalHitRecording(
                 val windows = retention.get()
                 val sampled = at - lastCandidateSampleAt >= 200_000_000L
                 if (sampled) lastCandidateSampleAt = at
-                fun priority(crop: Crop) = windows.priority(crop.side, crop.sourceTime, at, crop.sampled)
+                val sparseSampled = at - lastSparseSampleAt >= 500_000_000L
+                if (sparseSampled) lastSparseSampleAt = at
+                fun priority(crop: Crop) = windows.priority(crop.side, crop.sourceTime, at, crop.sampled, crop.sparseSampled)
                 var index = 0
                 while (index < crops.size && at - crops[index].sourceTime > WINDOW_NANOS) {
                     if (priority(crops[index]) != FinalHitRetention.ORDINARY) index++ else evictCrop(index)
@@ -117,7 +121,7 @@ internal class FinalHitRecording(
                         BattleCropContracts.opponentHpEvidence -> ActivePokemonSide.OPPONENT
                         else -> null
                     }
-                    val incoming = windows.priority(side, at, at, sampled)
+                    val incoming = windows.priority(side, at, at, sampled, sparseSampled)
                     while (cropBytes + crop.bitmap.allocationByteCount > MAX_BUFFER_BYTES || crops.size >= MAX_CROPS) {
                         val index = FinalHitRetention.evictionIndex(crops, incoming, ::priority)
                         if (index < 0) break
@@ -127,7 +131,7 @@ internal class FinalHitRecording(
                         crop.bitmap.recycle()
                         continue
                     }
-                    crops.addLast(Crop(crop, frame.capturedAtWallTimeMillis, at, side, sampled))
+                    crops.addLast(Crop(crop, frame.capturedAtWallTimeMillis, at, side, sampled, sparseSampled))
                     cropBytes += crop.bitmap.allocationByteCount
                 }
             }
@@ -151,7 +155,7 @@ internal class FinalHitRecording(
         if (next === previous) return@synchronized
         retention.set(next)
         exchanges[hp.side] = Exchange(match.matchId, attempt, at, sequence,
-            DroidballService.requestFinalExchangeAudio(hp.side, at, attempt))
+            DroidballService.requestFinalExchangeAudio(hp.side, at, attempt, next.usesExtendedAudio(hp.side)))
     }
 
     private fun evictCrop(index: Int = 0) {

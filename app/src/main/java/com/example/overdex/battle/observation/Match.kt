@@ -1,5 +1,6 @@
 package com.example.overdex.battle.observation
 
+import com.example.overdex.battle.archive.FinishingCreditContract
 import com.example.overdex.battle.inference.confirmedFaintBallCount
 import com.example.overdex.diagnostics.sourceJobLabel
 import com.example.overdex.battle.audio.EndingCryReview
@@ -376,10 +377,17 @@ class Match(
         }
     }
 
+    // Preview starts on the first confirmed faint. Do not block Timeline publication
+    // or admit provisional decisions into the final evidence set.
+    private val finishingWake = MutableSharedFlow<Unit>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    @Volatile private var reviewingFaints = false
+
     internal fun publishToArticleStreams(article: RealityArticle, alreadyAnnounced: Boolean = false) {
         if (article.payload is ActivePokemonFaintedWitnessed) {
+            reviewingFaints = true
             article.monotonicTimeNanos?.let { finalHitRecording?.markFaint(it) }
         }
+        if (reviewingFaints && recordedEnd == null) finishingWake.tryEmit(Unit)
         if (!alreadyAnnounced) _articles.tryEmit(article)
         if (LiveDepartureMoveSoundWitness.isInput(article)) departureAudioWake.tryEmit(Unit)
         preBattleRoute.publish(article)
@@ -387,12 +395,18 @@ class Match(
 
     /** Resolve from the complete published ledger, never from a live prefix. */
     private fun finalizeFinishingCredits(end: RealityArticle) {
-        val finishingHits = com.example.overdex.battle.inference.LiveFinishingHitResolver(finishingReviewDiagnostics)
         val endAt = end.monotonicTimeNanos ?: return
-        realityTimeline.getArticles().filter { article ->
+        val evidence = realityTimeline.getArticles().filter { article ->
             article.matchId == MatchId(matchId) && (article.monotonicTimeNanos ?: Long.MAX_VALUE) <= endAt
-        }.forEach(finishingHits::index)
-        for ((credit, references, source) in finishingHits.resolveCompleted()) {
+        }
+        val completed = FinishingCreditContract.completedMatchWithFaints(evidence, finishingReviewDiagnostics)
+        for (inferred in completed.inferredFaints) {
+            val decision = inferred.copy(recordedAt = publicationClockMillis())
+            realityTimeline.append(decision)
+            battleMemory.timeline.record(decision)
+            _articles.tryEmit(decision)
+        }
+        for ((credit, references, source) in completed.credits) {
             val decision = RealityArticle(
                 id = ArticleId(UUID.randomUUID().toString()),
                 perceivedAt = source.perceivedAt,
@@ -809,6 +823,18 @@ class Match(
 
     init {
         DroidballOverlayPresentation.beginEnergyForecast(matchId)
+        matchScope.launch(Dispatchers.Default) {
+            val review = FinishingCreditContract.Live(MatchId(matchId))
+            finishingWake.collect {
+                if (recordedEnd != null) return@collect
+                val updates = review.advance(realityTimeline)
+                if (updates.isNotEmpty()) withContext(matchDispatcher) {
+                    if (recordedEnd == null) updates.forEach { credit ->
+                        DroidballOverlayPresentation.recordFinishingCredit(matchId, credit)
+                    }
+                }
+            }
+        }
         // Presentation consumes the same published evidence, including derived
         // uses/spends, but its elapsed-time hypothesis never returns to custody.
         matchScope.launch {

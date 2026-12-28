@@ -17,7 +17,13 @@ internal object ReplayUnnamedOpponentFaints {
 
     private data class Count(val bound: ReplayTimeBound, val remaining: Int)
 
-    fun markers(archive: MatchArchive, named: List<ReplayEventMarker>, side: String = SIDE): List<ReplayEventMarker> {
+    data class Anchor(val side: String, val sourceAtNanos: Long, val sourceArticleIds: List<String>)
+
+    fun markers(archive: MatchArchive, named: List<ReplayEventMarker>, side: String = SIDE) =
+        remaining(archive, named.filter { it.kind == ReplayEventMarkerKind.FAINT && it.side == side }
+            .map { Anchor(side, it.sourceAtNanos, it.sourceArticleIds) }, side)
+
+    fun remaining(archive: MatchArchive, named: List<Anchor>, side: String): List<ReplayEventMarker> {
         val rows = archive.articles.filter { it.matchId == archive.matchId && it.monotonicTimeNanos != null }
         val go = rows.filter { it.payload is ArchivedMatchStarted }.mapNotNull { it.monotonicTimeNanos }
             .distinct().singleOrNull() ?: return emptyList()
@@ -27,7 +33,7 @@ internal object ReplayUnnamedOpponentFaints {
         val stop = end ?: Long.MAX_VALUE
         if (rows.any { it.monotonicTimeNanos!! in go..stop &&
                 (it.payload is ArchivedScreenIgnoredByUser || it.payload is ArchivedObservationRestartedByUser) }) return emptyList()
-        val namedFaints = named.filter { it.side == side && it.kind == ReplayEventMarkerKind.FAINT }
+        val namedFaints = named.filter { it.side == side }
         val duplicateConflicts = rows.groupBy { it.articleId }.filterValues { it.distinct().size > 1 }
         val switchTimes = rows.mapNotNull {
             val p = it.payload as? ArchivedSpeciesCheckMeasured

@@ -155,7 +155,7 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         if (named.all { competingEvent(it, faint) })
             return precedingFastSound(faint, loss, window) ?: finalCryOwner(faint, loss)
         val cry = named.singleOrNull { it.payload.basis == CRY_EFFECT }
-        val direct = named.singleOrNull { it.payload.basis == DIRECT_FAST || it.payload.basis == AUDIBLE_FAST }
+        val direct = named.singleOrNull { it.payload.basis == DIRECT_FAST || it.payload.basis == COUNTED_FAST || it.payload.basis == AUDIBLE_FAST }
         val confirmed = if (cry != null && direct != null && named.size == 2 &&
             cry.payload.attackerSpeciesName == direct.payload.attackerSpeciesName &&
             cry.payload.moveName == direct.payload.moveName &&
@@ -345,7 +345,7 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
 
     private fun measuredHit(faint: RealityArticle, row: RealityArticle, use: FastMoveUseObserved): LiveFinishingHitDecision? {
         val loss = faint.payload as ActivePokemonFaintedWitnessed
-        if (use.damagedSide != loss.side || "HP_DAMAGE_TICK" !in use.evidenceKinds) return null
+        if (use.damagedSide != loss.side || use.attackingSide == loss.side || "HP_DAMAGE_TICK" !in use.evidenceKinds) return null
         val owner = use.attackerSpeciesName ?: return null
         val tick = sources(row).mapNotNull(byId::get).singleOrNull { source ->
             val hit = source.payload as? ActiveHpBarDamageTickMeasured
@@ -360,9 +360,34 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         val orange = cryImpact(faint)?.takeIf { it.time == tick.time }
         if (orange != null) return decision(faint, row, orange, owner, (named.payload as FastMoveIdentified).moveName,
             "FAST", DepartureCryFaint.IMPACT, listOf(tick.id.value, orange.id.value, named.id.value), crySource(faint))
-        val (profile, counter) = emptyFrame(loss.side, tick.time, "${loss.side.name}_ACTIVE_HP_BAR_WITNESS") ?: return null
+        val outline = emptyFrame(loss.side, tick.time, "${loss.side.name}_ACTIVE_HP_BAR_WITNESS")
+        if (outline == null) {
+            // A named loss independently citing a single native count decrease can
+            // confirm the zero tick even when the complete empty outline is missing.
+            // No tick, no cited drop, or any live column on that frame keeps it open.
+            val drop = countedLoss(faint, loss, tick.time) ?: return null
+            if (rows(tick.time, faint.time).any { survivalOf(it, loss) }) return null
+            return decision(faint, row, tick, owner, (named.payload as FastMoveIdentified).moveName, "FAST",
+                COUNTED_FAST, drop + listOf(tick.id.value, named.id.value))
+        }
+        val (profile, counter) = outline
         return decision(faint, row, tick, owner, (named.payload as FastMoveIdentified).moveName, "FAST", DIRECT_FAST,
             listOf(tick.id.value, profile.id.value, counter.id.value, named.id.value))
+    }
+
+    private fun countedLoss(faint: RealityArticle, loss: ActivePokemonFaintedWitnessed, impact: Long): List<String>? {
+        if (impact > faint.time) return null
+        val counts = rows(0, faint.time).mapNotNull { row ->
+            nativeBalls(row, loss.side)?.let { it to row }
+        }.toList()
+        val after = counts.lastOrNull() ?: return null
+        if (after.second.time < impact || after.second.id.value !in sources(faint)) return null
+        val before = counts.lastOrNull { it.second.time < impact } ?: return null
+        if (before.first != after.first + 1 || counts.any { (n, row) ->
+                row.time in impact..after.second.time && n != after.first ||
+                    row.time <= before.second.time && n < before.first
+            }) return null
+        return listOf(before.second.id.value, after.second.id.value)
     }
 
     /** A directed, actually received hit can survive a missing empty outline. A
@@ -1114,6 +1139,7 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         const val CRY_EFFECT = "LIVE_FAST_EFFECT_AT_SIDED_DEPARTURE_CRY"
         const val AUDIBLE_FAST = "LAST_RECIPIENT_HIT_WITH_SIDE_ATTRIBUTED_AUDIO"
         private const val MAX_RECEIPT_TO_LOSS = 1_500_000_000L
+        const val COUNTED_FAST = "SOURCE_LINKED_FAST_MOVE_ZERO_TICK_AND_BALL_LOSS"
         const val DIRECT_FAST = "SOURCE_LINKED_FAST_MOVE_DAMAGE_TO_ZERO"
         const val TERMINAL_CHARGE = "FINAL_CHARGE_CITED_BY_CONFIRMED_FAINT"
         const val PHASE_CHARGE = "PHASE_LINKED_CHARGED_IMPACT_TO_ZERO"

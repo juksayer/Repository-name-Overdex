@@ -319,7 +319,7 @@ class ArchiveDirectoryManager(private val context: Context) {
         try {
             FileOutputStream(temporary).use {
                 MatchArchivePackageWriter.write(
-                    archive.forExport(mode),
+                    MatchEndAttackCredit.resolve(archive).forExport(mode),
                     it,
                     context.filesDir,
                     onArtifactVerified

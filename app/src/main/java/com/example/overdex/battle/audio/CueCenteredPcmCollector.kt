@@ -22,6 +22,8 @@ internal class FinalExchangeAudio(val format: Pcm16CaptureFormat, val source: St
 
 internal const val FINAL_EXCHANGE_AUDIO_SOURCE = "FINAL_EXCHANGE_AUDIO_CAPTURE"
 internal const val FINAL_EXCHANGE_AUDIO_CUE = "FINAL_HP_EXCHANGE"
+internal const val FINAL_SLIVER_AUDIO_TAIL_NANOS = 4_000_000_000L
+internal const val FINAL_EXCHANGE_MAX_DURATION_NANOS = 5_500_000_000L
 
 /**
  * The visual phenomenon that requested this audio window. Countdown is currently wired; the
@@ -95,8 +97,10 @@ class CueCenteredPcmCollector(
     private val finalExchanges = mutableMapOf<ActivePokemonSide?, FinalExchangeTicket>()
 
     /** A match keeps its own handle when capture switches to the next attempt or recording. */
-    internal fun requestFinalExchange(side: ActivePokemonSide, cueAt: Long, attemptStart: Long) =
-        request(side, FinalExchangeTicket(cueAt, attemptStart))
+    internal fun requestFinalExchange(side: ActivePokemonSide, cueAt: Long, attemptStart: Long,
+        extendedSliver: Boolean = false) =
+        request(side, if (extendedSliver) FinalExchangeTicket(cueAt, attemptStart,
+            postRollNanos = FINAL_SLIVER_AUDIO_TAIL_NANOS) else FinalExchangeTicket(cueAt, attemptStart))
 
     internal fun requestEndingCries(cueAt: Long, attemptStart: Long) =
         request(null, FinalExchangeTicket(cueAt, attemptStart, ENDING_CRY_LOOKBACK, ENDING_CRY_TAIL))

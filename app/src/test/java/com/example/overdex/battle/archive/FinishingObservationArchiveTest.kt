@@ -30,6 +30,21 @@ class FinishingObservationArchiveTest {
         assertEquals(listOf(opponentClip, playerClip, first, last, player), selected)
     }
 
+    @Test fun compactKeepsExtendedSliverAudioWithoutCreatingAnAttackOrFaint() {
+        val hp = RealityArticleArchiveMapper.map(live("vaporeon-sliver",
+            CompleteHpBarObserved(ActivePokemonSide.OPPONENT, 476, 762, 732, 786, 896, 1892,
+                250, 14, 20, "LIVE_COLOR", null, 51_408_000_000L, 241.02f, 226.256f, 0, 216),
+            66_555_000_000L)).copy(sourceId = "COMPLETE_OPPONENT_HP_BAR_FRAME_WITNESS")
+        val audio = hp.copy(articleId = "extended-audio", sourceId = "FINAL_EXCHANGE_AUDIO_CAPTURE",
+            monotonicTimeNanos = 65_055_000_000L, evidenceReferences = listOf(hp.articleId),
+            payload = ArchivedAudioCaptured("audio/a.wav", "a".repeat(64), 1_056_044,
+                "audio/wav", 48_000, 2, 5_500_000_000L, "FINAL_HP_EXCHANGE", "PLAYBACK_POKEMON_GO"))
+        val compact = MatchArchiveArticleSelector.select(listOf(hp, audio), MatchArchiveExportMode.COMPACT_CITED_EVIDENCE)
+        assertEquals(listOf(hp, audio), compact)
+        assertFalse(compact.any { it.payload is ArchivedActivePokemonFaintedWitnessed || it.payload is ArchivedFastMoveUseObserved })
+        assertEquals(65_055_000_000L, compact.last().monotonicTimeNanos)
+    }
+
     @Test fun `longer QTE collection retains all34 actual frame references without a faint event`() {
         val refs = (1..34).map { "image-$it" }
         val sequence = live("qte-sequence", TerminalVisualSequenceCaptured(ActivePokemonSide.OPPONENT,

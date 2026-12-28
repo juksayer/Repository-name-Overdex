@@ -1,5 +1,6 @@
 package com.example.overdex.battle.replay
 
+import com.example.overdex.battle.archive.ArchivedAttackIncoming
 import com.example.overdex.battle.archive.ArchivedActiveHpBarMeasured
 import com.example.overdex.battle.archive.ArchivedCompleteHpBarObserved
 import com.example.overdex.battle.archive.ArchivedGetReadyWitnessed
@@ -28,11 +29,14 @@ internal class ReplayRhythmHp(
     }.groupBy({ it.first }, { it.second })
     private val samples = mutableMapOf<String, TreeMap<Long, ArchivedActiveHpBarMeasured>>()
     private val profiles = mutableMapOf<String, TreeMap<Long, ArchivedCompleteHpBarObserved>>()
+    private val nativeProfileTimes = mutableMapOf<String, MutableSet<Long>>()
+    private val nativeSampleTimes = mutableMapOf<String, MutableSet<Long>>()
     private val unusableProfiles = mutableMapOf<String, MutableSet<Long>>()
     private val uncertainFrames = mutableMapOf<String, java.util.TreeSet<Long>>()
     private val damageTrails = mutableMapOf<String, java.util.TreeSet<Long>>()
     private val statChanges = java.util.TreeSet<Long>()
     private val playerCharges = mutableSetOf<Long>()
+    private val incomingCharges = mutableSetOf<Long>()
     private val measuredUses = supported.filter { it.witness.damageTicks.isNotEmpty() }
         .groupBy { it.witness.side to it.witness.moveName }
 
@@ -49,7 +53,11 @@ internal class ReplayRhythmHp(
                         hp.barTop < 0 || hp.barRight >= width || hp.barBottom >= height ||
                         !evidence.supportsSurvivalAtCapture(article)) {
                         uncertainFrames.getOrPut(hp.side) { java.util.TreeSet() }.add(time)
-                    } else bars[time] = hp
+                    } else {
+                        bars[time] = hp
+                        if (article.sourceId == "${hp.side}_ACTIVE_HP_BAR_WITNESS")
+                            nativeSampleTimes.getOrPut(hp.side) { mutableSetOf() }.add(time)
+                    }
                 }
                 is ArchivedCompleteHpBarObserved -> {
                     val previous = profiles.getOrPut(hp.side) { TreeMap() }.put(time, hp)
@@ -57,6 +65,8 @@ internal class ReplayRhythmHp(
                         ChargedImpactHpSource.matches(article.sourceId)) {
                         unusableProfiles.getOrPut(hp.side) { mutableSetOf() } += time
                     }
+                    if (article.sourceId == "COMPLETE_${hp.side}_HP_BAR_FRAME_WITNESS")
+                        nativeProfileTimes.getOrPut(hp.side) { mutableSetOf() }.add(time)
                     if (hp.status != "LIVE_COLOR" || hp.liveColumns < 1) {
                         uncertainFrames.getOrPut(hp.side) { java.util.TreeSet() }.add(time)
                     }
@@ -64,6 +74,7 @@ internal class ReplayRhythmHp(
                 }
                 is ArchivedStatChangeObserved -> statChanges.add(time)
                 ArchivedGetReadyWitnessed -> playerCharges.add(time)
+                ArchivedAttackIncoming -> incomingCharges.add(time)
                 else -> Unit
             }
         }
@@ -88,7 +99,76 @@ internal class ReplayRhythmHp(
         unchanged(anchor, landingAtNanos, windowStartNanos, windowEndNanos, projected = false)
 
     fun contradictsProjection(anchor: ReplayFastMoveCycle, landingAtNanos: Long, windowStartNanos: Long, windowEndNanos: Long) =
-        unchanged(anchor, landingAtNanos, windowStartNanos, windowEndNanos, projected = true)
+        unchanged(anchor, landingAtNanos, windowStartNanos, windowEndNanos, projected = true) ||
+            settledBeforeIncoming(anchor, landingAtNanos, windowStartNanos, windowEndNanos)
+
+    /**
+     * A supported hit's classified live edge can remain unchanged until the
+     * opponent's charge interrupts the next expected beat. The final ordinary
+     * frame may precede the generic settle deadline. Use paired native profiles
+     * and a continuous numeric plateau, not a post-camera reading. This only
+     * vetoes decoration; it neither rejects a supported use nor edits HP.
+     */
+    private fun settledBeforeIncoming(anchor: ReplayFastMoveCycle, landing: Long, from: Long, until: Long): Boolean {
+        val move = anchor.witness
+        val duration = move.durationNanos ?: return false
+        if (move.side != "PLAYER" || until !in incomingCharges) return false
+        val tolerance = minOf(400_000_000L, duration / 4)
+        val hit = move.damageTicks.singleOrNull() ?: return false
+        if (hit.observedAtNanos !in from until landing || hit.after <= 0f || hit.after >= hit.before) return false
+        val side = "OPPONENT"
+        val full = profiles[side] ?: return false
+        val bars = samples[side] ?: return false
+        val impact = full[hit.observedAtNanos] ?: return false
+        val pre = full.lowerEntry(hit.observedAtNanos) ?: return false
+        val last = full.lowerEntry(until) ?: return false
+        if (pre.key < from || hit.observedAtNanos - pre.key > ReplayHpEvidence.FRESH_HP_NANOS ||
+            last.key < landing + tolerance || until - last.key > ReplayHpEvidence.FRESH_HP_NANOS ||
+            last.key >= landing + tolerance + 350_000_000L) return false
+        val appearance = impact.appearanceStartedAtNanos ?: return false
+        val nativeProfiles = nativeProfileTimes[side] ?: return false
+        val nativeSamples = nativeSampleTimes[side] ?: return false
+        val firstBar = bars[pre.key] ?: return false
+        val impactBar = bars[hit.observedAtNanos] ?: return false
+        val lastBar = bars[last.key] ?: return false
+        val width = impact.interiorColumns
+        val lost = pre.value.liveColumns - impact.liveColumns
+        if (lost <= 2 || abs(impact.damageColumns - lost) > 1 ||
+            pre.value.damageColumns != 0 || last.value.damageColumns != 0 ||
+            last.value.liveColumns != impact.liveColumns ||
+            abs(firstBar.filledFraction - hit.before) > 2 * pixelWidth(firstBar) ||
+            abs(impactBar.filledFraction - hit.after) > 2 * pixelWidth(impactBar) ||
+            abs((firstBar.filledFraction - impactBar.filledFraction) * width - lost) > 2f) return false
+        val series = full.subMap(pre.key, true, last.key, true)
+        if (series.any { (at, p) ->
+                val sample = bars[at]
+                !ReplaySliverExchange.whole(p) || !ReplaySliverExchange.inBattlePosition(p) ||
+                    p.status != "LIVE_COLOR" || p.liveColumns <= 0 || p.backgroundMaskedColumns != 0 ||
+                    p.appearanceStartedAtNanos != appearance || p.interiorColumns != width ||
+                    at !in nativeProfiles || at !in nativeSamples ||
+                    unusableProfiles[side]?.contains(at) == true || sample == null ||
+                    !replayHpBaselineContinues(firstBar, sample) ||
+                    abs(p.barLeft - sample.barLeft) > 1 || abs(p.barRight - sample.barRight) > 1 ||
+                    abs(p.barTop - sample.barTop) > 1 || abs(p.barBottom - sample.barBottom) > 1 ||
+                    // Compare the change in independent live-edge readings; a small
+                    // consistent rail offset does not turn a plateau into a hit.
+                    abs((sample.filledFraction - impactBar.filledFraction) * width -
+                        (p.liveColumns - impact.liveColumns)) > 2f ||
+                    (at >= hit.observedAtNanos && p.liveColumns != impact.liveColumns) ||
+                    (at > hit.observedAtNanos && p.damageColumns != 0)
+            }) return false
+        val stable = bars.subMap(hit.observedAtNanos, true, until, false)
+        val error = pixelWidth(impactBar) + pixelWidth(lastBar)
+        val invalid = uncertainFrames[side]
+        if (invalid?.subSet(hit.observedAtNanos, true, until, false)?.any { it !in series } == true ||
+            statChanges.ceiling(pre.key)?.let { it < until } == true ||
+            stable.size < 4 || stable.keys.any { it !in nativeSamples } ||
+            stable.keys.zipWithNext().any { (a, b) -> b - a > ReplayHpEvidence.FRESH_HP_NANOS } ||
+            stable.values.any { !replayHpBaselineContinues(impactBar, it) ||
+                abs(it.filledFraction - impactBar.filledFraction) > error } ||
+            lost.toFloat() / width <= 2 * error) return false
+        return true
+    }
 
     private fun unchanged(anchor: ReplayFastMoveCycle, landingAtNanos: Long, windowStartNanos: Long,
                           windowEndNanos: Long, projected: Boolean): Boolean {
