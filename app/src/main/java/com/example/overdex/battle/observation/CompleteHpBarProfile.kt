@@ -17,6 +17,8 @@ internal data class CompleteHpBarSample(
     val unmaskedUncertainColumns: Int = 0,
     val possibleLiveColumns: Int = liveColumns,
     val coherentDamage: Boolean = orangeOnly,
+    // Positive support only. A missing prefix says nothing about survival or the endpoint.
+    val continuousLiveColumns: Int = 0,
 ) {
     // A geometry prior only. Callers may publish HP exclusively from hpSample.
     fun anchor() = ActiveHpBarMeasurement(bounds.left, bounds.top, bounds.right, bounds.bottom,
@@ -24,6 +26,40 @@ internal data class CompleteHpBarSample(
 }
 
 internal object CompleteHpBarProfile {
+    // The high byte stores the live hue family, zero for every other pixel.
+    // Permit edge blending on up to a fifth of this outline's sampled height.
+    private fun uniformFamily(column: IntArray): Int {
+        if (column.size < 3) return 0
+        val required = column.size - column.size / 5
+        nextStart@ for (start in 0..column.size - required) {
+            val first = column[start]
+            val family = first ushr 24
+            if (family == 0) continue
+            var lowR = first shr 16 and 255
+            var lowG = first shr 8 and 255
+            var lowB = first and 255
+            var highR = lowR
+            var highG = lowG
+            var highB = lowB
+            for (i in start + 1 until start + required) {
+                val pixel = column[i]
+                if (pixel ushr 24 != family) continue@nextStart
+                val r = pixel shr 16 and 255
+                val g = pixel shr 8 and 255
+                val b = pixel and 255
+                lowR = minOf(lowR, r)
+                lowG = minOf(lowG, g)
+                lowB = minOf(lowB, b)
+                highR = maxOf(highR, r)
+                highG = maxOf(highG, g)
+                highB = maxOf(highB, b)
+                if (maxOf(highR - lowR, highG - lowG, highB - lowB) > 12) continue@nextStart
+            }
+            return family
+        }
+        return 0
+    }
+
     fun measure(bar: ActiveHpBarMeasurement, territory: BattleCropBounds, pixelAt: (Int, Int) -> Int): CompleteHpBarSample {
         val inset = max(2, bar.width / 80)
         val vertical = max(2, (bar.bottom - bar.top) / 4)
@@ -32,6 +68,11 @@ internal object CompleteHpBarProfile {
         val top = bar.top + vertical
         val bottom = bar.bottom - vertical
         val orange = BooleanArray(right - left)
+        // Reuse the color pass. Never search for a second run after a gap or orange.
+        val column = IntArray((bottom - top).coerceAtLeast(0))
+        var prefixOpen = true
+        var prefixFamily = 0
+        var prefix = 0
         var live = 0
         var possibleLive = 0
         val uncertain = BooleanArray(right - left)
@@ -55,9 +96,20 @@ internal object CompleteHpBarProfile {
                 // Allow a dimmer core of the orange range. Borderline hues
                 // retain their original red/yellow protection.
                 val dimOrange = hi >= 145 && hue in 19f..44f
+                if (prefixOpen) column[y - top] = 0
                 if (saturated && (hi >= 160 || dimOrange)) {
                     if (hue in 16f..48f) orangePixels++
-                    else if (liveHue) livePixels++
+                    else if (liveHue) {
+                        livePixels++
+                        if (prefixOpen && c ushr 24 == 255) {
+                            val family = when {
+                                hue < 16f || hue >= 348f -> 1
+                                hue <= 85f -> 2
+                                else -> 3
+                            }
+                            column[y - top] = (family shl 24) or (c and 0xffffff)
+                        }
+                    }
                     else uncertain[x - left] = true
                     // Bright effects/unknown colors are never background-mask candidates.
                     protectedColor[x - left] = true
@@ -67,6 +119,17 @@ internal object CompleteHpBarProfile {
                     // Darkness or location after an orange run cannot erase possible HP.
                     if (liveHue || hi >= 160) protectedColor[x - left] = true
                     if (liveHue) possibleLiveColor = true
+                }
+            }
+            if (prefixOpen) {
+                val family = if (livePixels > 0) uniformFamily(column) else 0
+                when {
+                    family != 0 && (prefix == 0 || family == prefixFamily) -> {
+                        prefixFamily = family
+                        prefix++
+                    }
+                    // Up to three inset/antialiased columns can precede the fill.
+                    prefix > 0 || x - left >= 3 || orangePixels > 0 -> prefixOpen = false
                 }
             }
             // Even one surviving source column blocks orange-only. Never erode the mask.
@@ -101,6 +164,6 @@ internal object CompleteHpBarProfile {
         return CompleteHpBarSample(BattleCropBounds(bar.left, bar.top, bar.right, bar.bottom),
             bar.confidence, right - left, live, damage, orangeOnly, rail, background,
             backgroundMaskedColumns = backgroundMasked, unmaskedUncertainColumns = unmaskedUncertain,
-            possibleLiveColumns = possibleLive, coherentDamage = coherentDamage)
+            possibleLiveColumns = possibleLive, coherentDamage = coherentDamage, continuousLiveColumns = prefix)
     }
 }

@@ -131,6 +131,14 @@ internal object ReplayEvidenceRecheck {
                     listOf(reading.cropArticleId, block)))
                 else add(ReplayDecisionEntry(at, "Frame text: ${reading.text}", listOf(reading.cropArticleId)))
             }
+            for (reading in hp.liveFills) {
+                if (reading.side != side) continue
+                val at = cropAt(reading.cropArticleId) ?: continue
+                val columns = if (reading.continuousColumns == 1) "1 column" else "${reading.continuousColumns} columns"
+                val pending = if (reading.pendingColumns > 0) " · orange damage pending" else ""
+                add(ReplayDecisionEntry(at, "Continuous live HP fill · $columns at left edge$pending",
+                    listOf(reading.cropArticleId, reading.barArticleId)))
+            }
             for (reading in hp.profiles) {
                 if (reading.profile.side != side) continue
                 val at = cropAt(reading.cropArticleId) ?: continue

@@ -34,6 +34,16 @@ data class ReplayRetainedSliverDeparture(
     val particleArticleIds: List<String>,
 )
 
+/** Lower-bound visual support only. Never a settled fraction or a change of owner. */
+@Serializable
+data class ReviewedLiveFill(
+    val cropArticleId: String,
+    val side: String,
+    val continuousColumns: Int,
+    val pendingColumns: Int,
+    val barArticleId: String,
+)
+
 @Serializable
 data class ReplayRetainedSliverEvidence(
     val profiles: List<ReplayRetainedSliverProfile> = emptyList(),
@@ -46,6 +56,7 @@ data class ReplayRetainedSliverEvidence(
     val earlierWarnings: Map<String, String> = emptyMap(),
     /** Player banner crop ID to the separately accepted native reference reading. */
     val playerBanners: Map<String, String> = emptyMap(),
+    val liveFills: List<ReviewedLiveFill> = emptyList(),
 )
 
 /** Recheck bounded, source-timed terminal crops against complete native bar geometry. */
@@ -101,7 +112,7 @@ internal object ReplayRetainedSliverReader {
                 anchor.status != "LIVE_COLOR" || anchor.liveColumns !in 1..(anchor.interiorColumns / 8) ||
                 !ReplaySliverExchange.inBattlePosition(anchor) || anchor.sourceWidth != crop.sourceWidth ||
                 anchor.sourceHeight != crop.sourceHeight) return@mapNotNull null
-            row.articleId to anchor
+            row.articleId to prior
         }.toMap()
         val bursts = candidates.mapNotNull { crop ->
             departureCandidate(rows, crop, side(crop)!!)?.let { crop.articleId to it }
@@ -137,12 +148,20 @@ internal object ReplayRetainedSliverReader {
         val banners = warningPairs.flatMap { it.crops } + playerPairs.flatMap { listOf(it.frame, it.template) }
         val bannerIds = banners.mapTo(hashSetOf()) { it.articleId }
         val bannerPixels = mutableMapOf<String, IntArray>()
-        val targets = (lastBallFrames.keys.toList() + terminal + fields.values.map { it.frame } + impactFrames +
+        // Some archives kept a cropped PNG at the exact bar clock instead of a full field.
+        // Use the existing terminal horizon in automatic review, or the selected marker window.
+        val bufferedWindow = captureWindow ?: (end - 20 * SECOND)..end
+        val buffered = bufferedAnchors(rows.filter { it.monotonicTimeNanos in bufferedWindow })
+        val primary = (lastBallFrames.keys.toList() + terminal + fields.values.map { it.frame } + impactFrames +
             visualTargets + chargeTargets.keys + playerTargets.keys + banners)
+        // A supplemental copy must never displace a primary reader of the same artifact.
+        val primaryPaths = primary.mapTo(hashSetOf()) { (it.payload as ArchivedCropCaptured).artifactPath }
+        val targets = (primary + buffered.keys.filter { (it.payload as ArchivedCropCaptured).artifactPath !in primaryPaths })
             .distinctBy { it.articleId }.groupBy { (it.payload as ArchivedCropCaptured).artifactPath }.mapNotNull { (path, copies) ->
                 copies.singleOrNull()?.let { path to it }
             }.toMap()
         if (targets.isEmpty()) return@withContext ReplayRetainedSliverEvidence()
+        val liveFills = mutableMapOf<String, ReviewedLiveFill>()
         val found = mutableMapOf<String, ReplayRetainedSliverProfile>()
         val departures = mutableMapOf<String, ReplayRetainedSliverDeparture>()
         val seen = mutableSetOf<String>()
@@ -159,6 +178,7 @@ internal object ReplayRetainedSliverReader {
                 if (!seen.add(path)) {
                     decoded.remove(path)
                     found.remove(path)
+                    liveFills.remove(path)
                     departures.remove(path)
                     visualDepartures.remove(path)
                     lights.remove(path)
@@ -182,6 +202,10 @@ internal object ReplayRetainedSliverReader {
                     if (fullFrame) crop.sourceHeight else crop.cropBottom - crop.cropTop) ?: continue
                 decoded[path] = row.articleId
                 try {
+                    if (row in buffered) {
+                        inspectBuffered(row, buffered.getValue(row), bitmap::getPixel)?.let { liveFills[path] = it }
+                        continue
+                    }
                     lastBallFrames[row]?.let { calibration ->
                         ReplayLastBallReview.inspect(row, calibration, bitmap::getPixel)?.let { lastBalls[path] = it }
                     }
@@ -200,7 +224,8 @@ internal object ReplayRetainedSliverReader {
                         if (row !in playerTargets) continue
                     }
                     if (field != null) {
-                        inspectField(field, bitmap::getPixel)?.let { found[path] = it }
+                        inspectField(field, bitmap::getPixel) { liveFills[path] = it }
+                            ?.let { found[path] = it }
                         continue
                     }
                     if (fullFrame) continue
@@ -209,8 +234,10 @@ internal object ReplayRetainedSliverReader {
                     if (row.articleId in visualIds) {
                         ReplayRetainedDeparture.inspect(row, ::pixelAt)?.let { visualDepartures[path] = it }
                     }
-                    anchors[row.articleId]?.let { anchor ->
+                    anchors[row.articleId]?.let { prior ->
+                        val anchor = prior.payload as ArchivedCompleteHpBarObserved
                         val sample = measureBar(anchor, bounds, ::pixelAt)
+                        sample?.liveFill(row, prior)?.let { liveFills[path] = it }
                         if (sample?.orangeOnly == true) {
                             found[path] = profile(row.articleId, crop, anchor.side, sample)
                         }
@@ -226,16 +253,61 @@ internal object ReplayRetainedSliverReader {
                 }
             }
         }
-        if (decoded.size != targets.size) onReadFailure()
+        // Missing optional support alone must not invalidate a prepared match and force retries.
+        if (targets.keys.any { it !in decoded && (captureWindow != null || it in primaryPaths) }) onReadFailure()
         decoded.values.forEach(onDecodedCrop)
         ReplayRetainedSliverEvidence(found.values.toList(), departures.values.toList(), lights.values.toList(), lastBalls.values.toList(),
             visualDepartures.values.toList(), chargeBars.values.toList(),
             ReplayIncomingWarning.recognize(warningPairs, bannerPixels),
-            ReplayPlayerChargeReview.recognize(playerPairs, bannerPixels))
+            ReplayPlayerChargeReview.recognize(playerPairs, bannerPixels), liveFills.values.toList())
+    }
+
+    private fun CompleteHpBarSample.liveFill(frame: ArchivedRealityArticle, bar: ArchivedRealityArticle): ReviewedLiveFill? {
+        if (continuousLiveColumns == 0) return null
+        val side = (bar.payload as ArchivedCompleteHpBarObserved).side
+        return ReviewedLiveFill(frame.articleId, side, continuousLiveColumns, damageColumns, bar.articleId)
+    }
+
+    internal fun bufferedAnchors(rows: List<ArchivedRealityArticle>): Map<ArchivedRealityArticle, ArchivedRealityArticle> {
+        val byTime = rows.filter { it.payload is ArchivedCompleteHpBarObserved }.groupBy { it.monotonicTimeNanos }
+        return rows.mapNotNull { frame ->
+            val crop = frame.payload as? ArchivedCropCaptured ?: return@mapNotNull null
+            if (frame.sourceId != "FINAL_HIT_BUFFERED_CROP" || crop.overlayBounds != null ||
+                crop.mediaType != "image/png" || crop.byteCount !in 1..1_000_000 ||
+                crop.artifactPath != "artifacts/crops/sha256/${crop.sha256}.png" ||
+                crop.cropLeft !in 0 until crop.cropRight || crop.cropRight > crop.sourceWidth ||
+                crop.cropTop !in 0 until crop.cropBottom || crop.cropBottom > crop.sourceHeight) return@mapNotNull null
+            val side = when (crop.cropName) {
+                "PlayerHpEvidenceCrop" -> "PLAYER"
+                "OpponentHpEvidenceCrop" -> "OPPONENT"
+                else -> return@mapNotNull null
+            }
+            val bar = byTime[frame.monotonicTimeNanos ?: return@mapNotNull null]?.singleOrNull {
+                (it.payload as ArchivedCompleteHpBarObserved).side == side
+            } ?: return@mapNotNull null
+            val hp = bar.payload as ArchivedCompleteHpBarObserved
+            if (bar.matchId != frame.matchId || bar.sourceId != "COMPLETE_${side}_HP_BAR_FRAME_WITNESS" ||
+                bar.confidence?.let { it in .8f..1f } != true || hp.sourceWidth != crop.sourceWidth ||
+                hp.sourceHeight != crop.sourceHeight || hp.status != "LIVE_COLOR" || hp.liveColumns <= 0 ||
+                hp.barLeft < crop.cropLeft || hp.barRight >= crop.cropRight ||
+                hp.barTop < crop.cropTop || hp.barBottom >= crop.cropBottom) return@mapNotNull null
+            frame to bar
+        }.takeLast(MAX_CROPS).toMap()
+    }
+
+    internal fun inspectBuffered(frame: ArchivedRealityArticle, bar: ArchivedRealityArticle,
+                                 pixel: (Int, Int) -> Int): ReviewedLiveFill? {
+        val c = frame.payload as ArchivedCropCaptured
+        val bounds = BattleCropBounds(c.cropLeft, c.cropTop, c.cropRight, c.cropBottom)
+        val sample = measureBar(bar.payload as ArchivedCompleteHpBarObserved, bounds) { x, y ->
+            pixel(x - bounds.left, y - bounds.top)
+        }
+        return sample?.liveFill(frame, bar)
     }
 
     /** The wide capture can locate the settled bar after both combatants move on screen. */
-    internal fun inspectField(candidate: ReplayEndingHpFrames.Candidate, pixelAt: (Int, Int) -> Int): ReplayRetainedSliverProfile? {
+    private fun inspectField(candidate: ReplayEndingHpFrames.Candidate, pixelAt: (Int, Int) -> Int,
+                             onLiveFill: (ReviewedLiveFill) -> Unit): ReplayRetainedSliverProfile? {
         val crop = ReplayEndingHpFrames.crop(candidate.frame) ?: return null
         val prior = candidate.prior.payload as ArchivedCompleteHpBarObserved
         val anchor = ActiveHpBarMeasurement(prior.barLeft, prior.barTop, prior.barRight, prior.barBottom, 0f, 0f)
@@ -247,6 +319,7 @@ internal object ReplayRetainedSliverReader {
         val sample = ChargedImpactHpBarMeasurer.acquireComplete(crop.sourceWidth, crop.sourceHeight, anchor, bounds,
             includeLastRail = true, centerRange = anchor.centerX - margin..anchor.centerX + margin, pixelAt = pixelAt)
             ?: return null
+        sample.liveFill(candidate.frame, candidate.prior)?.let(onLiveFill)
         // Non-HP blue/white uncertainty at the edge of a flash can remain. It is
         // evidence of a color change only and must never erase possible live HP.
         if (!sample.coherentDamage || sample.possibleLiveColumns != 0 ||
