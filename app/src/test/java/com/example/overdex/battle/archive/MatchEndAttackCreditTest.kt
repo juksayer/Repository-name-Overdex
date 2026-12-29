@@ -75,13 +75,13 @@ class MatchEndAttackCreditTest {
         }
     }
 
-    @Test fun fastFinishAtTwoDurationsIsEligibleButOneNanosecondLaterIsTooLate() {
+    @Test fun fastFinishAtTwoDurationsPlusCaptureGraceIsEligibleButOneNanosecondLaterIsTooLate() {
         for (result in listOf("WIN", "LOSS")) {
             val archive = decisiveMatch(result)
             val rows = archive.articles.filterNot { it.articleId == "charge" }
             val at = requireNotNull(rows.first { it.articleId == "older" }.monotonicTimeNanos)
             val faint = rows.first { it.articleId == "faint" }
-            val cutoff = at + 2_000_000_000L
+            val cutoff = at + 2_000_000_000L + 25_000_000L
             fun atFaint(time: Long, basis: String) = archive.copy(articles = rows.map { row ->
                 when (row.articleId) {
                     "faint" -> faint.copy(monotonicTimeNanos = time, recordedAt = time + 2_000_000_000L,

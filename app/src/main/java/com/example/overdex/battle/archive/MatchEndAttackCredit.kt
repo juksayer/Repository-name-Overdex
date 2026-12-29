@@ -249,7 +249,6 @@ internal object MatchEndAttackCredit {
         val exchange = before.dropWhile { it.monotonicTimeNanos!! < entry.monotonicTimeNanos!! }
         val faint = exchange.lastOrNull { (it.payload as? ArchivedActivePokemonFaintedWitnessed)?.let { p ->
             p.side == losing && p.speciesName.equals(target.speciesName, true) } == true }
-        if (faint != null && (faint.payload as ArchivedActivePokemonFaintedWitnessed).basis == BASIS) return archive
         // A real decrease leaves a teammate, and older 1 → 0 readings are sensor errors.
         // The ordinary exchange resolver already reviewed this loss. The later result cannot
         // turn a cited count transition into the terminal attack against that same appearance.
@@ -262,6 +261,21 @@ internal object MatchEndAttackCredit {
         } }
         val previous = priorDecision?.payload as? ArchivedFinishingHitCredited
         if (previous != null && (!previous.valid || previous.moveKind != "UNKNOWN")) return archive
+        // A saved terminal faint without credit is not a completed cause decision.
+        // Reuse its original qualified cry and do not synthesize another loss.
+        val savedEndingCry = faint?.takeIf {
+            it.sourceId == "MATCH_END_INTERPRETER" &&
+                (it.payload as ArchivedActivePokemonFaintedWitnessed).basis == BASIS &&
+                result.articleId in it.evidenceReferences.orEmpty()
+        }?.let { loss -> loss.evidenceReferences.orEmpty().mapNotNull(byId::get).singleOrNull {
+            val cry = it.payload as? ArchivedBattleCryLocalized
+            it.sourceId == "MATCH_END_AUDIO_REVIEW" && cry?.speciesId != null &&
+                cry.speciesId == (loss.payload as ArchivedActivePokemonFaintedWitnessed).speciesId &&
+                it.monotonicTimeNanos == loss.monotonicTimeNanos
+        } }
+        if (faint != null && (faint.payload as ArchivedActivePokemonFaintedWitnessed).basis == BASIS &&
+            (savedEndingCry == null || previous != null)) return archive
+
         val lastAttack = exchange.lastOrNull { row ->
             (faint == null || row.monotonicTimeNanos!! <= faint.monotonicTimeNanos!!) && when (val p = row.payload) {
                 is ArchivedFastMoveUseObserved -> p.attackingSide == winning && p.damagedSide == losing
@@ -339,7 +353,7 @@ internal object MatchEndAttackCredit {
             else -> null
         }
         val known = identity?.payload as? ArchivedFastMoveIdentified
-        val existingCry = upgrade?.cry ?: if (chargeSurvival != null && faint != null && hasTimedFaint(faint)) {
+        val existingCry = upgrade?.cry ?: savedEndingCry ?: if (chargeSurvival != null && faint != null && hasTimedFaint(faint)) {
             faint.evidenceReferences.orEmpty().mapNotNull(byId::get).singleOrNull { row ->
                 val cry = row.payload as? ArchivedBattleCryLocalized
                 cry != null && cry.speciesId == targetId && row.monotonicTimeNanos == at
@@ -359,7 +373,7 @@ internal object MatchEndAttackCredit {
         val moveName = if (fast) known?.moveName?.takeUnless { known.basis.contains("HIGHER_ENERGY_TIE_BREAK_ASSUMPTION") }
             ?: "Unknown Fast Move" else charge?.moveName ?: return archive
         val attackAt = later?.measured?.excerptAtNanos ?: useAt
-        val timedFaintAt = recovered?.estimatedOnsetNanos ?: faint?.takeIf(::hasTimedFaint)?.monotonicTimeNanos
+        val timedFaintAt = recovered?.estimatedOnsetNanos ?: savedEndingCry?.monotonicTimeNanos ?: faint?.takeIf(::hasTimedFaint)?.monotonicTimeNanos
         val newRows = mutableListOf<ArchivedRealityArticle>()
         val recordedThrough = rows.maxOf { it.recordedAt }
         fun derive(key: String, payload: ArchivedTestimonyPayload, refs: List<String>, source: String): ArchivedRealityArticle {
@@ -389,7 +403,33 @@ internal object MatchEndAttackCredit {
                 evidence + loss.articleId, "FINISHING_HIT_INTERPRETER")
             return archive.copy(articles = archive.articles + newRows)
         }
-        if ((chargeSurvival != null && later == null) || (fast && outsideFastFinishWindow(attackAt, timedFaintAt, identity))) {
+        // A recent nonlethal receipt can be too old to be the actual finishing
+        // occurrence, yet the uninterrupted depleting exchange identifies its
+        // mechanism. Preserve the cry clock, not an invented lethal use.
+        if (use != null && later == null && cry != null && timedFaintAt == at &&
+            outsideFastFinishWindow(attackAt, timedFaintAt, identity, strict = true) && lastNative != null) {
+            val inferred = terminalFastDeparture(before, result, move, identity, owner, winning, target.copy(speciesId = targetId), losing,
+                lastNative, at)
+            if (inferred != null) {
+                derive("ending-credit", ArchivedFinishingHitCredited(loss.articleId, winning, owner, losing,
+                    target.speciesName, inferred.name, "UNKNOWN", move.articleId, TerminalExchangeEvidence.FAST,
+                    useAt, at, cry.articleId), evidence + loss.articleId + inferred.sources.map { it.articleId },
+                    "FINISHING_HIT_INTERPRETER")
+                return archive.copy(articles = archive.articles + newRows)
+            }
+        }
+        val graceContradicted = later == null && timedFaintAt != null && use != null &&
+            outsideFastFinishWindow(attackAt, timedFaintAt, identity, strict = true) &&
+            before.any { row -> row.monotonicTimeNanos!! in attackAt until timedFaintAt && when (val p = row.payload) {
+                is ArchivedCompleteHpBarObserved -> p.side == losing && p.status == "LIVE_COLOR" &&
+                    p.liveColumns > 0 && (row.confidence ?: 0f) >= .9f
+                is ArchivedActiveHpBarDamageTickMeasured -> p.damagedSide == losing && p.afterFraction > 0f
+                is ArchivedActiveHpBarMeasured -> p.side == losing && p.filledFraction > 0f &&
+                    (row.confidence ?: 0f) >= .8f && p.fillColor in setOf("GREEN", "YELLOW", "RED")
+                else -> false
+            } }
+        if ((chargeSurvival != null && later == null) || graceContradicted ||
+            (fast && outsideFastFinishWindow(attackAt, timedFaintAt, identity))) {
             // A qualified cry still establishes the faint when the surviving HP or timing rules out the earlier attack.
             return if (newRows.isEmpty()) archive else archive.copy(articles = archive.articles + newRows)
         }
@@ -478,6 +518,110 @@ internal object MatchEndAttackCredit {
                     b.side == losing && b.filledFraction > 0f && b.fillColor in setOf("GREEN", "YELLOW", "RED")
                 } == true }) return null
         return listOf(prior) + depleted.map { it.first }
+    }
+
+    /** Attribute the cause, not a particular lethal occurrence. Same-side native
+     * damage receipts, identity, repeated shrinking live edge and a separate
+     * final departure can outvote a missed terminal attack sample. */
+    private fun terminalFastDeparture(rows: List<ArchivedRealityArticle>, result: ArchivedRealityArticle,
+        lastUse: ArchivedRealityArticle, identity: ArchivedRealityArticle?, owner: String, winning: String,
+        target: ArchivedActivePokemonSpeciesWitnessed, losing: String, count: ArchivedRealityArticle,
+        departed: Long): Followup? {
+        val known = identity?.payload as? ArchivedFastMoveIdentified ?: return null
+        val at = lastUse.monotonicTimeNanos ?: return null
+        val end = result.monotonicTimeNanos ?: return null
+        val duration = known.moveDurationNanos
+        if (duration !in 500_000_000L..2_500_000_000L || departed - at !in (2 * duration + 1)..minOf(3 * duration, 2_000_000_000L) ||
+            end - departed !in 0..AUDIO_WINDOW || known.basis.contains("ASSUMPTION") ||
+            nativeBallCount(count, losing) != 1 || count.monotonicTimeNanos!! > at ||
+            count.sourceId != "${losing}_POKE_BALLS_WITNESS" ||
+            !uniqueCrySide(rows, losing, winning, target, target.speciesId ?: return null, departed) ||
+            !wholeCryHasNoContradiction(rows, losing, winning, target, target.speciesId, departed)) return null
+        val from = maxOf(departed - 8 * duration, identity.monotonicTimeNanos!!)
+        val actor = rows.lastOrNull { r -> r.monotonicTimeNanos!! <= from &&
+            (r.payload as? ArchivedActivePokemonSpeciesWitnessed)?.let { it.side == winning && it.speciesName.equals(owner, true) } == true
+        } ?: return null
+        // Identity testimony, not an older inferred use, establishes an
+        // appearance. A fresh same-name badge corroborates the entry; a real
+        // new entry or different witnessed species invalidates it.
+        if (rows.any { r -> r.monotonicTimeNanos!! in (identity.monotonicTimeNanos!! + 1)..departed &&
+                when (val p = r.payload) {
+                    is ArchivedActivePokemonSpeciesWitnessed -> p.side == winning &&
+                        (r.sourceId == "ENTRY_ANNOUNCEMENT_SPECIES_WITNESS" || !p.speciesName.equals(owner, true))
+                    is ArchivedActivePokemonFaintedWitnessed -> p.side == winning
+                    is ArchivedPlayerActiveIdentityResolved -> winning == "PLAYER" && !p.speciesName.equals(owner, true)
+                    else -> false
+                } }) return null
+        val team = ArchivedPlayerTeamConfiguration(rows)
+        if (!team.acceptsConfiguredMove(identity)) return null
+        val equipment = if (winning == "PLAYER") team.recordsAt().filter {
+            (it.payload as ArchivedPlayerTeamSlotConfigured).speciesName.equals(owner, true)
+        } else emptyList()
+        if (equipment.any { !(it.payload as ArchivedPlayerTeamSlotConfigured).fastMoveName.equals(known.moveName, true) }) return null
+        if (rows.any { r -> r.monotonicTimeNanos!! in from..end && when (val p = r.payload) {
+                is ArchivedActivePokemonFaintedWitnessed -> p.side == winning || !p.speciesName.equals(target.speciesName, true)
+                is ArchivedChargedMoveEnergySpent, ArchivedAttackIncoming, ArchivedGetReadyWitnessed, ArchivedChargeMoveUsedAnnounced,
+                    ArchivedObservationRestartedByUser, ArchivedObservationSessionStoppedByUser, ArchivedScreenIgnoredByUser -> true
+                is ArchivedFastMoveIdentified -> p.side == winning && (!p.moveName.equals(known.moveName, true) || !p.speciesName.equals(owner, true))
+                is ArchivedRawText -> (r.sourceId in setOf("ANNOUNCEMENT_WITNESS","MATCH_OUTCOME_TEXT_WITNESS") &&
+                    (p.value.trim().trimEnd('!', '.').lowercase() in setOf("opponent has quit the battle", "opponent quit the battle",
+                        "opponent has quit", "opponent conceded", "surrender confirmed", "time's up", "time’s up") ||
+                        p.value.contains("attack incoming", true) || p.value.contains(" used ", true) || p.value.contains("blocked", true)))
+                else -> com.example.overdex.battle.replay.isReplayConnectionInterruption(r)
+            } }) return null
+        if (changedAppearance(rows, winning, owner, from, departed) ||
+            changedAppearance(rows, losing, target.speciesName, from, end)) return null
+        val range = rows.filter { it.monotonicTimeNanos!! in from..departed }
+        val uses = range.filter { r -> (r.payload as? ArchivedFastMoveUseObserved)?.let {
+            it.attackingSide == winning && it.damagedSide == losing && FastMoveUseEvidence.establishesUse(it.evidenceKinds)
+        } == true }
+        if (uses.lastOrNull()?.articleId != lastUse.articleId || uses.any {
+                val name = (it.payload as ArchivedFastMoveUseObserved).attackerSpeciesName
+                name != null && !name.equals(owner, true)
+            }) return null
+        val byId = rows.associateBy { it.articleId }
+        val receipts = uses.flatMap { r -> (r.predecessorIds + r.evidenceReferences.orEmpty()).mapNotNull(byId::get).filter {
+            val p = it.payload as? ArchivedActiveHpBarDamageTickMeasured
+            p?.damagedSide == losing && it.monotonicTimeNanos == r.monotonicTimeNanos && p.afterFraction > 0f &&
+                p.beforeFraction > p.afterFraction && it.sourceId == "${losing}_ACTIVE_HP_BAR_DAMAGE_TICK_WITNESS"
+        } }.distinctBy { it.articleId }
+        if (receipts.size < 2) return null
+        // If the use didn't carry an actor name, demand a separate persisted
+        // energy decision linking that exact occurrence to the same identity.
+        val energy = uses.filter { (it.payload as ArchivedFastMoveUseObserved).attackerSpeciesName == null }.map { use ->
+            range.singleOrNull { r ->
+                val p = r.payload as? ArchivedFastMoveEnergyDerived
+                p?.side == winning && p.moveName.equals(known.moveName, true) &&
+                    r.monotonicTimeNanos == use.monotonicTimeNanos &&
+                    use.articleId in r.predecessorIds && identity.articleId in r.predecessorIds
+            } ?: return null
+        }
+        val bars = range.filter { r -> (r.payload as? ArchivedCompleteHpBarObserved)?.side == losing &&
+            r.sourceId == "COMPLETE_${losing}_HP_BAR_FRAME_WITNESS" }
+        if (bars.size < 3 || bars.map { it.monotonicTimeNanos }.distinct().size != bars.size) return null
+        val first = bars.first().payload as ArchivedCompleteHpBarObserved
+        val last = bars.last().payload as ArchivedCompleteHpBarObserved
+        if (first.damageColumns != 0 || last.damageColumns <= 0 || last.liveColumns > last.interiorColumns / 10 ||
+            first.liveColumns - last.liveColumns < last.liveColumns + last.damageColumns ||
+            bars.last().monotonicTimeNanos != at || first.appearanceStartedAtNanos == null) return null
+        if (bars.any { r ->
+            val p = r.payload as ArchivedCompleteHpBarObserved
+            (r.confidence ?: 0f) !in .9f..1f || p.status != "LIVE_COLOR" || p.liveColumns !in 1..p.interiorColumns ||
+                p.damageColumns !in 0..(p.interiorColumns - p.liveColumns) || p.appearanceStartedAtNanos != first.appearanceStartedAtNanos ||
+                !com.example.overdex.battle.replay.ReplaySliverExchange.whole(p, losing) ||
+                !com.example.overdex.battle.replay.ReplaySliverExchange.inBattlePosition(p) ||
+                p.sourceWidth != first.sourceWidth || p.sourceHeight != first.sourceHeight ||
+                kotlin.math.abs(p.interiorColumns - first.interiorColumns) > 2 ||
+                kotlin.math.abs(p.barLeft - first.barLeft) > 4 || kotlin.math.abs(p.barTop - first.barTop) > 24
+        } || bars.zipWithNext().any { (a,b) ->
+            (b.payload as ArchivedCompleteHpBarObserved).liveColumns > (a.payload as ArchivedCompleteHpBarObserved).liveColumns + 1
+        }) return null
+        if (rows.any { r -> r.monotonicTimeNanos!! > departed && when (val p = r.payload) {
+                is ArchivedCompleteHpBarObserved -> p.side == losing && p.status == "LIVE_COLOR" && p.liveColumns > 0
+                is ArchivedActiveHpBarMeasured -> p.side == losing && p.filledFraction > 0f && p.fillColor in setOf("GREEN","YELLOW","RED")
+                else -> false
+            } }) return null
+        return Followup(known.moveName, (listOf(actor, identity, count) + equipment + uses + receipts + energy + bars).distinctBy { it.articleId })
     }
 
     private data class Followup(val name: String, val sources: List<ArchivedRealityArticle>)
@@ -573,7 +717,7 @@ internal object MatchEndAttackCredit {
         val sound = listen(rows, known, priorAt, at) ?: return null
         val onset = sound.measured.excerptAtNanos
         if (!sound.measured.moveName.equals(known.moveName, true) || onset < since || onset <= priorAt ||
-            !ReplayMissingTickFinish.eligible(onset, at, known.moveDurationNanos) || onset >= at ||
+            !ReplayMissingTickFinish.strictlyEligible(onset, at, known.moveDurationNanos) || onset >= at ||
             hasLaterChargeCue(rows, onset, rows.last().monotonicTimeNanos!!, "FAST") ||
             changedAppearance(rows, victim.side, target.speciesName, onset, at)) return null
         // A cue before the sound can still own the exchange if its release is missing.
@@ -684,9 +828,10 @@ internal object MatchEndAttackCredit {
         return faint.basis == VerifiedHpFaintResolver.BASIS || DepartureCryFaint.isBasis(faint.basis)
     }
 
-    private fun outsideFastFinishWindow(moveAt: Long, faintAt: Long?, identity: ArchivedRealityArticle?): Boolean {
+    private fun outsideFastFinishWindow(moveAt: Long, faintAt: Long?, identity: ArchivedRealityArticle?, strict: Boolean = false): Boolean {
         val duration = (identity?.payload as? ArchivedFastMoveIdentified)?.moveDurationNanos ?: return false
-        return faintAt != null && !ReplayMissingTickFinish.eligible(moveAt, faintAt, duration)
+        return faintAt != null && !(if (strict) ReplayMissingTickFinish.strictlyEligible(moveAt, faintAt, duration)
+            else ReplayMissingTickFinish.eligible(moveAt, faintAt, duration))
     }
 
     private fun survivingRecipient(rows: List<ArchivedRealityArticle>, side: String, species: String,

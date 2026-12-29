@@ -107,7 +107,7 @@ internal object SimultaneousMoveAudio {
             // lookback. Never publish the spacing as the mechanical definition of a move.
             val duration = recorded ?: ((spacing + TURN / 2) / TURN) * TURN
             if (duration !in TURN..5 * TURN || abs(spacing - duration) > 150_000_000L ||
-                !ReplayMissingTickFinish.eligible(at, cryAtNanos, duration)) return@mapNotNull null
+                !ReplayMissingTickFinish.strictlyEligible(at, cryAtNanos, duration)) return@mapNotNull null
             val sources = last.sources + prior.sources + listOfNotNull(scope.articleId, identity?.articleId)
             side to last.copy(sources = sources.distinct())
         }.toMap()

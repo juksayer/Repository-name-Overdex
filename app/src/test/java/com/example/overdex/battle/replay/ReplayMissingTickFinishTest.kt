@@ -10,11 +10,15 @@ class ReplayMissingTickFinishTest {
         MatchArchiveSerializer.deserialize(GZIPInputStream(it).bufferedReader().readText())
     }
 
-    @Test fun twoDurationsAreInclusive() {
+    @Test fun twoDurationsPlusTwentyFiveMsAreInclusive() {
         for (duration in listOf(500_000_000L, 1_000_000_000L, 2_500_000_000L)) {
             val last = 101L
             assertTrue(ReplayMissingTickFinish.eligible(last, last + 2 * duration, duration))
-            assertFalse(ReplayMissingTickFinish.eligible(last, last + 2 * duration + 1, duration))
+            assertTrue(ReplayMissingTickFinish.eligible(last, last + 2 * duration + 16_000_000L, duration))
+            assertTrue(ReplayMissingTickFinish.eligible(last, last + 2 * duration + 25_000_000L, duration))
+            assertFalse(ReplayMissingTickFinish.eligible(last, last + 2 * duration + 25_000_001L, duration))
+            assertFalse(ReplayMissingTickFinish.eligible(last, last - 1, duration))
+            assertFalse(ReplayMissingTickFinish.strictlyEligible(last, last + 2 * duration + 1, duration))
         }
     }
 
@@ -45,7 +49,7 @@ class ReplayMissingTickFinishTest {
         val rows = source.articles
         val cry = rows.filter { (it.payload as? ArchivedBattleCryLocalized)?.speciesId == 134 }.maxBy { it.monotonicTimeNanos!! }
         val tick = rows.filter { (it.payload as? ArchivedActiveHpBarDamageTickMeasured)?.damagedSide == "OPPONENT" }.maxBy { it.monotonicTimeNanos!! }
-        val limit = tick.monotonicTimeNanos!! + 2_000_000_000L
+        val limit = tick.monotonicTimeNanos!! + 2_000_000_000L + 25_000_000L
         fun credited(input: List<ArchivedRealityArticle>) = MatchReplayModel(source.copy(articles = input))
             .finishingFastMoveAssociations.any { it.recipientSpeciesName == "Vaporeon" }
         assertTrue(credited(rows - cry + cry.copy(monotonicTimeNanos = limit)))

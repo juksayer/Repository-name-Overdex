@@ -8,8 +8,19 @@ internal object ReplayMissingTickFinish {
     const val BASIS = "INFERRED_FAST_MOVE_FROM_SLIVER_CADENCE_AND_DEPARTURE_CRY"
     private const val SECOND = 1_000_000_000L
 
+    const val CAPTURE_GRACE_NANOS = 25_000_000L
+
+    // The candidate window allows capture jitter. It never changes a source
+    // clock or admits an attack that occurred after the departure.
     fun eligible(lastAttack: Long, faint: Long, duration: Long): Boolean =
-        duration in 1..(10 * SECOND) && faint >= lastAttack && faint - lastAttack <= 2 * duration
+        within(lastAttack, faint, duration, CAPTURE_GRACE_NANOS)
+
+    fun strictlyEligible(lastAttack: Long, faint: Long, duration: Long): Boolean =
+        within(lastAttack, faint, duration, 0L)
+
+    private fun within(lastAttack: Long, faint: Long, duration: Long, grace: Long): Boolean =
+        duration in 1..(10 * SECOND) && faint >= lastAttack &&
+            runCatching { Math.subtractExact(faint, lastAttack) }.getOrNull()?.let { it <= 2 * duration + grace } == true
 
     fun resolve(
         rows: List<ArchivedRealityArticle>, identities: List<ArchivedRealityArticle>, changes: List<ReplaySliverChange>, cycles: List<ReplayFastMoveCycle>,

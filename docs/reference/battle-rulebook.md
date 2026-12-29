@@ -3537,3 +3537,37 @@ terminal acceptance checks passed, one real secondary-effect KO remains
 blocked on a source-reviewed fixture. Fresh Android compilation and live
 device acceptance are separate requirements; no claim of universal
 coverage or exact terminal animation timing.
+
+**END-CREDIT-02 — late final Fast Move departure (December 28, 16:03 Pixel):**
+A final cry may follow the last logged nonlethal receipt just outside the
+two-duration window. This invalidates naming that exact occurrence as lethal,
+not the supported causal identity. When an independently identified same
+appearance, repeated native damage receipts, a stable depleting positive
+complete-bar series, last native ball, and qualified final departure agree,
+allow an inferred move name without a performed or observed-impact clock.
+Require a source-linked identity/energy handoff for unnamed attack receipts;
+do not confuse stale earlier use identity with a fresh species witness.
+Check phase cuts, contradictory appearance/HP, timeout, interruption and
+concession before attributing. The prior match-end faint/cry may be reused
+without appending another faint. At GO+125.147 the last logged Sand Attack
+supports Vaporeon's six live/two orange columns, and the existing qualified
+cry anchors the faint at +126.163 (1.016 s after the receipt; Sand Attack's
+duration is 500 ms). The saved match and the fresh audio-reader handoff both
+select Corviknight/Sand Attack/Vaporeon as inferred; no exact lethal hit
+or extra attack is created. Removing native bar/energy/cry evidence, adding
+a surviving bar or explicit quit leaves the credit unresolved.
+
+**Fast Move terminal timing tolerance (trainer direction, December 28):**
+The two-duration finishing candidate interval includes 25 ms of capture-time
+grace at its upper boundary. For a one-turn move, 1,000 ms, 1,016 ms and
+1,025 ms after the prior attack are eligible; 1,026 ms is not. An attack
+with a clock after the departure is not eligible. The grace never changes
+source clocks, and positive recipient HP at or after the earlier receipt
+prevents the grace alone from promoting it to a specific lethal occurrence.
+A separate supported terminal sound or independent corroboration may settle
+the occurrence; otherwise preserve the inferred causal move. Sound-only
+localization and simultaneous audio-only exact-hit attribution retain the
+strict two-duration boundary; candidate rhythm tolerance is not a new audio
+acceptance rule. The 16:03
+Sand Attack fixture must keep its inferred credit after widening the gate,
+and the older Wing Attack timing/contradiction controls must continue to pass.
