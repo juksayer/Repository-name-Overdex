@@ -3571,3 +3571,32 @@ strict two-duration boundary; candidate rhythm tolerance is not a new audio
 acceptance rule. The 16:03
 Sand Attack fixture must keep its inferred credit after widening the gate,
 and the older Wing Attack timing/contradiction controls must continue to pass.
+
+**END-CREDIT-03 — alternative witness routes (trainer direction, December 29,
+2026; acceptance contract).** Treat failure to obtain one reading as missing
+evidence, not as a contradiction of the remaining sources. The following
+routes apply to the same confirmed appearance and source-time exchange;
+they must converge on one faint and at most one finishing credit.
+
+| If | Then | Counterexample / limit |
+| --- | --- | --- |
+| Native team ball count decreases during a match | Resolve the departure as a faint of the outgoing active appearance even if cry or burst is missing. Retain the count timestamp. | Do not transfer the faint to the incoming appearance; invalid readings and match reset are not count decreases. |
+| Distinct species-matched departure cry and correctly owned departure burst, with a count decrease | Confirm and localize the faint; rank preceding opposing attacks separately. | Overlapping sound clips are one cry; burst can be recall. Do not assume attack identity from cry. |
+| HP transition is not witnessed, but distinct departure cry, actual departure burst, final result, and competing terminal explanations support the same outcome | Evaluate the KO and causal move rather than rejecting for missing native HP. Mark inferred when appropriate. | Contradictory surviving HP, living replacement, explicit quit, timeout or interrupted recording precludes this path; count/result alone supplies no named attack. |
+| A settled live red sliver is followed by a spatially consistent equally sized orange prefix, a retained recipient impact, departure evidence and an independently established eligible opposing move | Consider inferred finishing credit even when unrelated background columns are uncertain or the second native reader missed the settled reading. Retain raw statuses, crop IDs, geometry and clocks. | Orange-only or uncertainty alone does not prove a faint. No global color-threshold relaxation and no fabricated hit time. |
+| A named charge finishes while verified recipient live HP remains positive, and a distinct later Fast Move depletes the same appearance | Attribute the KO to that Fast Move, not the nonlethal charge. | Do not count the pending charge animation as a fast attack or infer a distinct use from cadence alone. |
+| Reliable HP stays unchanged across a hypothesized damaging attack with no independent use evidence | Do not insert a damaging use or award energy solely from cadence; a real use may still be supported by independent input/audio/impact evidence. | Shield/zero damage, transient or failed HP crop, uncommitted pending damage and capture gaps do not by themselves establish no attack. |
+| Cry and departure burst occur with no observed count decrease | Evaluate living switch versus faint using corroboration; preserve uncertainty if neither wins. | Missing count is not proof of an unchanged count; confirmed count loss overrides a switch candidate. |
+
+A supported surviving reading after an earlier hit prevents *that exact
+occurrence* from receiving later KO credit unless evidence identifies a
+later effect. Resolve attacker, move and recipient separately; a supported
+move identity need not establish exact lethal-use timing. Match finalization
+and archive review share the decision; Replay only renders it. For each
+route remove a witness in a copy and test an independent corroborating route
+and a contradictory control. New 12:25 Pixel archive (Vaporeon; five live
+columns to five orange with four uncertain, retained impact and departure),
+02:15 Pixel, Sealeo post-charge, and living switch/concession/blocked-charge
+controls are the initial fixtures. The pending Current Work terminal brick
+is narrower than this contract; the entire matrix has not been validated
+as a whole.

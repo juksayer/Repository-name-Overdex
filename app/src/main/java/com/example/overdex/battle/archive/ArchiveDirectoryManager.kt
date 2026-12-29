@@ -319,7 +319,7 @@ class ArchiveDirectoryManager(private val context: Context) {
         try {
             FileOutputStream(temporary).use {
                 MatchArchivePackageWriter.write(
-                    MatchEndAttackCredit.resolve(archive).forExport(mode),
+                    MatchEndAttackCredit.resolve(archive, images = TerminalBarImages(context.filesDir)).forExport(mode),
                     it,
                     context.filesDir,
                     onArtifactVerified

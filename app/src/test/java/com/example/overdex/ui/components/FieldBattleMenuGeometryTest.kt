@@ -20,33 +20,35 @@ class FieldBattleMenuGeometryTest {
         }
     }
 
-    @Test fun expandedNativeWindowStartsBelowLeagueAndCpRestrictions() {
-        val restriction = com.example.overdex.battle.observation.TeamSelectCalibration.measured1080x2400.restrictions
-        for (height in listOf(2280, 2400, 4560)) {
-            val restrictionBottom = ((restriction.y + restriction.height) * height).toInt()
-            for (inset in listOf(0, 84, 132, -24)) {
-                val screenTop = FieldBattleMenuGeometry.windowTopPx(height, inset) + inset
-                org.junit.Assert.assertTrue(screenTop > restrictionBottom)
-                assertEquals(FieldBattleMenuGeometry.bottomPx(height), screenTop + FieldBattleMenuGeometry.heightPx(height))
+    @Test fun setupMenuStaysAbovePartyBadgeAndToRightOfBackAndLock() {
+        val geometry = FieldBattleMenuGeometry
+        val badge = com.example.overdex.battle.observation.TeamSelectCalibration.measured1080x2400.leagueBadge
+        for ((width, height) in listOf(1080 to 2280, 1080 to 2400, 1440 to 3040, 2160 to 4560)) {
+            for (mode in listOf(DroidballOverlayMode.PRE_BATTLE, DroidballOverlayMode.SEEKING_TEAM_SELECT,
+                DroidballOverlayMode.TEAM_SELECT, DroidballOverlayMode.BATTLE_READY, DroidballOverlayMode.CALIBRATING)) {
+                org.junit.Assert.assertTrue(geometry.leftPx(width, mode) >= width * .33f)
+                org.junit.Assert.assertTrue(geometry.leftPx(width, mode) + geometry.widthPx(width, mode) <= width)
+                org.junit.Assert.assertTrue(geometry.bottomPx(height, mode) < badge.y * height)
+                for (inset in listOf(0, 84, 132, -24)) {
+                    val top = geometry.windowTopPx(height, inset, mode) + inset
+                    assertEquals(geometry.topPx(height, mode), top)
+                    assertEquals(geometry.bottomPx(height, mode), top + geometry.heightPx(height, mode))
+                }
             }
         }
     }
 
-    @Test fun teamSelectMovesLeftAndGrowsOnlyAtTheTopByOnePhysicalPixel() {
+    @Test fun resultMenuLeavesOutcomeMedalProgressAndContinueVisible() {
         val geometry = FieldBattleMenuGeometry
-        for ((width, height) in listOf(1080 to 2280, 1080 to 2400, 2160 to 4560)) {
-            val select = DroidballOverlayMode.TEAM_SELECT
-            assertEquals(geometry.leftPx(width) - 1, geometry.leftPx(width, select))
-            assertEquals(geometry.topPx(height) - 1, geometry.topPx(height, select))
-            assertEquals(geometry.heightPx(height) + 1, geometry.heightPx(height, select))
-            for (inset in listOf(0, 84, -24)) {
-                val screenTop = geometry.windowTopPx(height, inset, select) + inset
-                assertEquals(geometry.bottomPx(height), screenTop + geometry.heightPx(height, select))
-            }
-            for (mode in DroidballOverlayMode.entries.filterNot { it == select }) {
-                assertEquals(geometry.leftPx(width), geometry.leftPx(width, mode))
-                assertEquals(geometry.topPx(height), geometry.topPx(height, mode))
-                assertEquals(geometry.heightPx(height), geometry.heightPx(height, mode))
+        val mode = DroidballOverlayMode.RESULT
+        for ((width, height) in listOf(1080 to 2280, 1080 to 2400, 1440 to 3040, 2160 to 4560)) {
+            assertEquals(geometry.widthPx(width), geometry.widthPx(width, mode))
+            org.junit.Assert.assertTrue(geometry.topPx(height, mode) >= .03f * height)
+            // All saved PvP outcome and medal content begins below this band.
+            org.junit.Assert.assertTrue(geometry.bottomPx(height, mode) < .30f * height)
+            org.junit.Assert.assertTrue(kotlin.math.abs(geometry.heightPx(height, mode) - geometry.heightPx(height)) <= 1)
+            for (inset in listOf(0, 84, 132, -24)) {
+                assertEquals(geometry.topPx(height, mode), geometry.windowTopPx(height, inset, mode) + inset)
             }
         }
     }

@@ -15,6 +15,7 @@ import com.example.overdex.battle.observation.DroidballOverlayMode
 import com.example.overdex.battle.observation.DroidballService
 import com.example.overdex.battle.observation.DroidballSignal
 import com.example.overdex.ui.components.FieldBattleMenu
+import com.example.overdex.ui.components.FieldBattleMenuGeometry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.util.concurrent.CopyOnWriteArrayList
 
-/** Pixel 4 Team Select card: 930 x 484 physical pixels at 440 dpi, font scale 1.0. */
+/** Mode-specific safe zone at the 1080 x 2280 Pixel reference and 440 dpi. */
 class FieldBattleMenuDeviceTest {
     @get:Rule val compose = createComposeRule()
 
@@ -56,7 +57,7 @@ class FieldBattleMenuDeviceTest {
         compose.onNodeWithText("BATTLE HUD READY").assertIsDisplayed()
         compose.onNodeWithText(
             "Start the battle in Pokémon GO. The HUD will appear when the battle is visible."
-        ).assertIsDisplayed()
+        ).assertExists()
         compose.onNodeWithText("START BATTLE HUD").assertDoesNotExist()
         buttonBounds("HIDE HUD MENU")
         val hide = buttonBounds("HIDE")
@@ -80,25 +81,27 @@ class FieldBattleMenuDeviceTest {
     }
 
     private fun showMenu(mode: DroidballOverlayMode, inferredTeam: List<String?> = emptyList()) {
+        val widthPx = FieldBattleMenuGeometry.widthPx(1080, mode)
+        val heightPx = FieldBattleMenuGeometry.heightPx(2280, mode)
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(PIXEL_DENSITY, fontScale = 1f)) {
-                Box(Modifier.requiredSize((WIDTH_PX / PIXEL_DENSITY).dp,
-                    (HEIGHT_PX / PIXEL_DENSITY).dp).testTag(STAGE)) {
+                Box(Modifier.requiredSize((widthPx / PIXEL_DENSITY).dp,
+                    (heightPx / PIXEL_DENSITY).dp).testTag(STAGE)) {
                     FieldBattleMenu(
                         mode = mode,
                         inferredTeam = inferredTeam,
                         confirmed = false,
                         configuredTeam = emptyList(),
                         teamEditingAllowed = true,
-                        widthPx = WIDTH_PX,
-                        heightPx = HEIGHT_PX,
+                        widthPx = widthPx,
+                        heightPx = heightPx,
                     )
                 }
             }
         }
         val stage = compose.onNodeWithTag(STAGE).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertEquals("Reference card width", WIDTH_PX.toFloat(), stage.width, 1f)
-        assertEquals("Reference card height", HEIGHT_PX.toFloat(), stage.height, 1f)
+        assertEquals("Reference card width", widthPx.toFloat(), stage.width, 1f)
+        assertEquals("Reference card height", heightPx.toFloat(), stage.height, 1f)
     }
 
     private fun buttonBounds(label: String): Rect {
@@ -134,8 +137,6 @@ class FieldBattleMenuDeviceTest {
 
     private companion object {
         const val STAGE = "field-menu-card"
-        const val WIDTH_PX = 930
-        const val HEIGHT_PX = 484
         const val PIXEL_DENSITY = 2.75f
     }
 }

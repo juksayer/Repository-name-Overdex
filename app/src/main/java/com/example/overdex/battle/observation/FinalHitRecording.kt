@@ -42,6 +42,9 @@ internal class FinalHitRecording(
     private val audioStore: AudioArtifactStore,
     private val acceptsFrame: () -> Boolean,
 ) : Observer {
+    internal val terminalImages = (artifactStore as? com.example.overdex.battle.artifact.FileCropArtifactStore)
+        ?.let { com.example.overdex.battle.archive.TerminalBarImages(it.repositoryRoot) }
+
     override val observerId = ObserverId(FINAL_HIT_CROP_SOURCE, ObservationSource.SCREEN_CAPTURE)
     override val name = "Final Hit Recording"
     override val managesAvailability = true

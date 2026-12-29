@@ -48,7 +48,7 @@ interface CropArtifactStore {
  * Content-addressed crop store rooted at an app or archive repository root.
  * References are always portable relative paths beneath that root.
  */
-class FileCropArtifactStore(private val repositoryRoot: File) : CropArtifactStore {
+class FileCropArtifactStore(internal val repositoryRoot: File) : CropArtifactStore {
     private val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val frameLock = Any()
     private val pendingFrames = linkedMapOf<Long, PendingFrame>()

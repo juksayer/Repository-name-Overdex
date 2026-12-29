@@ -600,7 +600,7 @@ private fun OverlayPanel(
     val trainerFaints by DroidballOverlayPresentation.trainerReportedFaints.collectAsState()
     if (!isBattleHud) {
         FieldBattleMenu(mode, inferredPlayerTeam, playerTeamConfirmed, configuredPlayerTeam,
-            teamEditingAllowed, fieldMenuWidthPx, fieldMenuHeightPx + FieldBattleMenuGeometry.teamSelectTrimPx(mode),
+            teamEditingAllowed, fieldMenuWidthPx, fieldMenuHeightPx,
             fieldBody, recentRecordText)
         return
     }

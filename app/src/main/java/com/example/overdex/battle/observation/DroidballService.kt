@@ -1196,12 +1196,15 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             fieldViewModel::answerPartyNickname)
                     } else {
                         val recentResults by fieldViewModel.recentFieldResults.collectAsState()
+                        val menuMode by DroidballOverlayPresentation.mode.collectAsState()
+                        val menuBadgeSeen by DroidballOverlayPresentation.battleBadgeSeen.collectAsState()
+                        val fieldMenuMode = battleOverlayDisplayMode(menuMode, menuBadgeSeen)
                         BattleOverlay(
                             recentRecordText = recentResults.fieldRecordText(),
                             bodyCanvasWidthPx = bodyCanvasWidthPx,
                             panelWidthPx = battleHudBox.value.width,
-                            fieldMenuWidthPx = FieldBattleMenuGeometry.widthPx(bounds.width()),
-                            fieldMenuHeightPx = FieldBattleMenuGeometry.heightPx(bounds.height()),
+                            fieldMenuWidthPx = FieldBattleMenuGeometry.widthPx(bounds.width(), fieldMenuMode),
+                            fieldMenuHeightPx = FieldBattleMenuGeometry.heightPx(bounds.height(), fieldMenuMode),
                             initialLayout = savedBattleHudLayout,
                             maxBattlePanelHeightPx = battleHudBox.value.height,
                             badgeJointPx = battleHudBox.value.badgeJointPx,
@@ -1516,7 +1519,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 params.height = WindowManager.LayoutParams.WRAP_CONTENT
                 applyBattleHudWindowPosition(view, params, bounds, windowScreenOffsetY = screenOffsetBefore)
             } else if (overlayPanelVisible) {
-                params.width = FieldBattleMenuGeometry.widthPx(bounds.width())
+                params.width = FieldBattleMenuGeometry.widthPx(bounds.width(), displayMode)
                 params.height = FieldBattleMenuGeometry.heightPx(bounds.height(), displayMode)
                 params.x = FieldBattleMenuGeometry.leftPx(bounds.width(), displayMode)
                 params.y = FieldBattleMenuGeometry.windowTopPx(bounds.height(), screenOffsetBefore, displayMode)
@@ -1789,7 +1792,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     /**
      * Live battle presentation is attached to GO's opponent Team Info badge.
-     * The open field menu uses its party-card reference; the collapsed body
+     * The open field menu uses its phase-specific safe zone; the collapsed body
      * retains the user's movable, edge-snapping position.
      */
     private fun updateOverlayLayoutState(anchoredToBattleHud: Boolean, panelVisible: Boolean) {
@@ -1852,11 +1855,11 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val displayMode = battleOverlayDisplayMode(
             DroidballOverlayPresentation.mode.value, DroidballOverlayPresentation.battleBadgeSeen.value,
         )
-        val width = if (overlayPanelVisible) FieldBattleMenuGeometry.widthPx(bounds.width())
+        val width = if (overlayPanelVisible) FieldBattleMenuGeometry.widthPx(bounds.width(), displayMode)
             else WindowManager.LayoutParams.WRAP_CONTENT
         val height = if (overlayPanelVisible) FieldBattleMenuGeometry.heightPx(bounds.height(), displayMode)
             else WindowManager.LayoutParams.WRAP_CONTENT
-        // The wide menu is fixed to the native party-card reference. Keep the
+        // Each phase has a separately measured safe zone. Keep the
         // collapsed body's edge dock separate so opening/closing never saves a
         // new body position or changes the user's battle HUD calibration.
         val x = if (overlayPanelVisible) FieldBattleMenuGeometry.leftPx(bounds.width(), displayMode)

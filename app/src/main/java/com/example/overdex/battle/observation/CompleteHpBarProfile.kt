@@ -19,6 +19,8 @@ internal data class CompleteHpBarSample(
     val coherentDamage: Boolean = orangeOnly,
     // Positive support only. A missing prefix says nothing about survival or the endpoint.
     val continuousLiveColumns: Int = 0,
+    val liveOffset: Int = -1,
+    val damageOffset: Int = -1,
 ) {
     // A geometry prior only. Callers may publish HP exclusively from hpSample.
     fun anchor() = ActiveHpBarMeasurement(bounds.left, bounds.top, bounds.right, bounds.bottom,
@@ -72,6 +74,7 @@ internal object CompleteHpBarProfile {
         val column = IntArray((bottom - top).coerceAtLeast(0))
         var prefixOpen = true
         var prefixFamily = 0
+        var liveOffset = -1
         var prefix = 0
         var live = 0
         var possibleLive = 0
@@ -125,6 +128,7 @@ internal object CompleteHpBarProfile {
                 val family = if (livePixels > 0) uniformFamily(column) else 0
                 when {
                     family != 0 && (prefix == 0 || family == prefixFamily) -> {
+                        if (prefix == 0) liveOffset = x - left
                         prefixFamily = family
                         prefix++
                     }
@@ -164,6 +168,7 @@ internal object CompleteHpBarProfile {
         return CompleteHpBarSample(BattleCropBounds(bar.left, bar.top, bar.right, bar.bottom),
             bar.confidence, right - left, live, damage, orangeOnly, rail, background,
             backgroundMaskedColumns = backgroundMasked, unmaskedUncertainColumns = unmaskedUncertain,
-            possibleLiveColumns = possibleLive, coherentDamage = coherentDamage, continuousLiveColumns = prefix)
+            possibleLiveColumns = possibleLive, coherentDamage = coherentDamage, continuousLiveColumns = prefix,
+            liveOffset = liveOffset, damageOffset = first)
     }
 }

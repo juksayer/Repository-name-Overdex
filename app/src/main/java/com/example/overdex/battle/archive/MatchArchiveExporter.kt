@@ -26,7 +26,8 @@ object MatchArchiveExporter {
         onArtifactVerified: ((completed: Int, total: Int) -> Unit)? = null
     ): MatchArchiveManifest {
         val archive = snapshot(realityTimeline, matchId)
-        return MatchArchivePackageWriter.write(MatchEndAttackCredit.resolve(archive).forExport(mode),
+        return MatchArchivePackageWriter.write(MatchEndAttackCredit.resolve(archive,
+            images = artifactRepositoryRoot?.let { TerminalBarImages(it) }).forExport(mode),
             output, artifactRepositoryRoot, onArtifactVerified)
     }
 

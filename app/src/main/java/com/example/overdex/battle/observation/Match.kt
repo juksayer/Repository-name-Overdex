@@ -399,7 +399,8 @@ class Match(
         val evidence = realityTimeline.getArticles().filter { article ->
             article.matchId == MatchId(matchId) && (article.monotonicTimeNanos ?: Long.MAX_VALUE) <= endAt
         }
-        val completed = FinishingCreditContract.completedMatchWithFaints(evidence, finishingReviewDiagnostics)
+        val completed = FinishingCreditContract.completedMatchWithFaints(evidence, finishingReviewDiagnostics,
+            finalHitRecording?.terminalImages)
         for (inferred in completed.inferredFaints) {
             val decision = inferred.copy(recordedAt = publicationClockMillis())
             realityTimeline.append(decision)

@@ -94,7 +94,8 @@ internal object MatchEndAttackCredit {
         }
         fun moveClip(audio: ArchivedAudioCaptured) = read(audio) ?: if (archive.mediaIncluded && openArchive != null)
             retainedFastMoveClip(audio, openArchive) else null
-        val resolved = resolve(archive, simultaneousSounds = { rows, player, opponent, from, until ->
+        val resolved = resolve(archive, images = TerminalBarImages(context.filesDir, openArchive.takeIf { archive.mediaIncluded }),
+            simultaneousSounds = { rows, player, opponent, from, until ->
             SimultaneousMoveAudio.measure(rows, player, opponent, from, until, ::loadMove,
                 openArchive = openArchive.takeIf { archive.mediaIncluded }, read = ::read)
         }, laterSound = { rows, known, use, cry ->
@@ -170,17 +171,18 @@ internal object MatchEndAttackCredit {
         laterSound: (List<ArchivedRealityArticle>, ArchivedFastMoveIdentified, Long, Long) -> MatchEndFastSound? = { _, _, _, _ -> null },
         checkWholeCry: (List<ArchivedRealityArticle>, Set<Int>, Int, LongRange) -> ReplayRecoveredCry? = { _, _, _, _ -> null },
         simultaneousSounds: SimultaneousSoundLookup? = null,
+        images: TerminalBarImages? = null,
         checkCry: (List<ArchivedRealityArticle>, Set<Int>, Int) -> ReplayPartialCryCandidate? = { _, _, _ -> null }
     ): MatchArchive {
         if (!ready(archive)) return archive
         val evidence = FinishingCreditContract.review(archive)
         val resolved = resolveTerminal(evidence, laterSound, checkWholeCry, simultaneousSounds, checkCry)
-        return FinishingCreditContract.nameExistingUses(resolved)
+        return FinishingCreditContract.nameExistingUses(resolved, images)
     }
 
     /** No media reads; shared evidence adjudication at completed Match publication. */
-    internal fun afterDrain(archive: MatchArchive) = FinishingCreditContract.nameExistingUses(
-        resolveTerminal(archive, { _, _, _, _ -> null }, { _, _, _, _ -> null }, null, { _, _, _ -> null })
+    internal fun afterDrain(archive: MatchArchive, images: TerminalBarImages? = null) = FinishingCreditContract.nameExistingUses(
+        resolveTerminal(archive, { _, _, _, _ -> null }, { _, _, _, _ -> null }, null, { _, _, _ -> null }), images
     )
 
     private fun resolveTerminal(archive: MatchArchive,
@@ -299,6 +301,12 @@ internal object MatchEndAttackCredit {
         val owner = upgrade?.owner ?: charge?.speciesName ?: use?.attackerSpeciesName ?: before.asReversed().asSequence()
             .filter { it.monotonicTimeNanos!! <= move.monotonicTimeNanos!! }
             .mapNotNull { activeIdentity(it.payload, winning)?.speciesName }.firstOrNull() ?: return archive
+        // A competing use cannot replace a final-cry owner when the use's own
+        // appearance reference identifies a different attacker.
+        if (previous?.basis == LiveFinishingHitResolver.FINAL_CRY_OWNER && use?.appearanceId != null) {
+            val actor = byId[use.appearanceId]?.payload as? ArchivedPlayerActiveIdentityResolved
+            if (actor != null && (winning != "PLAYER" || !actor.speciesName.equals(owner, true))) return archive
+        }
         // The final ball remains lit. Keep unusable readings in the archive, outside the lookback decision.
         val count = exchange.lastOrNull { nativeBallCount(it, losing) != null }
         val lastBall = count?.let { nativeBallCount(it, losing) } == 1
@@ -419,7 +427,9 @@ internal object MatchEndAttackCredit {
             }
         }
         val graceContradicted = later == null && timedFaintAt != null && use != null &&
-            outsideFastFinishWindow(attackAt, timedFaintAt, identity, strict = true) &&
+            // Losing the duration witness cannot turn an earlier nonlethal receipt into a KO.
+            (outsideFastFinishWindow(attackAt, timedFaintAt, identity, strict = true) ||
+                identity == null && previous?.basis == LiveFinishingHitResolver.FINAL_CRY_OWNER) &&
             before.any { row -> row.monotonicTimeNanos!! in attackAt until timedFaintAt && when (val p = row.payload) {
                 is ArchivedCompleteHpBarObserved -> p.side == losing && p.status == "LIVE_COLOR" &&
                     p.liveColumns > 0 && (row.confidence ?: 0f) >= .9f
