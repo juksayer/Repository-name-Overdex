@@ -17,6 +17,7 @@ data class GameMaster(
 )
 
 /** Identifies the source catalogue, including all forms and distinct move entries. */
+@Serializable
 data class GameMasterIdentity(
     /** Verbatim source metadata, absent when the catalogue supplies no timestamp. */
     val sourceTimestamp: String?,
@@ -49,12 +50,38 @@ data class GameMasterPokemon(
     @SerialName("chargedMoves") val sourceChargedMoves: List<String>? = null,
     val baseStats: BaseStats? = null,
     val family: GameMasterFamily? = null,
+    // Release describes this form in this snapshot. A battle transformation can still
+    // refer to a form that cannot be selected directly (e.g. Aegislash Blade).
+    val released: Boolean? = null,
+    val tags: List<String>? = null,
+    val originalFormId: String? = null,
+    val aliasId: String? = null,
+    val formChange: GameMasterFormChange? = null,
+    val nativeStatBuffs: List<Int>? = null,
+    val eliteMoves: List<String>? = null,
+    val legacyMoves: List<String>? = null,
+    /** Additional definitions, including triggered effects. Not ordinary equipped moves. */
+    val extraChargedMoves: List<String>? = null,
 ) {
     // Existing readers iterate an empty list when absent. Eligibility needs the distinction
     // between an omitted list and a catalogue explicitly listing no moves in that category.
     val fastMoves: List<String> get() = sourceFastMoves.orEmpty()
     val chargedMoves: List<String> get() = sourceChargedMoves.orEmpty()
 }
+
+@Serializable
+data class GameMasterFormChange(
+    val type: String,
+    val trigger: String,
+    val moveId: String? = null,
+    @SerialName("moveIDs") val moveIds: List<String>? = null,
+    val effect: String? = null,
+    val defaultFormId: String? = null,
+    val alternativeFormId: String? = null,
+    val resetOnSwitch: Boolean? = null,
+    val amount: Double? = null,
+    val animationTime: Int? = null,
+)
 
 @Serializable
 data class GameMasterFamily(
@@ -85,6 +112,11 @@ data class GameMasterMove(
     val abbreviation: String? = null,
     val archetype: String? = null,
     val unlisted: Boolean? = null,
+    /** Source power has the units specified by damageMethod. No Mega level is implied. */
+    val isMegaMove: Boolean? = null,
+    val category: String? = null,
+    val damageMethod: String? = null,
+    val tags: List<String>? = null,
 ) {
     /** Existing duration calculations use one turn when the source omits it. */
     val turns: Int get() = sourceTurns ?: 1

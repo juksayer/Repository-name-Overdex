@@ -37,6 +37,12 @@ internal class ReplayEnergyTrack(
     }
     private val cycleByEvidence = supportedCycles.flatMap { cycle -> cycle.witness.articleIds.map { it to cycle } }.toMap()
     private val entries = buildList {
+        val receipts = recordedEnergyReceipts(byId)
+        val credited = receipts.mapTo(hashSetOf()) { it.useArticleId }
+        for (receipt in receipts) {
+            val species = appearanceName(receipt.side, receipt.species, receipt.at, combatantAt) ?: continue
+            add(Entry(receipt.at, receipt.side, species, gain = receipt.gain))
+        }
         val energyByCycle = linkedMapOf<ReplayFastMoveCycle, MutableList<ArchivedRealityArticle>>()
         for (article in articles) {
             val at = article.monotonicTimeNanos ?: continue
@@ -69,6 +75,7 @@ internal class ReplayEnergyTrack(
             }
         }
         for (cycle in supportedCycles) {
+            if (cycle.witness.articleIds.any(credited::contains)) continue
             val candidates = energyByCycle[cycle].orEmpty()
             // Replay can resolve identity using later evidence. Select a matching
             // derivation before deduplication so an earlier wrong guess cannot

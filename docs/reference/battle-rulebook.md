@@ -2244,6 +2244,10 @@ Do not place a vertical extension inside the announcement or QTE crop.
 The split presentation is experimental; it needs live validation on the XL
 and does not change battle testimony or saved crop calibration.
 
+**December 30 HUD layout:** The native Poké Ball counter already supplies the visual count. Remove only the redundant HUD count label, not its witness, Timeline record, faint inference or evidence. Keep the roster at the badge (the separate upper strip only when verified clear), use Fast Moves on the left and a wider Charged Move column on the right. Fit whole rows before optional status; if protected geometry truly cannot fit a row, indicate the space constraint when possible instead of implying the legal move pool is empty. Do not expand across protected crops or change saved calibration. Physical verification remains required.
+
+**MOVE-02b · Hidden Power type:** If several eligible Hidden Power variants survive the same-appearance evidence, display one row with a `+` type-uncertainty marker. Keep each typed mechanical definition, eligibility and evidence in the candidate pool. If reliable, side- and phase-aligned effectiveness evidence against known defenders leaves one compatible variant, show that variant's type icon. A shared move name or shared audio reference cannot establish a type. No recognized effectiveness text is not neutral testimony: a future neutral constraint would require proven readable, unobscured coverage of the expected text across a separately witnessed hit. Treat that absence-based rule as a proposal until validated; it is not implemented by the HUD change.
+
 When a known opponent switches out, its estimated energy stops accumulating. Its bench sprite can show estimated readiness if that balance covers a witnessed Charged Move cost, or the lowest legal cost when the moves remain unknown. A confirmed faint removes the indicator. This display creates no Timeline observation.
 
 ### Completed Replay · opponent entrance during an identity gap

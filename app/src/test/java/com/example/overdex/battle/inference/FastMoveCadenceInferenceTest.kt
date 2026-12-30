@@ -104,6 +104,31 @@ class FastMoveCadenceInferenceTest {
         assertNull(after.identifiedMoveName)
     }
 
+    @Test fun `Hidden Power remains typed candidates until effectiveness against two defenders resolves the type`() = runBlocking {
+        val attacker = Pokemon(137, "Porygon", listOf(PokemonType.NORMAL), "Kanto", fastMoves = listOf(
+            move("Hidden Power (Water)", 3, 8, PokemonType.WATER),
+            move("Hidden Power (Ground)", 3, 8, PokemonType.GROUND),
+            move("Hidden Power (Grass)", 3, 8, PokemonType.GRASS)), chargedMoves = emptyList())
+        val fire = Pokemon(4, "Charmander", listOf(PokemonType.FIRE), "Kanto", fastMoves = emptyList(), chargedMoves = emptyList())
+        val electric = Pokemon(25, "Pikachu", listOf(PokemonType.ELECTRIC), "Kanto", fastMoves = emptyList(), chargedMoves = emptyList())
+        val engine = FastMoveCadenceInference(MapPokemonKnowledge(attacker, fire, electric))
+        engine.accept(article("player", ActivePokemonSpeciesWitnessed(ActivePokemonSide.PLAYER, fire.name, fire.id)))
+        engine.accept(article("opponent", ActivePokemonSpeciesWitnessed(ActivePokemonSide.OPPONENT, attacker.name, attacker.id)))
+        assertEquals(3, engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!.remainingMoveNames.size)
+        engine.accept(effect("fire-hit", FastMoveEffectiveness.SUPER_EFFECTIVE, 2_000_000_000L))
+        val first = engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!
+        assertEquals(setOf("Hidden Power (Water)", "Hidden Power (Ground)"), first.remainingMoveNames.toSet())
+        assertNull(first.identifiedMoveName)
+        // Unrelated observations or an absent OCR phrase are not neutral testimony.
+        engine.accept(article("blank-text", com.example.overdex.battle.custody.RawTestimony("")).copy(monotonicTimeNanos = 2_500_000_000L))
+        assertEquals(first.remainingMoveNames, engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!.remainingMoveNames)
+        engine.accept(article("player-switch", ActivePokemonSpeciesWitnessed(ActivePokemonSide.PLAYER, electric.name, electric.id)).copy(monotonicTimeNanos = 3_000_000_000L))
+        engine.accept(effect("electric-hit", FastMoveEffectiveness.SUPER_EFFECTIVE, 6_000_000_000L))
+        val resolved = engine.candidateSnapshot(ActivePokemonSide.OPPONENT)!!
+        assertEquals(listOf("Hidden Power (Ground)"), resolved.remainingMoveNames)
+        assertEquals("Hidden Power (Ground)", resolved.identifiedMoveName)
+    }
+
     @Test fun `ambiguous audio refreshes cached presentation and unrelated source time expires it without reranking`() = runBlocking {
         val engine = audioEngine()
         engine.accept(article("go", com.example.overdex.battle.custody.MatchStarted))

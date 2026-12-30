@@ -73,4 +73,41 @@ class BattleHudMoveFitTest {
         assertTrue(fitHudMoves(rows, heights, 7, true).isEmpty())
         assertTrue(fitHudMoves(emptyList(), emptyList(), 20, false).isEmpty())
     }
+    @Test fun hiddenPowerVariantsShareAUiRowWithoutChangingThePool() {
+        val hidden = listOf(PokemonType.FIRE, PokemonType.ICE, PokemonType.WATER).map { type ->
+            OverlayMovePossibility("Hidden Power (${type.name.lowercase().replaceFirstChar { it.uppercase() }})",
+                type, if (type == PokemonType.ICE) 1.6 else 1.0, energy = 8)
+        }
+        val other = OverlayMovePossibility("Tackle", PokemonType.NORMAL, 1.0)
+        val charge = OverlayMovePossibility("Ice Beam", PokemonType.ICE, 1.6)
+        val rows = hudMoveRows(hidden + other, listOf(charge))
+        assertEquals(listOf("Hidden Power", "Tackle", "Ice Beam"), rows.map { it.move.name })
+        assertEquals(hidden.map { it.type }.toSet(), rows.first().possibleTypes)
+        assertEquals(1.6, rows.first().move.effectivenessMultiplier, .001)
+        assertTrue(!rows.first().move.isConfirmed)
+        assertEquals(3, hidden.size)
+        val one = hudMoveRows(listOf(hidden[1]), listOf(charge)).first()
+        assertTrue(one.possibleTypes.isEmpty())
+        assertEquals(PokemonType.ICE, one.move.type)
+        val confirmed = hudMoveRows(hidden.map { it.copy(isConfirmed = it.type == PokemonType.WATER) }, emptyList()).single()
+        assertEquals(PokemonType.WATER, confirmed.move.type)
+        assertTrue(confirmed.move.isConfirmed)
+        assertTrue(confirmed.possibleTypes.isEmpty())
+    }
+
+    @Test fun crampedBadgeBudgetReclaimsRoomForBothColumns() {
+        // The 12:05 Moondrop retained window was ~129 physical pixels (43dp).
+        val density = 3f
+        val body = 43f
+        val roster = hudRosterHeightDp(body)
+        assertTrue(roster >= 18f)
+        val budget = ((body - roster - 2f) * density).toInt()
+        val rows = listOf(row(1.0, fast = true), row(1.6), row(.625), row(1.0))
+        val placements = fitSplitHudMoves(rows, listOf(39, 39, 39, 39), budget)
+        assertEquals(setOf(0, 1), placements.map { it.column }.toSet())
+        assertTrue(placements.all { it.top + 39 <= budget })
+        val (fast, charged) = hudSplitColumnWidths(391)
+        assertTrue(charged > fast)
+        assertEquals(391, fast + charged)
+    }
 }

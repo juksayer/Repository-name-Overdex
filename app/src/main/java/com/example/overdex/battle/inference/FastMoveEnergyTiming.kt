@@ -10,6 +10,7 @@ import com.example.overdex.battle.custody.MatchEnded
 import com.example.overdex.battle.custody.MatchStarted
 import com.example.overdex.battle.custody.TestimonyPayload
 import com.example.overdex.battle.reality.RealityArticle
+import com.example.overdex.battle.reality.ArticleId
 import java.util.EnumMap
 import java.util.TreeSet
 import java.util.TreeMap
@@ -27,12 +28,14 @@ internal class FastMoveEnergyTiming {
         val observedAt: Long,
         val duration: Long,
         val earliestStart: Long,
+        val loss: FastMoveEnergyLosses.Loss?,
         // Evidence arriving later cannot rewrite already-emitted energy. Keep
         // the constraints known when a reservation was accepted, while every
         // new credit must satisfy all boundaries currently known for its time.
         val pauses: List<Pair<Long, Long>>,
     )
 
+    private val losses = FastMoveEnergyLosses()
     private val reservations = EnumMap<ActivePokemonSide, MutableList<Reservation>>(ActivePokemonSide::class.java)
     private val appearanceBoundaries = EnumMap<ActivePokemonSide, TreeSet<Long>>(ActivePokemonSide::class.java)
     private val faintTimes = EnumMap<ActivePokemonSide, TreeSet<Long>>(ActivePokemonSide::class.java)
@@ -46,6 +49,7 @@ internal class FastMoveEnergyTiming {
 
     fun observe(article: RealityArticle) {
         val at = article.monotonicTimeNanos ?: return
+        losses.observe(article)
         chargedHpCamera.advanceTo(at)
         when (val payload = article.payload) {
             is ActiveHpBarMeasured -> chargedHpCamera.observeHp(article.id.value, at, payload.side.name,
@@ -112,7 +116,8 @@ internal class FastMoveEnergyTiming {
     fun reserve(side: ActivePokemonSide, observedAt: Long, duration: Long): Boolean =
         reserveDecision(side, observedAt, duration) == ReservationDecision.RESERVED
 
-    fun reserveDecision(side: ActivePokemonSide, observedAt: Long, duration: Long): ReservationDecision {
+    fun reserveDecision(side: ActivePokemonSide, observedAt: Long, duration: Long,
+                        use: RealityArticle? = null, onSupport: (List<ArticleId>) -> Unit = {}): ReservationDecision {
         if (duration <= 0 || matchEnd?.let { observedAt >= it } == true) return ReservationDecision.REJECTED
         val lag = minOf(duration / 4, MAX_CAPTURE_LAG_NANOS)
         var earliestStart = subtract(subtract(observedAt, lag), duration)
@@ -139,17 +144,51 @@ internal class FastMoveEnergyTiming {
             closedFaintPauses.any { (start, end) -> observedAt > start && observedAt < end })
             return ReservationDecision.REJECTED
         val accepted = reservations.getOrPut(side) { mutableListOf() }
-        val candidate = Reservation(observedAt, duration, earliestStart, knownPauses)
+        val candidate = Reservation(observedAt, duration, earliestStart, use?.let(losses::bracket), knownPauses)
         // Unknown vacancy is the only retryable timing failure. First establish
         // that GO, full cycles, known pauses and previously published credits
         // already permit this particular witnessed use. Deferral reserves no
         // energy and never converts a burst into a later attack.
-        if (!fitsSchedule(accepted, candidate)) return ReservationDecision.REJECTED
-        val withOpenFaints = candidate.copy(pauses = (knownPauses + openFaintPauses).sortedBy { it.first })
+        val adjustment = if (fitsSchedule(accepted, candidate)) null else
+            pairedLosses(accepted, candidate) ?: return ReservationDecision.REJECTED
+        val schedule = adjustment?.first ?: accepted
+        val proposed = adjustment?.second ?: candidate
+        if (adjustment != null && !fitsSchedule(schedule, proposed)) return ReservationDecision.REJECTED
+        val withOpenFaints = proposed.copy(pauses = (knownPauses + openFaintPauses).sortedBy { it.first })
         if (openFaintPauses.any { (start, end) -> observedAt > start && observedAt < end } ||
-            !fitsSchedule(accepted, withOpenFaints)) return ReservationDecision.DEFERRED_UNKNOWN_FAINT_END
+            !fitsSchedule(schedule, withOpenFaints)) return ReservationDecision.DEFERRED_UNKNOWN_FAINT_END
+        if (adjustment != null) {
+            accepted.clear()
+            accepted.addAll(schedule)
+            onSupport(adjustment.third)
+        }
         accepted += withOpenFaints
         return ReservationDecision.RESERVED
+    }
+
+    // Only the earlier receipt can be late. Never advance the later receipt,
+    // count an orange fade, or spend unbounded idle time on a cluster of reads.
+    private fun pairedLosses(accepted: List<Reservation>, candidate: Reservation):
+        Triple<List<Reservation>, Reservation, List<ArticleId>>? {
+        val ordered = (accepted + candidate).sortedBy { it.observedAt }
+        val pairs = ordered.zipWithNext().filter { (a, b) ->
+            (a === candidate || b === candidate) && a.duration == b.duration &&
+                b.observedAt - a.observedAt in 1 until a.duration &&
+                a.loss != null && b.loss != null && a.loss.after == b.loss.before &&
+                a.loss.tick != b.loss.tick && a.loss.appearance == b.loss.appearance &&
+                kotlin.math.abs(a.loss.columns - b.loss.columns) <= 2
+        }
+        val (first, second) = pairs.singleOrNull() ?: return null
+        val a = requireNotNull(first.loss)
+        val b = requireNotNull(second.loss)
+        val earliestEnd = maxOf(add(a.beforeAt, 1), add(subtract(first.observedAt, first.duration), 1))
+        val start = subtract(earliestEnd, first.duration)
+        if (start >= first.earliestStart || matchStart?.let { start < it } == true ||
+            appearanceBoundaries.values.any { it.higher(start)?.let { cut -> cut <= second.observedAt } == true } ||
+            (first.pauses + second.pauses).any { (from, until) -> from < second.observedAt && until > start }) return null
+        val adjusted = first.copy(earliestStart = start)
+        return Triple(accepted.map { if (it === first) adjusted else it },
+            if (first === candidate) adjusted else candidate, listOf(a.before, a.after, b.after, a.tick, b.tick))
     }
 
     private fun fitsSchedule(accepted: List<Reservation>, candidate: Reservation): Boolean {

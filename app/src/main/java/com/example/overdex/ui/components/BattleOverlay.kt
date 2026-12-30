@@ -614,9 +614,7 @@ private fun OverlayPanel(
     val dockBody = available?.minus(with(density) { topPadding.toDp() })
     val tightDock = dockBody != null && dockBody < 72.dp
     val rosterTop = if (tightDock && !attachedBelowBadge) 0f else topPadding
-    val rosterHeight = if (tightDock) {
-        (requireNotNull(dockBody) - 30.dp).coerceIn(22.dp, 42.dp)
-    } else 46.dp
+    val rosterHeight = hudRosterHeightDp(dockBody?.value).dp
     Column(
         modifier = Modifier.width(teamInfoWidth).then(
             if (available == null) Modifier else Modifier.heightIn(max = available)
@@ -625,7 +623,6 @@ private fun OverlayPanel(
     ) {
         if (isBattleHud) {
             val forecast by DroidballOverlayPresentation.opponentEnergyHud.collectAsState()
-            val opponentResources by DroidballOverlayPresentation.opponentResources.collectAsState()
             val namedFaint by DroidballOverlayPresentation.namedFaint.collectAsState()
             var visibleFaint by remember { mutableStateOf(namedFaint) }
             LaunchedEffect(namedFaint) {
@@ -636,10 +633,24 @@ private fun OverlayPanel(
                 }
             }
             val estimate = forecast.active?.takeIf { it.speciesName.equals(opponentMoves?.speciesName, ignoreCase = true) }
-            val moveLabels = remember(opponentMoves) {
-                BattleHudMoveLabels.forPool(opponentMoves?.let { pool ->
-                    (pool.fastMoves + pool.chargedMoves).map { it.name }
-                }.orEmpty())
+            val moves = remember(opponentMoves) {
+                opponentMoves?.let { pool -> hudMoveRows(pool.fastMoves, pool.chargedMoves) }.orEmpty()
+            }
+            val moveLabels = remember(moves) { BattleHudMoveLabels.forPool(moves.map { it.move.name }) }
+            val status: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth()) {
+                    visibleFaint?.let { faint ->
+                        Text(faint.speciesName?.let { "${BattleSpeciesDisplay.name(it)} fainted" }
+                            ?: if (faint.side == com.example.overdex.battle.custody.ActivePokemonSide.OPPONENT)
+                                "Opponent Pokémon fainted" else "Your Pokémon fainted",
+                            color = Color.White, fontSize = 10.sp, lineHeight = 11.sp,
+                            modifier = Modifier.testTag("battle-hud-named-faint").drawWithContent {
+                                drawContent()
+                                DroidballOverlayPresentation.noteNamedFaintDrawn(faint)
+                            })
+                    }
+                    OpponentHudStatus(estimate)
+                }
             }
             // Preserve only the panel's outside padding. The three stock-like
             // inactive cards share their edges so every available pixel can
@@ -660,30 +671,7 @@ private fun OverlayPanel(
                         }
                     }
                 }
-                if (opponentResources.pokeBalls != null || visibleFaint != null) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        val faint = visibleFaint
-                        Box(Modifier.weight(1f)) {
-                            if (faint != null) Text(faint.speciesName?.let { "${BattleSpeciesDisplay.name(it)} fainted" }
-                                ?: if (faint.side == com.example.overdex.battle.custody.ActivePokemonSide.OPPONENT)
-                                    "Opponent Pokémon fainted" else "Your Pokémon fainted",
-                                color = Color(0xFF164B46), fontSize = 10.sp, lineHeight = 11.sp,
-                                modifier = Modifier.testTag("battle-hud-named-faint").drawWithContent {
-                                    drawContent()
-                                    DroidballOverlayPresentation.noteNamedFaintDrawn(faint)
-                                })
-                        }
-                        opponentResources.pokeBalls?.let { count ->
-                            Text("$count/3 balls", color = Color(0xFF164B46), fontSize = 10.sp, lineHeight = 11.sp,
-                                modifier = Modifier.testTag("battle-hud-opponent-ball-count")
-                                    .clearAndSetSemantics { contentDescription = "$count opponent Poké Balls shown" }
-                                    .drawWithContent {
-                                        drawContent()
-                                        DroidballOverlayPresentation.noteOpponentBallCountDrawn(opponentResources)
-                                    })
-                        }
-                    }
-                }
+
             }
             // The live window is measured into a clear band before any frame
             // is read. Keep the list stable there through the charge sequence.
@@ -697,20 +685,17 @@ private fun OverlayPanel(
                     onDispose { unsubscribe() }
                 }
                 val readableAppearance = appearance.copy(fontSp = appearance.fontSp.coerceAtLeast(11))
-                val moves = opponentMoves?.let { pool ->
-                    pool.fastMoves.map { HudMoveRow(it, true) } +
-                        pool.chargedMoves.map { HudMoveRow(it, false) }
-                }.orEmpty()
                 val fastGain = opponentMoves?.fastMoves?.firstOrNull {
                     it.name.equals(estimate?.assumedMoveName, ignoreCase = true)
                 }?.energy
                 val moveColumn: @Composable (List<HudMoveRow>) -> Unit = { rows ->
                     Column(Modifier.fillMaxWidth()) {
-                        rows.forEach { (move, isFast) ->
+                        rows.forEach { (move, isFast, possibleTypes) ->
                             MovePossibilityLine(listOf(move), moveLabels, readableAppearance,
                                 assumedMove = estimate?.takeUnless { !isFast || it.moveIdentified }?.assumedMoveName,
                                 energy = estimate?.energy?.takeUnless { isFast },
-                                fastGain = fastGain.takeUnless { isFast }, compactIcons = tightDock || rosterAboveBadge)
+                                fastGain = fastGain.takeUnless { isFast }, compactIcons = true,
+                                possibleTypes = possibleTypes)
                         }
                     }
                 }
@@ -719,11 +704,14 @@ private fun OverlayPanel(
                     .testTag("battle-hud-moves")
                 if (available == null) {
                     Column(moveModifier.padding(start = 8.dp, bottom = 2.dp)) {
-                        moveColumn(moves)
-                        Box(Modifier.padding(end = 2.dp)) { OpponentHudStatus(estimate) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.weight(.43f)) { moveColumn(moves.filter { it.isFast }) }
+                            Box(Modifier.weight(.57f)) { moveColumn(moves.filterNot { it.isFast }) }
+                        }
+                        Box(Modifier.padding(end = 2.dp)) { status() }
                     }
                 } else {
-                    FitBattleHudMoves(moveModifier, moves, readableAppearance, moveColumn, splitByMoveType = rosterAboveBadge) { OpponentHudStatus(estimate) }
+                    FitBattleHudMoves(moveModifier, moves, moveColumn, status)
                 }
             }
             // Once explicitly selected, keep the experiment reachable after
@@ -740,39 +728,44 @@ private fun OverlayPanel(
 private fun FitBattleHudMoves(
     modifier: Modifier,
     rows: List<HudMoveRow>,
-    appearance: HudMoveAppearance,
     moves: @Composable (List<HudMoveRow>) -> Unit,
-    splitByMoveType: Boolean = false,
     status: @Composable () -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val rowHeight = maxOf(13.dp.roundToPx(), (appearance.fontSp + 2).sp.roundToPx()) +
-            appearance.rowPaddingDp.dp.roundToPx()
-        val twoColumns = splitByMoveType || (width >= 174.dp.roundToPx() && rows.size > 2 &&
-            height < rows.size * rowHeight + 16.dp.roundToPx())
         val gutter = 4.dp.roundToPx()
-        val start = if (twoColumns) gutter else 8.dp.roundToPx()
+        val start = gutter
         val bottom = 2.dp.roundToPx()
-        val columnWidth = if (twoColumns) (width - start - gutter) / 2 else (width - start).coerceAtLeast(0)
+        val (fastWidth, chargedWidth) = hudSplitColumnWidths(width - start - gutter)
         val items = rows.mapIndexed { i, row ->
-            subcompose(i) { moves(listOf(row)) }.single().measure(Constraints.fixedWidth(columnWidth))
+            subcompose(i) { moves(listOf(row)) }.single().measure(Constraints.fixedWidth(if (row.isFast) fastWidth else chargedWidth))
         }
-        val placements = if (splitByMoveType) fitSplitHudMoves(rows, items.map { it.height }, height - bottom)
-            else fitHudMoves(rows, items.map { it.height }, height - bottom, twoColumns)
+        val placements = fitSplitHudMoves(rows, items.map { it.height }, height - bottom)
         val contentHeight = placements.maxOfOrNull { it.top + items[it.index].height + bottom } ?: 0
-        val statusRow = if (height > contentHeight) {
-            subcompose("status") {
-                Box(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp)) { status() }
+        val unplaced = rows.size - placements.size
+        // If a protected crop really prevents all rows from fitting, don't let a
+        // small energy status masquerade as an empty move pool. Tell the trainer.
+        val overflow = if (unplaced > 0 && height > contentHeight) {
+            subcompose("overflow") {
+                Text(if (placements.isEmpty()) "Moves · no room" else "+$unplaced moves",
+                    color = Color.White, fontSize = 10.sp, lineHeight = 11.sp,
+                    modifier = Modifier.testTag(if (placements.isEmpty()) "battle-hud-moves-no-room" else "battle-hud-moves-overflow"))
             }.single().measure(Constraints.fixedWidth(width)).takeIf { it.height <= height - contentHeight }
         } else null
-        val usedHeight = contentHeight + (statusRow?.height ?: 0)
+        val statusTop = contentHeight + (overflow?.height ?: 0)
+        val statusRow = if (height > statusTop) {
+            subcompose("status") {
+                Box(Modifier.fillMaxWidth().padding(start = 8.dp, bottom = 2.dp)) { status() }
+            }.single().measure(Constraints.fixedWidth(width)).takeIf { it.height <= height - statusTop }
+        } else null
+        val usedHeight = statusTop + (statusRow?.height ?: 0)
         layout(width, usedHeight.coerceAtLeast(constraints.minHeight)) {
             for ((index, column, top) in placements) {
-                items[index].placeRelative(start + column * (columnWidth + gutter), top)
+                items[index].placeRelative(start + if (column == 1) fastWidth + gutter else 0, top)
             }
-            statusRow?.placeRelative(0, contentHeight)
+            overflow?.placeRelative(0, contentHeight)
+            statusRow?.placeRelative(0, statusTop)
         }
     }
 }
@@ -883,6 +876,7 @@ internal enum class HudHazardTier(val spoken: String) {
 internal fun MovePossibilityLine(
     moves: List<OverlayMovePossibility>, labels: Map<String, String>, appearance: HudMoveAppearance, assumedMove: String? = null,
     energy: Int? = null, fastGain: Int? = null, compactIcons: Boolean = false,
+    possibleTypes: Set<com.example.overdex.model.PokemonType> = emptySet(),
 ) {
     moves.forEach { move ->
         val readiness = com.example.overdex.battle.observation.hudChargeReadiness(move.energy, energy, fastGain)
@@ -897,7 +891,8 @@ internal fun MovePossibilityLine(
                     if (move.isAudioFavored && !move.isConfirmed) append("\nFavored · low confidence")
                 },
                 modifier = Modifier.weight(1f).testTag("move-text:${move.name}").semantics {
-                    contentDescription = "${move.name}, ${move.type.name.lowercase()} type"
+                    contentDescription = if (possibleTypes.isNotEmpty()) "${move.name}, type not confirmed: ${possibleTypes.joinToString { it.name.lowercase() }}"
+                    else "${move.name}, ${move.type.name.lowercase()} type"
                     stateDescription = buildString {
                         append(when {
                             move.isAnnouncementPreview -> "Announcement read, awaiting confirmation"
@@ -905,7 +900,7 @@ internal fun MovePossibilityLine(
                             move.isAudioFavored -> "Audio favors this move; low confidence, not confirmed"
                             else -> "Possible move"
                         })
-                        if (tier != HudHazardTier.NONE) append("; ${tier.spoken}; ${move.damageIncreasePercent} percent more damage than neutral")
+                        if (tier != HudHazardTier.NONE) append(if (possibleTypes.isNotEmpty()) "; possible weakness" else "; ${tier.spoken}; ${move.damageIncreasePercent} percent more damage than neutral")
                         when (readiness) {
                             com.example.overdex.battle.observation.HudChargeReadiness.READY -> append("; estimated ready")
                             com.example.overdex.battle.observation.HudChargeReadiness.ONE_FAST_MOVE_AWAY -> append("; estimated one Fast Move away")
@@ -918,7 +913,9 @@ internal fun MovePossibilityLine(
                 ) FontWeight.Bold else FontWeight.Normal,
             )
             Box(Modifier.width((if (compactIcons) 12 else 15).dp).testTag("move-type:${move.name}"), contentAlignment = Alignment.TopCenter) {
-                PokemonTypeIcon(move.type, Modifier.size((if (compactIcons) 10 else 13).dp).clearAndSetSemantics {}, TypeIconStyle.OVERDEX)
+                if (possibleTypes.isNotEmpty()) Text("+", color = Color.White, fontSize = 11.sp,
+                    modifier = Modifier.testTag("move-type-uncertain:${move.name}").clearAndSetSemantics {})
+                else PokemonTypeIcon(move.type, Modifier.size((if (compactIcons) 10 else 13).dp).clearAndSetSemantics {}, TypeIconStyle.OVERDEX)
             }
             if (tier != HudHazardTier.NONE) {
                 Text(

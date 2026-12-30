@@ -1,5 +1,6 @@
 package com.example.overdex.battle.replay
 
+import com.example.overdex.data.HistoricalCatalogue
 import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.battle.archive.MatchArchiveSerializer
 import com.example.overdex.battle.archive.ReplayArchiveAccess
@@ -70,6 +71,7 @@ internal class ReplayReviewCache private constructor(private val directory: File
 
         suspend fun open(directory: File, installedAt: Long, archive: MatchArchive,
                          openArchive: () -> InputStream?): ReplayReviewCache? = withContext(Dispatchers.IO) {
+            val catalogueDigest = HistoricalCatalogue.requiredDigest(archive) ?: return@withContext null
             val digest = MessageDigest.getInstance("SHA-256")
             val sink = object : OutputStream() {
                 override fun write(b: Int) = digest.update(b.toByte())
@@ -87,7 +89,7 @@ internal class ReplayReviewCache private constructor(private val directory: File
                     digest.digest()
                 } ?: return@withContext null
                 MatchArchiveSerializer.serializeTo(archive, sink)
-                val key = ReplayRetainedAudioRecovery.sha(mediaDigest + digest.digest() + installedAt.toString().encodeToByteArray())
+                val key = ReplayRetainedAudioRecovery.sha(mediaDigest + digest.digest() + catalogueDigest.encodeToByteArray() + installedAt.toString().encodeToByteArray())
                 ReplayReviewCache(directory, key)
             } catch (_: IOException) { null }
               catch (_: SecurityException) { null }

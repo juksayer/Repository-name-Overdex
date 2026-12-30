@@ -99,6 +99,7 @@ class Match(
     private val publicationClockMillis: () -> Long = System::currentTimeMillis,
     val faintHistoryCache: com.example.overdex.battle.inference.FaintHistoryCache? = com.example.overdex.battle.inference.FaintHistoryCache()
 ) {
+    val recordedGameMaster = realityTimeline.recordedGameMaster(MatchId(matchId))
     private val interpreter = BattleInterpreter(pokemonKnowledge)
     private fun rebuildCounter(owner: String): ((String, Int) -> Unit)? =
         processingDiagnostics?.let { diagnostic -> { name, size -> diagnostic.rebuild("$owner/$name", size) } }

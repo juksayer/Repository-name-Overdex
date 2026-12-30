@@ -42,6 +42,10 @@ object MatchArchiveSerializer {
         writer.write(json.encodeToString(archive.matchId))
         writer.write(",\"mediaIncluded\":")
         writer.write(archive.mediaIncluded.toString())
+        archive.recordedGameMaster?.let {
+            writer.write(",\"recordedGameMaster\":")
+            writer.write(json.encodeToString(it))
+        }
         writer.write(",\"articles\":[")
         archive.articles.forEachIndexed { index, article ->
             if (index > 0) writer.write(','.code)

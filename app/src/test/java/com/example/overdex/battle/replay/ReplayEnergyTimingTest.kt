@@ -17,6 +17,36 @@ class ReplayEnergyTimingTest {
     private fun witness(id: String, at: Double) = ReplayFastMoveWitness("OPPONENT", (at * 1e9).toLong(), "Powder Snow", PokemonType.ICE,
         1_000_000_000, 0, 20_000_000_000, setOf("HP_DAMAGE_TICK"), setOf(id), setOf((at * 1e9).toLong()))
 
+    @Test fun `one receipt per witnessed use and no residual after a forty energy spend`() {
+        val identity = event("id", 1.0, ArchivedFastMoveIdentified("PLAYER", "Annihilape",
+            "Low Kick", 1_000_000_000, null, 0, "TEST"))
+        val rows = mutableListOf(identity)
+        for (i in 1..18) {
+            val at = if (i <= 5) i.toDouble() else i + 10.0
+            val id = "kick-$i"
+            rows += event(id, at, ArchivedFastMoveUseObserved(id, "PLAYER", "OPPONENT", "lead",
+                "Annihilape", listOf("HP_DAMAGE_TICK"), "TEST"))
+            val gain = event("gain-$i", at, ArchivedFastMoveEnergyDerived("PLAYER", "Low Kick", 1, 8, 8,
+                com.example.overdex.battle.inference.CANONICAL_USE_ENERGY), listOf(id, "id"))
+                .copy(sourceId = "FAST_MOVE_ENERGY_INTERPRETER")
+            rows += gain
+            rows += gain.copy(articleId = "duplicate-$i")
+            rows += gain.copy(articleId = "cross-side-$i", payload =
+                (gain.payload as ArchivedFastMoveEnergyDerived).copy(side = "OPPONENT"))
+        }
+        rows += event("spend", 15.0, ArchivedChargedMoveEnergySpent("PLAYER", "Annihilape", "Rage Fist", 40, "TEST"))
+        val track = ReplayEnergyTrack(rows, { _, _ -> ReplayCombatant("Annihilape", 979, 0) }, emptyList())
+        fun balance(seconds: Long) = track.stateAt("PLAYER", "Annihilape", seconds * 1_000_000_000)?.recordedEnergy
+        assertEquals(32, balance(4))
+        assertEquals(40, balance(5))
+        assertEquals(40, balance(14))
+        assertEquals(0, balance(15))
+        assertEquals(32, balance(19))
+        assertEquals(40, balance(20))
+        assertEquals(100, balance(28))
+        assertNull(track.supportedStateAt("OPPONENT", "Annihilape", Long.MAX_VALUE))
+    }
+
     @Test fun `Moondrop Moonblast with missing fast move identity shows a bounded remainder`() {
         val folder = System.getenv("OVERDEX_REPLAY_ENERGY_RECORDINGS")
         assumeTrue("Set OVERDEX_REPLAY_ENERGY_RECORDINGS to the original match backups", !folder.isNullOrBlank())

@@ -58,7 +58,7 @@ class PokemonRepository(
     override suspend fun getPokemonByName(name: String): Pokemon? {
         val stored = pokemonDao.getPokemonByName(name)
         val catalogue = gameMasterLoader?.pokemonMoves ?: return stored?.metadata()
-        val forms = catalogue.named(name, stored?.id)
+        val forms = catalogue.battleForms(name, stored?.id)
         val dex = forms.map { it.dex }.distinct().singleOrNull()
         if (dex == null) return stored?.let { catalogue.withMoves(it.metadata(), emptyList()) }
         return reference(stored ?: pokemonDao.getPokemonById(dex), forms, explicit = '(' in name)
@@ -67,6 +67,7 @@ class PokemonRepository(
     override suspend fun getPokemonBySpriteVariant(id: Int, variant: String): Pokemon? {
         val catalogue = gameMasterLoader?.allPokemon() ?: return super.getPokemonBySpriteVariant(id, variant)
         val form = PokemonFormReference.bySprite(id, variant, catalogue) ?: return null
+        if (form.released == false && form.formChange == null) return null
         return reference(pokemonDao.getPokemonById(id), listOf(form), explicit = true)
     }
 

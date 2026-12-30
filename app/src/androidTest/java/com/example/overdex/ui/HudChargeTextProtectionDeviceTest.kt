@@ -118,7 +118,7 @@ class HudChargeTextProtectionDeviceTest {
                 rendered.recycle()
             }
             assertAllMovesVisible(moves)
-            compose.onNodeWithContentDescription("2 opponent Poké Balls shown", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithContentDescription("2 opponent Poké Balls shown", useUnmergedTree = true).assertDoesNotExist()
             val glyphRow = compose.onNodeWithTag("move-text:Snarl", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
             val scaledDensity = compose.activity.resources.displayMetrics.scaledDensity
             assertTrue("Move text row was compressed: ${glyphRow.height}px", glyphRow.height >= 11f * scaledDensity)

@@ -13,7 +13,7 @@ internal data class RegistrationLabels(val fast: List<String>, val charged: List
 fun buildRegistrationCatalogue(imported: List<Pokemon>, loader: GameMasterLoader): RegistrationCatalogue {
     val catalogue = loader.pokemonMoves
     val current = withFamilies(imported, loader.allPokemon()) { pokemon, _ ->
-        val candidates = catalogue.named(pokemon.name, pokemon.id, includeVariants = true)
+        val candidates = catalogue.registrationForms(pokemon.name, pokemon.id)
         catalogue.withMoves(pokemon, candidates)
     }
     // The old import can contribute spellings to OCR, never a move definition or membership.

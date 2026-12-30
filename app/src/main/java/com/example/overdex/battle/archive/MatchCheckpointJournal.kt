@@ -1,5 +1,7 @@
 package com.example.overdex.battle.archive
 
+import com.example.overdex.model.GameMasterIdentity
+
 import com.example.overdex.battle.observation.MatchId
 import com.example.overdex.battle.reality.RealityTimeline
 import kotlinx.serialization.Serializable
@@ -16,24 +18,29 @@ internal class MatchCheckpointJournal(private val file: File, private val matchI
     private var articleCount = 0
     private var committedLength = 0L
     private var initialized = false
+    private var recordedGameMaster: GameMasterIdentity? = null
 
     @Synchronized fun append(timeline: RealityTimeline): Int {
+        val identity = timeline.recordedGameMaster(matchId)
         if (!initialized) {
+            recordedGameMaster = identity
             if (file.exists()) {
                 val recovered = read(file)
                 require(recovered.archive.matchId == matchId.value)
+                require(recovered.archive.recordedGameMaster == identity) { "Checkpoint catalogue changed" }
                 nextIndex = recovered.timelineEndIndex
                 articleCount = recovered.archive.articles.size
                 committedLength = recovered.validLength
             }
             initialized = true
         }
+        require(recordedGameMaster == identity) { "Checkpoint catalogue changed" }
         val sourceTail = timeline.getArticlesFrom(nextIndex)
         val endIndex = nextIndex + sourceTail.size
         val tail = sourceTail.filter { it.matchId == matchId }
         if (tail.isEmpty()) { nextIndex = endIndex; return 0 }
         val bytes = json.encodeToString(Batch(matchId = matchId.value, firstIndex = articleCount,
-            timelineEndIndex = endIndex,
+            timelineEndIndex = endIndex, recordedGameMaster = identity,
             articles = tail.map(RealityArticleArchiveMapper::map))).toByteArray(Charsets.UTF_8)
         require(bytes.size <= MAX_BATCH_BYTES) { "Checkpoint batch exceeds safety limit" }
         file.parentFile?.mkdirs()
@@ -56,6 +63,7 @@ internal class MatchCheckpointJournal(private val file: File, private val matchI
     @Serializable private data class Batch(
         val schemaVersion: Int = 1, val matchId: String, val firstIndex: Int, val timelineEndIndex: Int,
         val articles: List<ArchivedRealityArticle>,
+        val recordedGameMaster: GameMasterIdentity? = null,
     )
 
     data class Recovery(val archive: MatchArchive, val validLength: Long, val incompleteTail: Boolean,
@@ -70,6 +78,7 @@ internal class MatchCheckpointJournal(private val file: File, private val matchI
         fun read(file: File): Recovery {
             val articles = mutableListOf<ArchivedRealityArticle>()
             var matchId: String? = null
+            var identity: GameMasterIdentity? = null
             var validLength = 0L
             var timelineEndIndex = 0
             RandomAccessFile(file, "r").use { input ->
@@ -88,13 +97,15 @@ internal class MatchCheckpointJournal(private val file: File, private val matchI
                     require(batch.articles.isNotEmpty() && batch.articles.all { it.matchId == batch.matchId })
                     require(batch.timelineEndIndex >= timelineEndIndex + batch.articles.size)
                     require(matchId == null || matchId == batch.matchId) { "Checkpoint mixes Matches" }
+                    require(matchId == null || identity == batch.recordedGameMaster) { "Checkpoint mixes catalogues" }
+                    identity = batch.recordedGameMaster
                     matchId = batch.matchId
                     articles += batch.articles
                     timelineEndIndex = batch.timelineEndIndex
                     validLength = input.filePointer
                 }
                 require(matchId != null) { "No complete checkpoint record" }
-                return Recovery(MatchArchive(matchId = requireNotNull(matchId), articles = articles),
+                return Recovery(MatchArchive(matchId = requireNotNull(matchId), articles = articles, recordedGameMaster = identity),
                     validLength, validLength != input.length(), timelineEndIndex)
             }
         }

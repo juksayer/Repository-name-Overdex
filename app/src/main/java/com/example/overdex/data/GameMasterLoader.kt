@@ -10,6 +10,9 @@ import kotlinx.serialization.json.Json
 
 /** Catalogue and identity share one byte snapshot, whichever is requested first. */
 class GameMasterLoader private constructor(source: Lazy<ByteArray>) {
+    internal companion object {
+        fun fromBytes(bytes: ByteArray) = GameMasterLoader(lazyOf(bytes.copyOf()))
+    }
     constructor(context: Context) : this(lazy {
         context.assets.open("gamemaster.json").use { it.readBytes() }
     })
@@ -26,10 +29,12 @@ class GameMasterLoader private constructor(source: Lazy<ByteArray>) {
         json.decodeFromString<GameMaster>(loadRawJson())
     }
 
+    internal val contentDigest by lazy { MessageDigest.getInstance("SHA-256").digest(bytes).toHexString() }
+
     val identity: GameMasterIdentity by lazy {
         GameMasterIdentity(
             sourceTimestamp = gameMaster.timestamp,
-            sha256 = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString(),
+            sha256 = contentDigest,
             pokemonEntryCount = gameMaster.pokemon.size,
             moveEntryCount = gameMaster.moves.size,
         )
@@ -42,6 +47,16 @@ class GameMasterLoader private constructor(source: Lazy<ByteArray>) {
     fun allPokemon(): List<GameMasterPokemon> = gameMaster.pokemon
 
     fun allMoves(): List<GameMasterMove> = gameMaster.moves
+
+    /** A global name fallback must not promote an extra-only effect into an equipped move. */
+    internal val ordinaryMoveDefinitions by lazy {
+        val additional = gameMaster.pokemon.flatMapTo(mutableSetOf()) { it.extraChargedMoves.orEmpty() }
+        gameMaster.pokemon.forEach {
+            additional.removeAll(it.fastMoves)
+            additional.removeAll(it.chargedMoves)
+        }
+        gameMaster.moves.filterNot { it.isMegaMove == true || it.moveId in additional }
+    }
 
     /** Repository and registration share the same resolver and the same asset snapshot. */
     internal val pokemonMoves by lazy { PokemonMoveCatalogue(this) }

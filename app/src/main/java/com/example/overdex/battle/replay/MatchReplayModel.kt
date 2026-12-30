@@ -1736,12 +1736,14 @@ class MatchReplayModel private constructor(
                     holds.none { it.first <= until && it.last >= from } &&
                     sameFastMoveExchange(from, until) && bothActiveForRhythm(side, from, until)
             }, fixed = { finishingFastMove(it) != null || hasFixedReviewedImpact(it) })
-        val presented = ReplayFastMoveRhythm.present(timed, matchStartNanos ?: battlePresentationStartNanos,
+        val projected = ReplayFastMoveRhythm.present(timed, matchStartNanos ?: battlePresentationStartNanos,
             end, cuts, holds,
             ::bothActiveForRhythm, hp::contradicts,
             fixedImpact = { it.hpDisplayStep != null || finishingFastMove(it) != null ||
                 hasFixedReviewedImpact(it) }, oneReception = hp::oneReception,
             contradictedProjection = hp::contradictsProjection)
+        val presented = com.example.overdex.battle.inference.TerminalFastMoveReceipts.reconcile(
+            projected, replayArticles, finishingCreditRows, cuts, holds)
         fun confirmedIdentity(side: String, at: Long): ArchivedRealityArticle? {
             val actor = combatantFor(side, at)
             val candidates = identifiedFastMoveArticles.filter { row ->

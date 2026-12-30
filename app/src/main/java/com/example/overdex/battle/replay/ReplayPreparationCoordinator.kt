@@ -110,8 +110,9 @@ class ReplayPreparationCoordinator internal constructor(
         scheduling.withLock {
             val revision = revisionOf(uri) ?: return@withLock null
             queue.cached(revision)?.let { cached ->
-                val matchId = cached.playableReplay?.archive?.matchId
-                if (cached.readyInputs == null || matchId == null ||
+                val ready = cached.playableReplay
+                val matchId = ready?.archive?.matchId
+                if (cached.readyInputs == null || matchId == null || ready?.catalogue?.matches(ready.archive) != true ||
                     cached.readyInputs != withContext(Dispatchers.IO) { readyInputs(matchId) }) {
                     queue.discardCached(revision, cached)
                 }

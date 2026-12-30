@@ -281,7 +281,12 @@ fun MatchReplayScreen(
     } else {
         androidx.compose.runtime.key(reviewed) {
             ReadyReplayContent(archive, reviewed, art, onBack, onUp, onDown, onA, onB, onLcdTap, onLcdDrag,
-                onLcdUpdate, onLcdContentUpdate, resolveSpeciesId, resolveSpeciesTypes, resolveChargedMoveType, preparedArchiveUri,
+                onLcdUpdate, onLcdContentUpdate,
+                { name -> reviewed.catalogue?.pokemon(name)?.id },
+                { name -> reviewed.catalogue?.pokemon(name)?.types.orEmpty() },
+                { name, move -> reviewed.catalogue?.pokemon(name)?.chargedMoves
+                    ?.filter { it.name.equals(move, ignoreCase = true) }?.map { it.type }?.distinct()?.singleOrNull() },
+                preparedArchiveUri,
                 initialCursorNanos, playbackWindow, autoplay, playbackLabel, sharedReplay, onPlaybackComplete,
                 onOpenEditor, allowClipSave, initialPlaybackSpeed, onPlaybackSpeedChange, onLeft, onRight,
                 pairedReplayScene, entryPoint)

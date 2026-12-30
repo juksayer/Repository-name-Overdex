@@ -1,5 +1,6 @@
 package com.example.overdex.battle.archive
 
+import com.example.overdex.data.HistoricalCatalogue
 import android.content.Context
 import com.example.overdex.battle.audio.CryReferenceCatalog
 import com.example.overdex.battle.audio.CryWaveformAcceptance
@@ -63,6 +64,13 @@ internal object MatchEndAttackCredit {
     private const val CRY_ENTRY_WINDOW = 3_000_000_000L
 
     fun review(context: Context, archive: MatchArchive, openArchive: (() -> InputStream?)? = null): MatchArchive {
+        val catalogue = HistoricalCatalogue.resolve(context, archive) ?: return archive
+        return reviewWith(context, archive, catalogue, openArchive)
+    }
+
+    fun reviewWith(context: Context, archive: MatchArchive, catalogue: HistoricalCatalogue,
+                   openArchive: (() -> InputStream?)? = null): MatchArchive {
+        require(catalogue.matches(archive))
         fun read(audio: ArchivedAudioCaptured): ByteArray? {
             if (!audio.sha256.matches(Regex("[0-9a-f]{64}"))) return null
             val file = File(context.filesDir, "artifacts/audio/sha256/${audio.sha256}.wav")
@@ -106,7 +114,7 @@ internal object MatchEndAttackCredit {
         }) { clips, participants, victim ->
             if (clips.isEmpty()) null else cryFromClips(clips, references(participants), victim, ::read)
         }
-        return MatchEndRepeatedFastName.review(resolved, { path -> context.assets.open(path).use { it.readBytes() } }, ::moveClip)
+        return MatchEndRepeatedFastName.reviewWith(resolved, catalogue, { path -> context.assets.open(path).use { it.readBytes() } }, ::moveClip)
     }
 
     internal fun cryFromClips(clips: List<ArchivedRealityArticle>, references: List<ReplayAudioReference>,

@@ -1,5 +1,6 @@
 package com.example.overdex.battle.archive
 
+import com.example.overdex.data.HistoricalCatalogue
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -262,8 +263,9 @@ class ArchiveDirectoryManager(private val context: Context) {
                                 if (!file.isFile || file.length() != crop.byteCount) null
                                 else runCatching { file.readBytes() }.getOrNull()
                             }
-                            val withEntry = MatchEndOpponentEntry.review(context, archive, readCrop)
-                            MatchEndConcession.review(MatchEndAttackCredit.review(context, withEntry), readCrop)
+                            val catalogue = HistoricalCatalogue.resolve(context, archive) ?: return@exportReviewed archive
+                            val withEntry = MatchEndOpponentEntry.reviewWith(catalogue, archive, readCrop)
+                            MatchEndConcession.review(MatchEndAttackCredit.reviewWith(context, withEntry, catalogue), readCrop)
                         } else archive
                     },
                     onArtifactVerified

@@ -15,6 +15,8 @@ import com.example.overdex.data.PokemonKnowledge
 import com.example.overdex.model.Move
 import java.util.EnumMap
 
+internal const val CANONICAL_USE_ENERGY = "CANONICAL_USE_REFERENCE_ENERGY_DURATION_BOUNDED"
+
 data class FastMoveEnergyDerivation(
     val payload: FastMoveEnergyDerived,
     val predecessorIds: List<ArticleId>,
@@ -309,7 +311,10 @@ class FastMoveEnergyInference(
                 TeamRosterSpeciesAttributor.speciesKey(use.attackerSpeciesName) !=
                 TeamRosterSpeciesAttributor.speciesKey(appearance.value)) return null
         }
-        when (timing.reserveDecision(use.attackingSide, observedAt, identity.referenceDurationNanos)) {
+        var support = emptyList<ArticleId>()
+        val reservation = timing.reserveDecision(use.attackingSide, observedAt, identity.referenceDurationNanos,
+            useArticle) { support = it }
+        when (reservation) {
             FastMoveEnergyTiming.ReservationDecision.RESERVED -> Unit
             FastMoveEnergyTiming.ReservationDecision.DEFERRED_UNKNOWN_FAINT_END -> return null
             FastMoveEnergyTiming.ReservationDecision.REJECTED -> {
@@ -324,9 +329,9 @@ class FastMoveEnergyInference(
                 observedCompletedUses = 1,
                 energyPerUse = identity.definition.energy,
                 totalEnergyGenerated = identity.definition.energy,
-                basis = "OBSERVED_FAST_MOVE_USE_TIMES_IDENTIFIED_MOVE_REFERENCE_ENERGY_DURATION_BOUNDED"
+                basis = CANONICAL_USE_ENERGY
             ),
-            predecessorIds = listOf(useArticle.id, identity.article.id),
+            predecessorIds = listOf(useArticle.id, identity.article.id) + support,
             confidence = combineConfidence(useArticle.confidence, identity.article.confidence),
             observedArticle = useArticle
         )

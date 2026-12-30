@@ -1,5 +1,8 @@
 package com.example.overdex.battle.reality
 
+import com.example.overdex.battle.observation.MatchId
+import com.example.overdex.model.GameMasterIdentity
+
 /**
  * The Reality Timeline: preserves immutable records concerning Articles.
  * Stores observations and conclusions supplied by their respective producers.
@@ -7,6 +10,9 @@ package com.example.overdex.battle.reality
  * Reasoning belongs to the independent consumers that produce derived Articles.
  */
 interface RealityTimeline {
+    /** Session metadata only. Unpinned and unrelated matches have no known source. */
+    fun recordedGameMaster(matchId: MatchId): GameMasterIdentity? = null
+
     /** Appends a new, immutable record to the chronological ledger. */
     fun append(article: RealityArticle)
 
@@ -28,7 +34,14 @@ interface RealityTimeline {
  * downstream witnesses until a match ended. The lock preserves the same
  * ordering and snapshot semantics without making a longer match slower.
  */
-class InMemoryRealityTimeline : RealityTimeline {
+class InMemoryRealityTimeline private constructor(
+    private val reference: Pair<MatchId, GameMasterIdentity>?,
+) : RealityTimeline {
+    constructor() : this(null)
+    constructor(matchId: MatchId, identity: GameMasterIdentity) : this(matchId to identity)
+
+    override fun recordedGameMaster(matchId: MatchId) = reference?.takeIf { it.first == matchId }?.second
+
     private val lock = Any()
     private val articles = mutableListOf<RealityArticle>()
     private val bySequence = mutableMapOf<Long, RealityArticle>()

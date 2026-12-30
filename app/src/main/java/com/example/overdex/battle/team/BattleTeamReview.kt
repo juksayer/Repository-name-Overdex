@@ -46,7 +46,7 @@ internal fun CurrentBattleTeamMember.reviewMember(catalogue: GameMasterLoader, l
     }
     fun move(name: String, fast: Boolean): ReviewedMove {
         val pool = if (fast) reference?.fastMoves else reference?.chargedMoves
-        val matches = catalogue.allMoves().filter {
+        val matches = catalogue.ordinaryMoveDefinitions.filter {
             it.name.equals(name, ignoreCase = true) && (it.energy == 0) == fast
         }
         // Prefer the form's version of the move (some names have multiple entries).

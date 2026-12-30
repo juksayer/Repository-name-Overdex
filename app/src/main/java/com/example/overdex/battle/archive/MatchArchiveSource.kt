@@ -15,5 +15,5 @@ data class MatchArchiveSource(
     fun snapshot(): MatchArchive = RealityArticleArchiveMapper.createArchive(
         matchId,
         realityTimeline.getArticles().filter { it.matchId == matchId },
-    )
+    ).copy(recordedGameMaster = realityTimeline.recordedGameMaster(matchId))
 }

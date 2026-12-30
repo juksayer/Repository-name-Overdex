@@ -1,5 +1,7 @@
 package com.example.overdex.battle.archive
 
+import com.example.overdex.model.GameMasterIdentity
+
 import kotlinx.serialization.Serializable
 
 /**
@@ -16,4 +18,8 @@ data class MatchArchive(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val supersededDecisions: List<ArchivedRealityArticle> = emptyList(),
+    /** Source at capture, independent of any catalogue used to review the recording. */
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val recordedGameMaster: GameMasterIdentity? = null,
 )

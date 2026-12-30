@@ -5,7 +5,7 @@ import com.example.overdex.battle.audio.statSoundSha256
 import com.example.overdex.battle.inference.VerifiedHpFaintResolver
 import com.example.overdex.battle.observation.TeamRosterSpeciesAttributor
 import com.example.overdex.battle.replay.ArchivedImpactFrameRecognizer
-import com.example.overdex.data.GameMasterLoader
+import com.example.overdex.data.HistoricalCatalogue
 import com.example.overdex.data.observation.SharedLatinTextRecognizer
 import com.google.mlkit.common.MlKitException
 import java.io.IOException
@@ -73,8 +73,15 @@ internal object MatchEndOpponentEntry {
     }
 
     suspend fun review(context: Context, archive: MatchArchive, read: (ArchivedCropCaptured) -> ByteArray?): MatchArchive {
+        val catalogue = HistoricalCatalogue.resolve(context, archive) ?: return archive
+        return reviewWith(catalogue, archive, read)
+    }
+
+    suspend fun reviewWith(catalogue: HistoricalCatalogue, archive: MatchArchive,
+                           read: (ArchivedCropCaptured) -> ByteArray?): MatchArchive {
+        require(catalogue.matches(archive))
         val species by lazy {
-            GameMasterLoader(context).allPokemon().groupBy { it.speciesName.lowercase() }
+            catalogue.master.allPokemon().groupBy { it.speciesName.lowercase() }
         }
         return resolve(archive, { name ->
             species[name.lowercase()]?.map { it.speciesName to it.dex }?.distinct()?.singleOrNull()

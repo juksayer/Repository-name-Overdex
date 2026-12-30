@@ -42,10 +42,8 @@ object MatchArchiveExporter {
         return MatchArchivePackageWriter.write(completed, output, artifactRepositoryRoot, onArtifactVerified)
     }
 
-    private fun snapshot(realityTimeline: RealityTimeline, matchId: MatchId) = MatchArchive(
-        matchId = matchId.value,
-        articles = realityTimeline.getArticles().filter { it.matchId == matchId }.map(RealityArticleArchiveMapper::map),
-    )
+    private fun snapshot(realityTimeline: RealityTimeline, matchId: MatchId) =
+        MatchArchiveSource(matchId, realityTimeline).snapshot()
 
     /**
      * Generates a unique match archive filename using the device's local date and time

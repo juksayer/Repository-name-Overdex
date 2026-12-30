@@ -18,7 +18,7 @@ import com.example.overdex.battle.archive.MatchArchive
 import com.example.overdex.battle.archive.MatchEndAttackCredit
 import com.example.overdex.battle.archive.MatchEndOpponentEntry
 import com.example.overdex.battle.archive.MatchEndConcession
-import com.example.overdex.data.GameMasterLoader
+import com.example.overdex.data.HistoricalCatalogue
 import com.example.overdex.data.observation.SharedLatinTextRecognizer
 import com.google.mlkit.common.MlKitException
 import com.example.overdex.model.Move
@@ -80,6 +80,7 @@ internal data class CachedReplayReview(
     val evidence: ReplayReviewEvidence,
     val visualGaps: ReplayReviewVisualGaps,
     val textDeferred: Boolean = false,
+    val catalogueSha256: String? = null,
 ) {
     val needsTextRetry get() = textDeferred || evidence.endingReview.chargeRereadDeferred
     fun canReuse(textStillUnavailable: Boolean) = !needsTextRetry || textStillUnavailable
@@ -102,6 +103,7 @@ internal data class PreparedReplay(
     val fastMoves: Map<String, List<Move>>,
     val chargedMoves: Map<String, List<Move>>,
     val reviewEvidence: ReplayReviewEvidence = ReplayReviewEvidence(),
+    val catalogue: HistoricalCatalogue? = null,
 ) {
     val playback = model.preparePlayback()
     val finishingCredits = playback.credits
@@ -126,7 +128,7 @@ internal typealias ReplayCropLoader = suspend (MatchArchive, (ReplayCropProgress
 
 /** Older packages can be reviewed without changing their original timeline or media. */
 private suspend fun reviewArchivedOpponentEntry(
-    context: Context,
+    catalogue: HistoricalCatalogue,
     archive: MatchArchive,
     openArchive: () -> InputStream?,
     cache: ReplayReviewCache?,
@@ -167,7 +169,7 @@ private suspend fun reviewArchivedOpponentEntry(
         }
     }
     if (media.isEmpty()) return archive
-    val reviewed = MatchEndOpponentEntry.review(context, archive) { media[it.artifactPath] }
+    val reviewed = MatchEndOpponentEntry.reviewWith(catalogue, archive) { media[it.artifactPath] }
     if (key != null) reviewed.articles.drop(archive.articles.size).singleOrNull()?.let { cache?.write(key, it) }
     return reviewed
 }
@@ -204,6 +206,10 @@ internal suspend fun prepareReplay(
     beforeReplacementReview: (suspend () -> Unit)? = null,
 ): ReplayPreparationState = withReplayArchive(context, archive, uri, openSavedRevision) { openArchive ->
     val start = android.os.SystemClock.elapsedRealtime()
+    val historical = withContext(Dispatchers.IO) { HistoricalCatalogue.resolve(context, archive) }
+        ?: return@withReplayArchive ReplayPreparationState(complete = true, error = HistoricalCatalogue.unavailable(archive))
+    val master = historical.master
+    val references = ReplayReferenceLookup.fromRepository({ historical.pokemon(it) }, { master.allPokemonNames() })
     val savedArchive = archive
     fun elapsed() = android.os.SystemClock.elapsedRealtime() - start
     // Replay-only exports intentionally have no pixels. A shared reviewed
@@ -218,15 +224,15 @@ internal suspend fun prepareReplay(
         }
         switchReview.archive
     } else savedArchive
-    val savedWithCredit = MatchEndAttackCredit.review(context, switchArchive, openArchive)
+    val savedWithCredit = MatchEndAttackCredit.reviewWith(context, switchArchive, historical, openArchive)
     val resultReviewMs = elapsed()
     val cache = if (uri != null && savedWithCredit.mediaIncluded && loadAudio == null && loadCrops == null) {
         val installedAt = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
         ReplayReviewCache.open(File(context.cacheDir, "replay-review"), installedAt, savedWithCredit, openArchive)
     } else null
     val withSavedEntry = if (uri != null && savedWithCredit.mediaIncluded && sharedReadings == null) {
-        val withEntry = reviewArchivedOpponentEntry(context, savedWithCredit, openArchive, cache)
-        if (withEntry === savedWithCredit) savedWithCredit else MatchEndAttackCredit.review(context, withEntry, openArchive)
+        val withEntry = reviewArchivedOpponentEntry(historical, savedWithCredit, openArchive, cache)
+        if (withEntry === savedWithCredit) savedWithCredit else MatchEndAttackCredit.reviewWith(context, withEntry, historical, openArchive)
     } else savedWithCredit
     val archive = if (withSavedEntry.mediaIncluded && (uri != null || openSavedRevision != null) &&
         ReplaySavedReplacementReader.hasCandidates(withSavedEntry)) {
@@ -255,7 +261,7 @@ internal suspend fun prepareReplay(
     } else null
     val previous = if (sharedReadings == null) reviewKey?.let { cache?.read<CachedReplayReview>(it) } else null
     val diskReview = previous?.takeIf {
-        it.canReuse(it.needsTextRetry && replayTextStillUnavailable())
+        it.catalogueSha256 == historical.digest && it.canReuse(it.needsTextRetry && replayTextStillUnavailable())
     }
     val cached = sharedReadings ?: diskReview?.evidence
     if (cached?.hasAudioReaderFailure() == true) {
@@ -276,7 +282,6 @@ internal suspend fun prepareReplay(
     }
     val cacheLookupMs = elapsed() - resultReviewMs
     val names = MatchReplayModel.referencedSpeciesNames(archive).toSet()
-    val master by lazy { GameMasterLoader(context) }
     val regionalForms = ReplayRegionalForms.read(archive) { master.allPokemon() }
     val ids = mutableMapOf<String, Int>()
     val fast = mutableMapOf<String, List<Move>>()
@@ -284,21 +289,21 @@ internal suspend fun prepareReplay(
     suspend fun resolveNames(newNames: Iterable<String>) {
         for (name in newNames) {
             ensureActive()
-            lookup.speciesId(name)?.let { ids[name] = it }
+            references.speciesId(name)?.let { ids[name] = it }
             for (reference in listOf(name) + regionalForms?.referencesFor(name).orEmpty()) {
-                fast[reference] = lookup.fastMoves(reference)
-                charged[reference] = lookup.chargedMoves(reference)
+                fast[reference] = references.fastMoves(reference)
+                charged[reference] = references.chargedMoves(reference)
             }
         }
     }
     resolveNames(names + cached?.identities.orEmpty().map { it.speciesName })
     val fastTypes = archive.articles.mapNotNull { it.payload as? ArchivedFastMoveIdentified }
         .distinctBy { it.speciesName to it.moveName }.mapNotNull { move ->
-            lookup.fastType(move.speciesName, move.moveName)?.let { moveKey(move.moveName) to it }
+            references.fastType(move.speciesName, move.moveName)?.let { moveKey(move.moveName) to it }
         }.toMap()
     val chargedTypes = archive.articles.mapNotNull { it.payload as? ArchivedChargedMoveEnergySpent }
         .distinctBy { it.speciesName to it.moveName }.mapNotNull { move ->
-            lookup.chargedType(move.speciesName, move.moveName)?.let { moveKey(move.moveName) to it }
+            references.chargedType(move.speciesName, move.moveName)?.let { moveKey(move.moveName) to it }
         }.toMap()
     fun build(evidence: ReplayReviewEvidence): PreparedReplay {
         ensureActive()
@@ -323,7 +328,7 @@ internal suspend fun prepareReplay(
         model.eventMarkers
         model.attackSoundEvents
         model.matchEndNanos?.let(model::sceneAt)
-        return PreparedReplay(reviewed, model, evidence.identities, fastMoves, chargedMoves, evidence)
+        return PreparedReplay(reviewed, model, evidence.identities, fastMoves, chargedMoves, evidence, historical)
     }
     Log.i("REPLAY_PREPARE", "${archive.matchId}: startup resultReview=${resultReviewMs}ms cacheLookup=${cacheLookupMs}ms " +
         "indexReused=${(openArchive as? ReplayArchiveAccess)?.reusedIndex == true} " +
@@ -391,7 +396,7 @@ internal suspend fun prepareReplay(
     progress(ReplayCropProgress("CHECKING SAVED SPECIES CROPS"))
     val crops = try {
         loadCrops?.invoke(archive, progress) ?: if (uri != null) ArchivedSpeciesCropRecognizer.recognize(
-            archive, openArchive, lookup.speciesNames(), lookup.speciesId, progress, cache,
+            archive, openArchive, references.speciesNames(), references.speciesId, progress, cache,
             onIncomplete = { retryRequired = true },
             onUnavailableCrop = { unavailableSpecies += it },
             onOcrUnavailable = { textDeferred = true },
@@ -481,7 +486,7 @@ internal suspend fun prepareReplay(
     val evidence = ReplayReviewEvidence(crops, audio, impact, fastFinish, retainedHp, endingReview)
     val audioFailed = evidence.hasAudioReaderFailure()
     val blocker = cropError ?: replayReaderBlocker(textDeferred, retryRequired || audioFailed, gaps.count)
-    if (reviewKey != null) cache?.writePreparedReview(reviewKey, CachedReplayReview(evidence, gaps, textDeferred),
+    if (reviewKey != null) cache?.writePreparedReview(reviewKey, CachedReplayReview(evidence, gaps, textDeferred, historical.digest),
         retryRequired || audioFailed)
     if (blocker != null) {
         Log.i("REPLAY_PREPARE", "Review blocked for ${archive.matchId}: $blocker")

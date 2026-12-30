@@ -26,7 +26,21 @@ internal class PokemonMoveCatalogue(private val loader: GameMasterLoader) {
     // An unqualified catalogue entry is the ordinary form. Without one, keep all options.
     fun ordinary(dex: Int): List<GameMasterPokemon> {
         val forms = forms(dex)
-        return forms.filter { '(' !in it.speciesName }.ifEmpty { forms }
+        return forms.filter { '(' !in it.speciesName }.ifEmpty { forms }.filter { it.ordinaryCandidate() }
+    }
+
+    // Unspecified availability in older imports stays unknown. Do not treat a release
+    // flag as a veto on explicit battle-form testimony or on a historical lookup.
+    private fun GameMasterPokemon.ordinaryCandidate() = released != false && "mega" !in tags.orEmpty()
+
+    fun registrationForms(name: String, dex: Int): List<GameMasterPokemon> =
+        named(name, dex, includeVariants = true).filter { it.ordinaryCandidate() }
+
+    fun battleForms(name: String, dex: Int? = null): List<GameMasterPokemon> {
+        return named(name, dex).filter {
+            (it.released != false || it.formChange != null) &&
+                ("mega" !in it.tags.orEmpty() || speciesKey(it.speciesName) == speciesKey(name))
+        }
     }
 
     fun named(name: String, dex: Int? = null, includeVariants: Boolean = false): List<GameMasterPokemon> {
@@ -67,9 +81,11 @@ internal class PokemonMoveCatalogue(private val loader: GameMasterLoader) {
         val chargedIds = forms.flatMapTo(linkedSetOf()) { it.chargedMoves }
         // Membership and category come directly from the source arrays. Resolve each distinct
         // ID once, including missing and duplicate definitions, without searching by text.
-        val definitions = (fastIds + chargedIds).associateWith { id ->
+        fun resolve(ids: Set<String>) = ids.associateWith { id ->
             resolver.resolve(moveId = id, sourceCatalogue = loader.identity)
         }
+        val definitions = resolve(fastIds + chargedIds)
+        val extras = resolve(forms.flatMapTo(linkedSetOf()) { it.extraChargedMoves.orEmpty() })
         fun moves(ids: Set<String>, fast: Boolean): List<Move> = ids.mapNotNull { id ->
             val move = (definitions[id] as? MoveReferenceResolution.Resolved)?.move ?: return@mapNotNull null
             val type = PokemonType.entries.singleOrNull { it.name.equals(move.type, true) } ?: return@mapNotNull null
@@ -78,7 +94,7 @@ internal class PokemonMoveCatalogue(private val loader: GameMasterLoader) {
         return pokemon.copy(
             fastMoves = moves(fastIds, fast = true),
             chargedMoves = moves(chargedIds, fast = false),
-            movePool = PokemonMovePool(loader.identity, forms, definitions),
+            movePool = PokemonMovePool(loader.identity, forms, definitions, extras),
         )
     }
 }

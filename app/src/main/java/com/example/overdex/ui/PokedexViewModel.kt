@@ -670,7 +670,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
         val match = Match(
             matchId = matchId,
             custody = InMemoryTestimonyCustody(),
-            realityTimeline = InMemoryRealityTimeline(),
+            realityTimeline = InMemoryRealityTimeline(MatchId(matchId), gameMasterLoader.identity),
             pokemonKnowledge = pokemonRepository,
             // Opt-in for a separately authorized device timing trial; no UI or testimony output.
             processingDiagnostics = if (com.example.overdex.BuildConfig.DEBUG && java.io.File(
