@@ -171,6 +171,35 @@ internal object BattleHudOverlayGeometry {
         return panelBox(displayWidth, displayHeight, left, top, right - left, height, calibration, density)
     }
 
+    /**
+     * Automatic live placement is a measured native dock. The transparent
+     * panel has its full requested body height, regardless of HP travel.
+     * Do not fall back into a different field band.
+     */
+    internal fun measuredDefaultDockBox(
+        displayWidth: Int, displayHeight: Int, height: Int,
+        badge: com.example.overdex.model.AnchorRegion,
+        badgeResources: List<com.example.overdex.model.AnchorRegion>,
+    ): PanelBox? {
+        if (badgeResources.size != 2 || height <= 0 || displayWidth <= 0 || displayHeight <= 0) return null
+        // Dock the transparent roster exactly below the verified badge. Let
+        // the requested height stand even when HP travels behind the text.
+        // Keep the native resource rows clear and stay inside the display.
+        val left = kotlin.math.ceil(badge.x * displayWidth).toInt() + 2
+        val right = kotlin.math.floor((badge.x + badge.width) * displayWidth).toInt() - 1
+        val seam = kotlin.math.ceil((badge.y + badge.height) * displayHeight).toInt()
+        if (left < 0 || right > displayWidth || right <= left || seam !in 1 until displayHeight) return null
+        val width = right - left
+        val joint = (BattleHudBadgeStyle.cornerPx(width.toFloat()) +
+            BattleHudBadgeStyle.centerDipPx(width.toFloat())).roundToInt()
+        val edgeClearance = kotlin.math.ceil(displayWidth / 336f).toInt() + 2
+        val rowBottom = badgeResources.maxOf { kotlin.math.ceil((it.y + it.height) * displayHeight).toInt() }
+        val top = maxOf(seam + edgeClearance + 1 - joint, rowBottom + edgeClearance)
+        val bodyTop = top - 1 + joint
+        if (joint <= 0 || top < 1 || bodyTop >= displayHeight) return null
+        return PanelBox(left, top, width, minOf(height + joint, displayHeight - top), joint)
+    }
+
     /** Use an equally wide clear band if the current dock would shrink the move list. */
     fun defaultFullListBox(displayWidth: Int, displayHeight: Int, height: Int,
                            calibration: BattleCalibration, density: Float): PanelBox {
@@ -445,6 +474,7 @@ fun BattleOverlay(
     onLayoutStateChanged: (anchoredToBattleHud: Boolean, panelVisible: Boolean) -> Unit = { _, _ -> },
     onJourneyOffsetChanged: (bodyWidths: Float) -> Unit = {},
     recentRecordText: String? = null,
+    battleDockAvailable: Boolean = true,
 ) {
     val requestedMode by DroidballOverlayPresentation.mode.collectAsState()
     val expanded by DroidballOverlayPresentation.expanded.collectAsState()
@@ -471,7 +501,8 @@ fun BattleOverlay(
     val battleMode = mode == DroidballOverlayMode.BATTLE_HUD || mode == DroidballOverlayMode.BATTLE_LIVE
     val setupHidden by DroidballOverlayPresentation.setupHidden.collectAsState()
     val showPanel = battleOverlayPanelAvailable(mode, setupHidden)
-    val panelIsVisible = panelAllowed && !traveling && expanded && showPanel
+    val panelIsVisible = panelAllowed && !traveling && expanded && showPanel &&
+        (!battleMode || battleDockAvailable)
     val anchoredToBattleHud = battleMode && panelIsVisible
     val mayMove = !traveling && !panelIsVisible && mode != DroidballOverlayMode.RESULT
     val currentOnDrag by rememberUpdatedState(onDrag)
@@ -656,8 +687,8 @@ private fun OverlayPanel(
             // inactive cards share their edges so every available pixel can
             // belong to the sprites.
             Column(Modifier.fillMaxWidth()
-                .then(if (badgeJointPx > 0 || !tightDock && !attachedBelowBadge) Modifier.battleHudBadgeBackground()
-                    else Modifier.background(BattleHudBadgeStyle.background, RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp)))
+                // No rectangular or badge-shaped backing in the live HUD.
+                // The battlefield remains visible between its sprites and text.
                 .padding(start = 8.dp, end = 8.dp, top = with(density) { rosterTop.toDp() }, bottom = if (tightDock) 0.dp else with(density) { rosterBottom.toDp() })) {
                 if (!rosterAboveBadge) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
                     repeat(3) { index ->
@@ -673,9 +704,8 @@ private fun OverlayPanel(
                 }
 
             }
-            // The live window is measured into a clear band before any frame
-            // is read. Keep the list stable there through the charge sequence.
-            // Unbounded diagnostic overlays still use the phase protection.
+            // Keep the transparent move list at the measured native dock
+            // through charge sequences. Non-live diagnostics still protect QTEs.
             if (maxBattlePanelHeightPx != null || !chargeTextProtected) {
                 val context = LocalContext.current
                 val prefs = remember(context) { ODXFiAppearancePreferences(context.applicationContext) }
@@ -776,8 +806,7 @@ internal fun BattleHudUpperRoster(height: Dp) {
     val species by DroidballOverlayPresentation.opponentSpecies.collectAsState()
     val faint by DroidballOverlayPresentation.trainerReportedFaints.collectAsState()
     val forecast by DroidballOverlayPresentation.opponentEnergyHud.collectAsState()
-    Row(Modifier.fillMaxWidth().height(height)
-        .background(BattleHudBadgeStyle.background, RoundedCornerShape(5.dp)),
+    Row(Modifier.fillMaxWidth().height(height),
         horizontalArrangement = Arrangement.spacedBy(0.dp)) {
         repeat(3) { index ->
             val observed = species.getOrNull(index)
@@ -813,7 +842,6 @@ private fun RowScope.OpponentSpeciesCell(
     Box(
         modifier = Modifier.weight(1f).height(height).testTag("opponent-hud-card")
             .clickable(enabled = species != null && !species.isFainted, role = Role.Button, onClick = onClick)
-            .background(Color(0x18005E5B), RoundedCornerShape(6.dp))
             .border(1.dp, Color(0x55005E5B), RoundedCornerShape(6.dp)),
         contentAlignment = Alignment.Center
     ) {
@@ -836,14 +864,13 @@ private fun RowScope.OpponentSpeciesCell(
             if (benchReady) {
                 Text("≈⚡", color = Color(0xFFFFDC73), fontSize = 9.sp, lineHeight = 10.sp,
                     modifier = Modifier.align(Alignment.TopStart)
-                        .background(Color.Black.copy(alpha = .85f), RoundedCornerShape(3.dp))
                         .padding(horizontal = 2.dp)
                         .clearAndSetSemantics { contentDescription = "Estimated Charged Move ready on the bench" })
             }
             species.lastHpPercent?.let { percent ->
                 Text("~$percent%", color = Color.White, fontSize = 9.sp, lineHeight = 10.sp,
+                    style = androidx.compose.ui.text.TextStyle(shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(1f, 1f), 2f)),
                     modifier = Modifier.align(Alignment.BottomEnd)
-                        .background(Color.Black.copy(alpha = .8f), RoundedCornerShape(3.dp))
                         .padding(horizontal = 2.dp)
                         .semantics { stateDescription = "Last measured HP approximately $percent percent" })
             }

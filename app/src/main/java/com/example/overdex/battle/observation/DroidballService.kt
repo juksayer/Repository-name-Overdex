@@ -3,6 +3,7 @@ package com.example.overdex.battle.observation
 import com.example.overdex.model.AnchorRegion
 
 import com.example.overdex.battle.history.fieldRecordText
+import com.example.overdex.data.BattleCalibration
 import com.example.overdex.data.QteGlyphCrop
 import com.example.overdex.data.qteGlyphRegion
 import com.example.overdex.data.withQteGlyphRegion
@@ -382,6 +383,18 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private val teamSelectMenuDeparture = TeamSelectMenuDepartureMonitor()
     @Volatile private var visibleStatusBarHeightPx = 0
     @Volatile private var capturedOverlayRegion: AnchorRegion? = null
+    @Volatile private var capturedUpperRosterRegion: AnchorRegion? = null
+    @Volatile private var capturedDockCornerRegions: List<AnchorRegion> = emptyList()
+    // A measured native badge anchors the live transparent HUD for this
+    // attempt. HP recognition never decides whether the window stays open.
+    @Volatile private var measureNativeHudDock = true
+    private data class NativeDockPlacement(val source: HpCropLookback.Source, val box: BattleHudOverlayGeometry.PanelBox)
+    private val measuredNativeHudDock = androidx.compose.runtime.mutableStateOf<NativeDockPlacement?>(null)
+    private val requiresNativeHudDock = androidx.compose.runtime.mutableStateOf(true)
+    private val nativeHudDockEvidence = NativeHudDockEvidenceTracker()
+    private var nextNativeHudDockProbe = Long.MIN_VALUE // capture thread only
+    private var lastNativeHudDockSource: HpCropLookback.Source? = null
+    private var lastNativeHudDockAt = Long.MIN_VALUE // UI thread only
     private var overlayParams: WindowManager.LayoutParams? = null
     private var upperRosterView: FrameLayout? = null
     private var upperRosterParams: WindowManager.LayoutParams? = null
@@ -735,6 +748,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     val hpRows = if (hpLookback != null || switchBadge != null || opponentBalls != null)
                         HpRgbaRows(buffer, rowStride, pixelStride) else null
                     val frameHudRegion = capturedOverlayRegion
+                    val frameAdditionalOverlayRegions = listOfNotNull(capturedUpperRosterRegion) + capturedDockCornerRegions
                     val statusBarBottom = capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight)
                     val hpSource = if (attempt != null)
                         HpCropLookback.Source(streamId, attempt, imgWidth, imgHeight, hpMatch.matchId, width, height)
@@ -827,11 +841,18 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     val nativeFrame = CapturedVisualFrame(bitmap, capturedAtWallTimeMillis, receivedAtNanos,
                         displayWidth = width, displayHeight = height, geometry = geometry,
                         statusBarBottomPx = statusBarBottom,
-                        overlayRegion = frameHudRegion)
+                        overlayRegion = frameHudRegion,
+                        additionalOverlayRegions = frameAdditionalOverlayRegions)
                     fun badgePresent(id: BattleRegionId) = battleSurfaceEstablished && geometry != null &&
                         TeamBadgeCropLocator.verifiedRegion(id, geometry.layout.battle, nativeFrame) != null
-                    val playerBadgePresent = badgePresent(BattleRegionId.PLAYER_TEAM_INFO)
-                    val opponentBadgePresent = badgePresent(BattleRegionId.OPPONENT_TEAM_INFO)
+                    // Do not run two full panel searches on every published frame.
+                    // The player probe is only needed for a transit handoff. During
+                    // battle, each resource reader and the cadence-limited ball
+                    // lookback validate the current source frame when they need it.
+                    val needsTransitBadge = !registrationMode && DroidballJourney.state.value.phase == DroidballJourneyPhase.TRANSIT
+                    val needsOpponentBadge = needsTransitBadge || !DroidballOverlayPresentation.battleBadgeSeen.value
+                    val playerBadgePresent = needsTransitBadge && badgePresent(BattleRegionId.PLAYER_TEAM_INFO)
+                    val opponentBadgePresent = needsOpponentBadge && badgePresent(BattleRegionId.OPPONENT_TEAM_INFO)
                     if (!sameCapture()) {
                         bitmap.recycle()
                         return@capture
@@ -872,14 +893,36 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     val emitSucceeded = visualPublications.publish(streamId, System.nanoTime()) { publication ->
                         _frames.tryEmit(nativeFrame.copy(publication = publication))
                     }
-                    if (opponentBadgePresent && opponentBalls != null && geometry != null && sameCapture() &&
+                    if (measureNativeHudDock && !registrationMode && geometry != null && captureSession != null &&
+                        sameCapture() && (lastNativeHudDockSource != geometry.source || receivedAtNanos >= nextNativeHudDockProbe)) {
+                        lastNativeHudDockSource = geometry.source
+                        nextNativeHudDockProbe = receivedAtNanos + 100_000_000L
+                        val evidence = if (battleSurfaceEstablished && !captureSession.hasCompletedMatch) {
+                            nativeHudDockEvidence.current(geometry.source) ?: nativeHudDockEvidence.observe(
+                                geometry.source, receivedAtNanos, TeamBadgeCropLocator.measuredTeamBadge(
+                                    com.example.overdex.battle.custody.ActivePokemonSide.OPPONENT,
+                                    geometry.layout.battle, nativeFrame))
+                        } else null
+                        // Update the visible window only on the UI queue. The
+                        // captured source's dimensions and clocks remain fixed.
+                        serviceScope.launch(Dispatchers.Main) {
+                            if (visualStreamId == streamId &&
+                                fieldViewModel.droidballSession.value === captureSession &&
+                                geometry.belongsTo(captureSession.match.matchId, captureSession.match.observationAttemptStartedAtNanos)) {
+                                acceptMeasuredNativeDock(geometry.capturedAtNanos, evidence)
+                            }
+                        }
+                    }
+                    if (battleSurfaceEstablished && opponentBalls != null && geometry != null && sameCapture() &&
                         captureSession?.hasCompletedMatch == false &&
                         hpMatch?.opponentBallLookback === opponentBalls) {
                         opponentBalls.refreshGeometry(geometry.source, receivedAtNanos) {
-                            val contract = BattleCropContracts.opponentPokeBalls
-                            TeamBadgeCropLocator.verifiedRegion(contract.region, geometry.layout.battle, nativeFrame)
-                                ?.let { BattleCropResolver.resolveBounds(it, imgWidth, imgHeight,
-                                    contract.minimumSize, contract.areaInRegion) }
+                            if (!badgePresent(BattleRegionId.OPPONENT_TEAM_INFO)) null else {
+                                val contract = BattleCropContracts.opponentPokeBalls
+                                TeamBadgeCropLocator.verifiedRegion(contract.region, geometry.layout.battle, nativeFrame)
+                                    ?.let { BattleCropResolver.resolveBounds(it, imgWidth, imgHeight,
+                                        contract.minimumSize, contract.areaInRegion) }
+                            }
                         }
                     }
                     retainOwnedCrops(capturedAtWallTimeMillis, nativeFrame)
@@ -943,6 +986,13 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     visualHealth.value = health
                     Log.i("DROIDBALL_VISUAL_HEALTH",
                         "stream=$streamId state=$health match=${session?.match?.matchId} acquiredAt=$lastNativeAcquisitionNanos publishedAt=$published")
+                }
+                // A badge is static layout evidence, not HP testimony. Do not
+                // collapse the HUD because no new frame or HP reading arrives.
+                // A different match or display invalidates the placement.
+                if (requiresNativeHudDock.value && measuredNativeHudDock.value != null &&
+                    currentMeasuredNativeDock() == null) {
+                    measuredNativeHudDock.value = null
                 }
                 // Recover only across a completed result or a later attempt, never
                 // restart a healthy display or reuse the projection consent token.
@@ -1132,6 +1182,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val bodyCanvasWidthPx = DroidballFieldGeometry.bodyCanvasWidthPx(bounds.width())
         fieldBodyCanvasWidthPx = bodyCanvasWidthPx
         activeHudRegion = badgeCalibration.battleHudRegion
+        configureNativeHudDock(savedBattleHudLayout)
+        measuredNativeHudDock.value = null
         battleHudBox.value = resolveHudBox(bounds, savedBattleHudLayout, 0)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1155,6 +1207,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         overlayParams = params
 
         val overlayContent = ComposeView(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             setContent {
                 if (registrationMode) {
                     com.example.overdex.ui.components.RegistrationScanOverlay(
@@ -1209,6 +1262,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             maxBattlePanelHeightPx = battleHudBox.value.height,
                             badgeJointPx = battleHudBox.value.badgeJointPx,
                             rosterAboveBadge = upperRoster.value != null,
+                            battleDockAvailable = !requiresNativeHudDock.value || currentMeasuredNativeDock() != null,
                             overlapsNativeBadge = battleHudBox.value.badgeJointPx == 0 && battleHudBox.value.top < badgeCalibration.opponentTeamInfoRegion.let {
                                 ((it.y + it.height) * bounds.height()).roundToInt()
                             },
@@ -1229,6 +1283,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             }
         }
         overlayView = FrameLayout(this).apply {
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             addView(overlayContent, android.widget.FrameLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
         }
@@ -1272,7 +1327,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             }
             val topRoster = if (view != null && view.isShown && !registrationMode &&
                 overlayAnchoredToBattleHud && DroidballOverlayPresentation.battleBadgeSeen.value &&
-                fieldEditorOriginalPosition == null && !upperRosterRejected) {
+                !requiresNativeHudDock.value && fieldEditorOriginalPosition == null && !upperRosterRejected) {
                 BattleHudOverlayGeometry.upperRosterBox(bounds.width(), bounds.height(), battleHudBox.value,
                     badgeCalibration, resources.displayMetrics.density,
                     maxOf(visibleStatusBarHeightPx, overlayWindowScreenOffsetY(view, params)))
@@ -1281,7 +1336,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 // Apply on the UI queue rather than attach another window during drawing.
                 view?.post {
                     if (overlayView === view && view.isShown && overlayAnchoredToBattleHud &&
-                        DroidballOverlayPresentation.battleBadgeSeen.value && fieldEditorOriginalPosition == null)
+                        DroidballOverlayPresentation.battleBadgeSeen.value && !requiresNativeHudDock.value &&
+                        fieldEditorOriginalPosition == null)
                         syncUpperRoster(topRoster)
                     else syncUpperRoster(null)
                 }
@@ -1295,13 +1351,29 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     view.height.toFloat() / bounds.height())
                 // The dock's transparent corner joint carries no labels or roster pixels.
                 val overlapsBadge = window.y < badgeCalibration.opponentTeamInfoRegion.let { it.y + it.height }
-                val inset = if (overlayAnchoredToBattleHud && overlapsBadge)
+                val inset = if (overlayAnchoredToBattleHud && (overlapsBadge || requiresNativeHudDock.value))
                     (battleHudBox.value.badgeJointPx.takeIf { it > 0 }?.let { it + 1f }
                         ?: com.example.overdex.ui.components.BattleHudBadgeStyle.cornerPx(view.width.toFloat()))
                         .coerceAtMost(view.height / 2f) / bounds.height() else 0f
+                capturedDockCornerRegions = if (overlayAnchoredToBattleHud && requiresNativeHudDock.value && inset > 0f) {
+                    val corner = (com.example.overdex.ui.components.BattleHudBadgeStyle.cornerPx(view.width.toFloat()) + 2f) /
+                        bounds.width()
+                    listOf(
+                        window.copy(width = corner, height = inset),
+                        window.copy(x = window.x + window.width - corner, width = corner, height = inset),
+                    )
+                } else emptyList()
                 window.copy(y = window.y + inset, height = window.height - inset)
             } else {
+                capturedDockCornerRegions = emptyList()
                 null
+            }
+            capturedUpperRosterRegion = upperRosterView?.takeIf { it.isAttachedToWindow && it.isShown &&
+                it.width > 0 && it.height > 0 }?.let { roster ->
+                val location = IntArray(2)
+                roster.getLocationOnScreen(location)
+                AnchorRegion(location[0].toFloat() / bounds.width(), location[1].toFloat() / bounds.height(),
+                    roster.width.toFloat() / bounds.width(), roster.height.toFloat() / bounds.height())
             }
             true
         }
@@ -1336,6 +1408,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 if (!showField) {
                     syncUpperRoster(null)
                     capturedOverlayRegion = null
+                    capturedUpperRosterRegion = null
+                    capturedDockCornerRegions = emptyList()
+                    measuredNativeHudDock.value = null
                     if (journey.fieldOwnsBody) com.example.overdex.media.DroidballJourneySounds.hidden(journey)
                 }
                 // Completion belongs to the service's journey, not to a
@@ -1609,6 +1684,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         draggedBattleHudOffsetY = windowScreenOffsetY
         draggedBattleHudLayout = BattleHudLayout(windowX = x,
             windowY = BattleHudOverlayGeometry.savedSeamForWindowTop(y, bounds.width()))
+        configureNativeHudDock(requireNotNull(draggedBattleHudLayout))
         applyBattleHudWindowPosition(view, params, bounds)
         if (view.isAttachedToWindow) windowManager.updateViewLayout(view, params)
     }
@@ -1635,7 +1711,11 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
     private fun saveHudRegion(region: com.example.overdex.model.AnchorRegion) {
         val manager = com.example.overdex.CalibrationManager(this)
-        if (manager.save(manager.load().copy(battleHudRegion = region))) activeHudRegion = region
+        if (manager.save(manager.load().copy(battleHudRegion = region))) {
+            activeHudRegion = region
+            val bounds = displayBounds()
+            configureNativeHudDock(battleHudLayoutStore.load(bounds.width(), bounds.height()))
+        }
     }
 
     private fun saveBattleHudHalfPositions(
@@ -1673,6 +1753,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private fun syncUpperRoster(target: BattleHudOverlayGeometry.PanelBox?) {
         if (target == null) {
             val old = upperRosterView
+            capturedUpperRosterRegion = null
             upperRosterView = null
             upperRosterParams = null
             upperRoster.value = null
@@ -1750,6 +1831,54 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         params.y = fieldBox.top - windowScreenOffsetY
     }
 
+    private fun configureNativeHudDock(layout: BattleHudLayout) {
+        val required = activeHudRegion == com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION &&
+            layout.windowX == null && layout.windowY == null
+        if (!required || !requiresNativeHudDock.value) measuredNativeHudDock.value = null
+        requiresNativeHudDock.value = required
+        measureNativeHudDock = required
+    }
+
+    private fun currentMeasuredNativeDock(): BattleHudOverlayGeometry.PanelBox? {
+        val placement = measuredNativeHudDock.value ?: return null
+        val session = fieldViewModel.droidballSession.value ?: return null
+        val source = placement.source
+        val bounds = displayBounds()
+        return placement.box.takeIf { source.stream == visualStreamId && source.matchId == session.match.matchId &&
+            source.attempt == session.match.observationAttemptStartedAtNanos && !session.hasCompletedMatch &&
+            NativeHudDockEvidenceTracker.matchesDisplay(source, bounds.width(), bounds.height()) }
+    }
+
+    private fun acceptMeasuredNativeDock(at: Long, evidence: NativeHudDockEvidence?) {
+        if (!requiresNativeHudDock.value || at <= lastNativeHudDockAt) return
+        lastNativeHudDockAt = at
+        // A missing badge or stale HP sample cannot revoke a known layout;
+        // source and display identity are validated separately.
+        if (currentMeasuredNativeDock() != null) return
+        val bounds = displayBounds()
+        val source = evidence?.source ?: return
+        if (!NativeHudDockEvidenceTracker.matchesDisplay(source, bounds.width(), bounds.height())) return
+        val width = source.width
+        val height = source.height
+        val badge = evidence.badge.region(BattleRegionId.OPPONENT_TEAM_INFO, width, height) ?: return
+        val resources = listOfNotNull(
+            evidence.badge.region(BattleRegionId.OPPONENT_POKE_BALLS, width, height),
+            evidence.badge.region(BattleRegionId.OPPONENT_SHIELDS, width, height),
+        )
+        val box = BattleHudOverlayGeometry.measuredDefaultDockBox(
+            bounds.width(), bounds.height(), (activeHudRegion.height * bounds.height()).roundToInt(),
+            badge, resources) ?: return
+        measuredNativeHudDock.value = NativeDockPlacement(source, box)
+        battleHudBox.value = box
+        Log.i("DROIDBALL_NATIVE_HUD", "Docked match=${source.matchId} left=${box.left} top=${box.top} width=${box.width} height=${box.height}")
+        val view = overlayView ?: return
+        val params = overlayParams ?: return
+        if (overlayAnchoredToBattleHud && view.isAttachedToWindow && draggedBattleHudLayout == null) {
+            applyBattleHudWindowPosition(view, params, bounds)
+            windowManager.updateViewLayout(view, params)
+        }
+    }
+
     private fun resolveHudBox(bounds: android.graphics.Rect, layout: BattleHudLayout, screenOffsetY: Int):
         BattleHudOverlayGeometry.PanelBox {
         val width = bounds.width()
@@ -1757,8 +1886,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val region = activeHudRegion
         val usesDefaultRegion = region == com.example.overdex.data.BattleCalibration.DEFAULT_BATTLE_HUD_REGION
         if (usesDefaultRegion && layout.windowX == null && layout.windowY == null) {
-            return BattleHudOverlayGeometry.livePanelBox(width, height, null, badgeCalibration,
-                resources.displayMetrics.density)
+            return currentMeasuredNativeDock() ?: BattleHudOverlayGeometry.PanelBox(
+                0, 0, BattleHudOverlayGeometry.panelWidthPx(width), 1)
         }
         val useWindowAnchor = layout === draggedBattleHudLayout || usesDefaultRegion
         val left = if (useWindowAnchor) layout.windowX else null
@@ -2047,6 +2176,9 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         } finally {
             overlayView = null
             capturedOverlayRegion = null
+            capturedUpperRosterRegion = null
+            capturedDockCornerRegions = emptyList()
+            measuredNativeHudDock.value = null
         }
 
         _audioCaptureAvailable.value = false

@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.overdex.data.LocalSpriteProvider
 import com.example.overdex.model.OwnedPokemon
+import com.example.overdex.model.OwnedBinderSortOrder
 import com.example.overdex.model.OwnedPokemonBinder
 import com.example.overdex.model.Pokemon
 import com.example.overdex.ui.MyCollectionViewModel
@@ -119,6 +121,9 @@ fun MyCollectionScreen(
 ) {
     val allOwnedPokemon by collectionViewModel.ownedPokemon.collectAsState()
     val searchQuery by collectionViewModel.searchQuery.collectAsState()
+    var sortOrder by rememberSaveable(binder.routeKey) {
+        mutableStateOf(collectionViewModel.binderSortOrder(binder.routeKey))
+    }
 
     val speciesIdentities = remember(allOwnedPokemon) {
         allOwnedPokemon.distinctBy { it.speciesId to it.speciesName }
@@ -130,9 +135,10 @@ fun MyCollectionScreen(
         }.toMap()
     }
 
-    val cards = remember(allOwnedPokemon, speciesByIdentity, binder) {
-        allOwnedPokemon
+    val cards = remember(allOwnedPokemon, speciesByIdentity, binder, sortOrder) {
+        val members = allOwnedPokemon
             .filter { binder.contains(it, speciesByIdentity[it.speciesId to it.speciesName]) }
+        sortOrder.order(members) { speciesByIdentity[it.speciesId to it.speciesName] }
             .map { owned ->
                 val species = speciesByIdentity[owned.speciesId to owned.speciesName]
                 OwnedBinderCardData(
@@ -179,7 +185,7 @@ fun MyCollectionScreen(
         }
     }
 
-    LaunchedEffect(searchQuery, binder) {
+    LaunchedEffect(searchQuery, binder, sortOrder) {
         spreadIndex = 0
         displayedItemIndices = (0 until 18).toList()
         leftVisibleColumns = (0..2).toSet()
@@ -331,6 +337,14 @@ fun MyCollectionScreen(
                 position = if (selectedCard == null) 0 else nav.selectedIndex + 1,
                 total = cards.size,
                 query = searchQuery,
+                sortOrder = sortOrder,
+                sortEnabled = !pageIsTurning && !keyboardController.isVisible,
+                onChangeOrder = {
+                    if (!pageIsTurning && !keyboardController.isVisible) {
+                        sortOrder = sortOrder.next()
+                        collectionViewModel.setBinderSortOrder(binder.routeKey, sortOrder)
+                    }
+                },
                 onOpenDetail = { onItemClick(it.owned.id) },
             )
         }
@@ -516,6 +530,9 @@ private fun OwnedBinderSelectionDetail(
     position: Int,
     total: Int,
     query: String,
+    sortOrder: OwnedBinderSortOrder,
+    sortEnabled: Boolean,
+    onChangeOrder: () -> Unit,
     onOpenDetail: (OwnedBinderCardData) -> Unit,
 ) {
     if (card == null) {
@@ -534,6 +551,7 @@ private fun OwnedBinderSelectionDetail(
                 fontFamily = FontFamily.Monospace,
             )
             Spacer(modifier = Modifier.height(5.dp))
+            OwnedBinderSortButton(sortOrder, sortEnabled, onChangeOrder)
             Text(
                 text = if (query.isBlank()) "EMPTY BINDER" else "NO MATCHING CARDS",
                 color = TerminalDimGreen,
@@ -566,14 +584,23 @@ private fun OwnedBinderSelectionDetail(
             .padding(1.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = "${binder.displayName}  $position/$total",
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            color = TerminalDimGreen,
-            fontSize = 8.sp,
-            textAlign = TextAlign.Center,
-            fontFamily = FontFamily.Monospace,
-        )
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "${binder.displayName}  $position/$total",
+                modifier = Modifier.weight(1f),
+                color = TerminalDimGreen,
+                fontSize = 8.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                fontFamily = FontFamily.Monospace,
+            )
+            OwnedBinderSortButton(sortOrder, sortEnabled, onChangeOrder)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -637,6 +664,26 @@ private fun OwnedBinderSelectionDetail(
         OwnedLcdLine("CHG 1", owned.chargedMove1 ?: "UNDISCLOSED")
         OwnedLcdLine("CHG 2", owned.chargedMove2 ?: "UNDISCLOSED")
     }
+}
+
+@Composable
+private fun OwnedBinderSortButton(
+    order: OwnedBinderSortOrder,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Text(
+        text = "SORT: ${order.label}",
+        modifier = Modifier
+            .border(0.5.dp, TerminalDimGreen, RoundedCornerShape(2.dp))
+            .clickable(enabled = enabled, onClickLabel = "Change binder sort order", role = Role.Button, onClick = onClick)
+            .padding(horizontal = 3.dp, vertical = 2.dp),
+        color = if (enabled) TerminalGreen else TerminalDimGreen,
+        fontSize = 8.sp,
+        maxLines = 1,
+        fontWeight = FontWeight.Bold,
+        fontFamily = FontFamily.Monospace,
+    )
 }
 
 @Composable

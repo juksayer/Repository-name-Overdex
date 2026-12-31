@@ -150,7 +150,10 @@ class CropCaptureWitness(
         reportAvailability: (Boolean) -> Unit = {},
     ): ResolvedBattleCrop? {
         val crop = contract.crop
-        val region = crop.measuredRegion(calibration, frame)
+        val region = crop.observableRegion(calibration, frame) ?: run {
+            reportAvailability(false)
+            return null
+        }
         val bounds = BattleCropResolver.resolveBounds(region, frame.bitmap.width, frame.bitmap.height,
             crop.minimumSize, crop.areaInRegion)
         val readable = bounds != null && frame.canObserve(bounds)

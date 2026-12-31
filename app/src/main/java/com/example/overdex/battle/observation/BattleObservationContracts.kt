@@ -141,13 +141,20 @@ data class BattleCropContract(
         } else located
     }
 
+    /** An unverified resource row is unavailable, not a crop of the sky or our HUD. */
+    internal fun observableRegion(calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion? =
+        if (TeamBadgeCropLocator.isResourceRegion(region))
+            TeamBadgeCropLocator.verifiedRegion(region, calibration, frame)?.let(::measurementArea)
+        else measuredRegion(calibration, frame)
+
     internal fun bounds(calibration: BattleCalibration, frame: CapturedVisualFrame): BattleCropBounds? =
-        BattleCropResolver.resolveBounds(measuredRegion(calibration, frame), frame.bitmap.width, frame.bitmap.height,
-            minimumSize, areaInRegion)
+        observableRegion(calibration, frame)?.let {
+            BattleCropResolver.resolveBounds(it, frame.bitmap.width, frame.bitmap.height, minimumSize, areaInRegion)
+        }
 
     /** Retained badge pixels belong to our presentation, not a live game observation. */
     fun resolve(calibration: BattleCalibration, frame: CapturedVisualFrame): ResolvedBattleCrop? {
-        val measuredRegion = measuredRegion(calibration, frame)
+        val measuredRegion = observableRegion(calibration, frame) ?: return null
         if (!frame.canObserve(measuredRegion)) return null
         return BattleCropResolver.resolve(cropName, measuredRegion, frame, minimumSize, areaInRegion)
     }

@@ -3335,6 +3335,17 @@ faint. Two eligible source frames must still agree on the decrease. A living
 switch with an unchanged count and a hidden badge cannot submit a drop. The
 shield reader's cadence and faint attribution remain separate.
 
+**HUD placement experiment (December 31, 2026).** Once a native opponent badge
+has supplied a verified bottom edge, keep the transparent HUD docked there for
+the same capture source and match, including charge-camera passages when the
+badge or HP bar is temporarily unavailable. HUD placement is not damage or
+faint evidence. The window retains its requested body height even when HP
+moves behind text; measure the original composited pixels rather than assuming
+they are blank. Do not weaken HP outline/ownership checks, label obscured
+evidence as observed, or allow overlay text to certify native resource rows.
+Re-establish geometry for a new source or display. Manual placement and
+pre/post-battle modes retain their own behavior. Physical acceptance pending.
+
 **HP-HANDOFF-04 — opponent entry evidence reservation (December 23, 2026).**
 The Dec. 21 12:55 Pixel recording showed an approximately 95.5% Lanturn
 bar at GO+152.677 and GO+160.520, but the archive did not preserve the

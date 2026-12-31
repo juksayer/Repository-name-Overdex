@@ -26,10 +26,10 @@
       </SelectionState>
       <SelectionState runConfigName="androidTest">
         <option name="selectionMode" value="DROPDOWN" />
-        <DropdownSelection timestamp="2026-11-12T17:03:50.910322740Z">
+        <DropdownSelection timestamp="2026-12-31T01:36:34.168067133Z">
           <Target type="DEFAULT_BOOT">
             <handle>
-              <DeviceId pluginId="PhysicalDevice" identifier="serial=99261FFAZ0017J" />
+              <DeviceId pluginId="Wireless" identifier="serviceName=adb-3B251JEKB12491-iUpaA2" />
             </handle>
           </Target>
         </DropdownSelection>
@@ -48,10 +48,10 @@
       </SelectionState>
       <SelectionState runConfigName="androidTest">
         <option name="selectionMode" value="DROPDOWN" />
-        <DropdownSelection timestamp="2026-11-12T17:03:50.910322740Z">
+        <DropdownSelection timestamp="2026-12-31T01:36:34.168067133Z">
           <Target type="DEFAULT_BOOT">
             <handle>
-              <DeviceId pluginId="PhysicalDevice" identifier="serial=99261FFAZ0017J" />
+              <DeviceId pluginId="Wireless" identifier="serviceName=adb-3B251JEKB12491-iUpaA2" />
             </handle>
           </Target>
         </DropdownSelection>

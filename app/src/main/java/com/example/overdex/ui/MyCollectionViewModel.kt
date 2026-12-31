@@ -1,12 +1,14 @@
 package com.example.overdex.ui
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.overdex.data.local.PokedexDatabase
 import com.example.overdex.data.local.toDomain
 import com.example.overdex.data.local.toEntity
 import com.example.overdex.model.OwnedPokemon
+import com.example.overdex.model.OwnedBinderSortOrder
 import com.example.overdex.model.RegistrationSession
 import com.example.overdex.model.RegistrationSessionManager
 import com.example.overdex.model.observation.Observation
@@ -16,6 +18,14 @@ import kotlinx.coroutines.launch
 class MyCollectionViewModel(application: Application) : AndroidViewModel(application) {
     private val db = PokedexDatabase.getDatabase(application)
     private val ownedPokemonDao = db.ownedPokemonDao()
+    private val binderViewPrefs = application.getSharedPreferences("owned_binder_view", Context.MODE_PRIVATE)
+
+    fun binderSortOrder(routeKey: String): OwnedBinderSortOrder =
+        OwnedBinderSortOrder.fromStoredName(binderViewPrefs.getString(routeKey, null))
+
+    fun setBinderSortOrder(routeKey: String, order: OwnedBinderSortOrder) {
+        binderViewPrefs.edit().putString(routeKey, order.name).apply()
+    }
 
     private val _selectedIndex = MutableStateFlow(0)
     val selectedIndex: StateFlow<Int> = _selectedIndex.asStateFlow()

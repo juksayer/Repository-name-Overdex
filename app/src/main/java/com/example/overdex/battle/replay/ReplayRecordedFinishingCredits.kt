@@ -150,7 +150,15 @@ internal object ReplayRecordedFinishingCredits {
             val simultaneous = hit.basis == MatchEndSimultaneousFaint.BASIS
             val fit = joint.takeIf { simultaneous }
             val landingAt = fit?.landing ?: terminalImpact ?: hit.landingAtNanos
-            val target = actorAt(hit.damagedSide, landingAt) ?: return@mapNotNull null
+            // The count may have already cleared the active slot at the reception bound.
+            // Read the recorded exchange on the audio clock, within that same appearance.
+            val reviewedAudio = hit.basis == LiveFinishingHitResolver.CRY_AFTER_AUDIO &&
+                move.sourceId == "MATCH_END_AUDIO_REVIEW" && move.payload is ArchivedDepartureFastMoveSoundMeasured
+            val targetTime = if (reviewedAudio) hit.moveSourceAtNanos else landingAt
+            val target = actorAt(hit.damagedSide, targetTime) ?: return@mapNotNull null
+            if (reviewedAudio && (targetTime >= landingAt ||
+                    landingAt != minOf(clipAt, faint.monotonicTimeNanos ?: return@mapNotNull null) ||
+                    appearanceAt(hit.damagedSide, targetTime) != appearanceAt(hit.damagedSide, landingAt))) return@mapNotNull null
             if (!hit.attackerSpeciesName.equals(owner.speciesName, true) ||
                 !hit.recipientSpeciesName.equals(target.speciesName, true)) return@mapNotNull null
             val ownerAt = appearanceAt(hit.attackingSide, hit.moveSourceAtNanos)
@@ -175,9 +183,9 @@ internal object ReplayRecordedFinishingCredits {
                 is ArchivedAudioCaptured, is ArchivedFastMoveUseObserved, is ArchivedFastMoveSoundMeasured, is ArchivedDepartureFastMoveSoundMeasured -> {
                     if (source is ArchivedDepartureFastMoveSoundMeasured && (
                             !((move.sourceId == "DEPARTURE_FAST_MOVE_SOUND_WITNESS" && hit.basis == LiveFinishingHitResolver.CRY_AFTER_AUDIO) ||
-                                (move.sourceId == "MATCH_END_AUDIO_REVIEW" && (hit.basis == MatchEndAttackCredit.BASIS || simultaneous))) ||
+                                reviewedAudio || (move.sourceId == "MATCH_END_AUDIO_REVIEW" && (hit.basis == MatchEndAttackCredit.BASIS || simultaneous))) ||
                             source.excerptAtNanos != hit.moveSourceAtNanos ||
-                            source.moveName != hit.moveName || clipAt != cry?.atNanos || (!simultaneous && clipAt != hit.landingAtNanos) ||
+                            source.moveName != hit.moveName || clipAt != cry?.atNanos || (!simultaneous && !reviewedAudio && clipAt != hit.landingAtNanos) ||
                             hit.faintArticleId !in move.evidenceReferences.orEmpty()
                         )) return@mapNotNull null
                     if (hit.moveKind != "FAST") return@mapNotNull null

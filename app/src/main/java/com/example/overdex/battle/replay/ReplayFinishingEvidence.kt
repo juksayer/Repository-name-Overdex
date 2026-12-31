@@ -1291,7 +1291,12 @@ internal class ReplayFinishingEvidence(
             }) return "Observation was interrupted during the exchange."
         val replacementHp = knockouts.singleOrNull { it.side == link.recipientSide &&
             it.appearanceAtNanos == link.recipientAppearanceAtNanos }?.replacementHpArticleIds.orEmpty()
-        if (hasLivingHpAfter(link.recipientSide, link.recipientAppearanceAtNanos, receipt, battleEnd ?: Long.MAX_VALUE, replacementHp)) return "The recipient had living HP after the proposed impact."
+        // A native loss can clear the recipient at the receipt bound. Check the
+        // entire measured audio interval for survival using its original appearance.
+        val checkFrom = if (link.basis == LiveFinishingHitResolver.CRY_AFTER_AUDIO &&
+            link.moveArticleIds.any { byId[it]?.sourceId == "MATCH_END_AUDIO_REVIEW" })
+            link.moveSourceAtNanos else receipt
+        if (hasLivingHpAfter(link.recipientSide, link.recipientAppearanceAtNanos, checkFrom, battleEnd ?: Long.MAX_VALUE, replacementHp)) return "The recipient had living HP after the proposed impact."
         val charge = charges.singleOrNull { it.side == link.attackingSide && it.sourceAtNanos == link.moveSourceAtNanos &&
             it.articleIds.any(link.moveArticleIds::contains) }
         val selectedCharge = charge.takeIf { link is ReplayFinishingChargeAssociation }

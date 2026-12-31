@@ -2,6 +2,7 @@ package com.example.overdex.battle.observation
 
 import android.content.Context
 import com.example.overdex.CalibrationManager
+import com.example.overdex.battle.custody.ActivePokemonSide
 import com.example.overdex.data.BattleCalibration
 import com.example.overdex.data.CustomBattleCrop
 import com.example.overdex.data.CustomBattleCropManager
@@ -89,6 +90,15 @@ class BattleFrameGeometry internal constructor(
     // probe so capture, a later reader and a companion crop see one decision.
     // Never cache pixel readers, bitmaps, or references back to the session.
     private var located: EnumMap<BattleRegionId, AnchorRegion?>? = null
+    private var measuredBadges: EnumMap<ActivePokemonSide, NativeTeamBadgeGeometry?>? = null
+
+    /** A measured panel and all of its child crops share this frame's pixel evidence. */
+    @Synchronized internal fun measuredBadge(side: ActivePokemonSide, probe: () -> NativeTeamBadgeGeometry?): NativeTeamBadgeGeometry? {
+        val cache = measuredBadges ?: EnumMap<ActivePokemonSide, NativeTeamBadgeGeometry?>(ActivePokemonSide::class.java)
+            .also { measuredBadges = it }
+        if (!cache.containsKey(side)) cache[side] = probe()
+        return cache[side]
+    }
 
     @Synchronized internal fun badgeRegion(id: BattleRegionId, probe: () -> AnchorRegion?): AnchorRegion? {
         val cache = located ?: EnumMap<BattleRegionId, AnchorRegion?>(BattleRegionId::class.java)

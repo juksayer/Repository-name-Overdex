@@ -7,10 +7,10 @@ import com.example.overdex.model.observation.CapturedVisualFrame
 import kotlin.math.abs
 
 /**
- * Recover a displaced resource row from the same side's native name row.
- * Every box keeps its own calibration: a usable assigned box wins, and a
- * translated box must independently contain the expected badge/ball/shield
- * shapes. This is capture geometry only and never writes a calibration profile.
+ * Preserve usable assigned crops. Otherwise recover the independently measured
+ * native panel and its child rows; a validated legacy name translation is
+ * still available for cropped captures where the full panel is not visible.
+ * This is capture geometry only and never writes a calibration profile.
  */
 internal object TeamBadgeCropLocator {
     fun locate(region: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion =
@@ -23,8 +23,41 @@ internal object TeamBadgeCropLocator {
 
     private fun nameRow(id: BattleRegionId, calibration: BattleCalibration, frame: CapturedVisualFrame): AnchorRegion {
         fun locateName() = SpeciesBadgeTextLocator.locate(frame.bitmap, id.regionIn(calibration),
-            listOfNotNull(frame.overlayRegion, frame.retainedBadgeRegion), frame.statusBarBottomPx)
+            exclusions(frame), frame.statusBarBottomPx)
         return frame.geometry?.badgeRegion(id, ::locateName) ?: locateName()
+    }
+
+    private fun exclusions(frame: CapturedVisualFrame) =
+        listOfNotNull(frame.overlayRegion, frame.retainedBadgeRegion) + frame.additionalOverlayRegions
+
+    internal fun isResourceRegion(region: BattleRegionId): Boolean = when (region) {
+        BattleRegionId.PLAYER_POKE_BALLS, BattleRegionId.OPPONENT_POKE_BALLS,
+        BattleRegionId.PLAYER_SHIELDS, BattleRegionId.OPPONENT_SHIELDS -> true
+        else -> false
+    }
+
+    /** Share a single measured native rectangle (including all child slots) for this source frame. */
+    internal fun measuredTeamBadge(
+        side: ActivePokemonSide, calibration: BattleCalibration, frame: CapturedVisualFrame,
+    ): NativeTeamBadgeGeometry? {
+        val active = frame.calibrationOr(calibration)
+        val assigned = if (side == ActivePokemonSide.PLAYER) active.playerTeamInfoRegion else active.opponentTeamInfoRegion
+        fun measure(): NativeTeamBadgeGeometry? {
+            val bitmap = frame.bitmap
+            val band = NativeTeamBadgeLocator.searchBand(bitmap.width, bitmap.height, assigned, side, frame.statusBarBottomPx)
+                ?: return null
+            val bandHeight = band.bottom - band.top
+            val pixels = IntArray(bitmap.width * bandHeight)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, band.top, bitmap.width, bandHeight)
+            return NativeTeamBadgeLocator.locate(bitmap.width, bitmap.height, assigned, side,
+                frame.statusBarBottomPx, exclusions(frame)) { x, y ->
+                if (x in 0 until bitmap.width && y in band.top until band.bottom)
+                    pixels[(y - band.top) * bitmap.width + x]
+                else 0
+            }
+        }
+        val geometry = frame.geometry ?: return measure()
+        return geometry.measuredBadge(side, ::measure)
     }
 
     internal fun verifiedRegion(
@@ -46,6 +79,12 @@ internal object TeamBadgeCropLocator {
     ): AnchorRegion? {
         val assigned = region.regionIn(calibration)
         if (frame.canObserve(assigned) && containsExpectedShape(region, assigned, frame)) return assigned
+        val side = if (nameId == BattleRegionId.PLAYER_SPECIES_NAME) ActivePokemonSide.PLAYER else ActivePokemonSide.OPPONENT
+        // Name and resource geometry can drift independently on different insets.
+        // In particular, a correctly located name must not stop resource recovery.
+        val measured = measuredTeamBadge(side, calibration, frame)
+            ?.region(region, frame.bitmap.width, frame.bitmap.height)
+        if (measured != null && frame.canObserve(measured) && containsExpectedShape(region, measured, frame)) return measured
         val name = nameId.regionIn(calibration)
         val located = nameRow(nameId, calibration, frame)
         val offset = located.y - name.y
@@ -61,6 +100,15 @@ internal object TeamBadgeCropLocator {
         frame: CapturedVisualFrame, side: ActivePokemonSide, calibration: BattleCalibration, name: AnchorRegion,
     ): Boolean {
         val active = frame.calibrationOr(calibration)
+        val measured = measuredTeamBadge(side, active, frame)
+        if (measured != null) {
+            val bounds = measured.bounds
+            val x = (name.x + name.width / 2f) * frame.bitmap.width
+            val y = (name.y + name.height / 2f) * frame.bitmap.height
+            return x >= bounds.left && x < bounds.right &&
+                y >= bounds.top && y < bounds.top + (bounds.bottom - bounds.top) * .60f &&
+                exclusions(frame).all { SpeciesCaptureVisibility.canRead(name, it) }
+        }
         val badge = if (side == ActivePokemonSide.PLAYER) active.playerTeamInfoRegion else active.opponentTeamInfoRegion
         val nameCenterX = name.x + name.width / 2f
         if (nameCenterX !in badge.x..(badge.x + badge.width)) return false
@@ -72,9 +120,9 @@ internal object TeamBadgeCropLocator {
     fun nativeBadgePresent(frame: CapturedVisualFrame, area: AnchorRegion): Boolean {
         if (!frame.canObserve(area)) return false
         val bitmap = frame.bitmap
-        val hud = frame.overlayRegion?.let { BattleCropResolver.resolveRect(it, bitmap.width, bitmap.height) }
+        val masks = exclusions(frame).mapNotNull { BattleCropResolver.resolveRect(it, bitmap.width, bitmap.height) }
         return TeamBadgePresenceDetector.present(bitmap.width, bitmap.height, area) { x, y ->
-            if (y < frame.statusBarBottomPx || hud?.contains(x, y) == true) 0 else bitmap.getPixel(x, y)
+            if (y < frame.statusBarBottomPx || masks.any { it.contains(x, y) }) 0 else bitmap.getPixel(x, y)
         }
     }
 
@@ -82,6 +130,10 @@ internal object TeamBadgeCropLocator {
         if (region == BattleRegionId.PLAYER_TEAM_INFO || region == BattleRegionId.OPPONENT_TEAM_INFO) {
             return nativeBadgePresent(frame, area)
         }
+        // Each independent presentation window has its own footprint. The
+        // main HUD can be partially masked by the row reader; other windows
+        // must not supply native glyphs either.
+        if (frame.additionalOverlayRegions.any { !SpeciesCaptureVisibility.canRead(area, it) }) return false
         val bitmap = frame.bitmap
         val rect = BattleCropResolver.resolveRect(area, bitmap.width, bitmap.height) ?: return false
         val provenance = BattleCropProvenance(region.name, bitmap.width, bitmap.height,

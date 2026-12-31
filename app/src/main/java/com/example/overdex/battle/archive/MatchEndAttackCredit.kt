@@ -185,7 +185,8 @@ internal object MatchEndAttackCredit {
         if (!ready(archive)) return archive
         val evidence = FinishingCreditContract.review(archive)
         val resolved = resolveTerminal(evidence, laterSound, checkWholeCry, simultaneousSounds, checkCry)
-        return FinishingCreditContract.nameExistingUses(resolved, images)
+        val named = FinishingCreditContract.nameExistingUses(resolved, images)
+        return ReplacementFastCredit.review(named, laterSound)
     }
 
     /** No media reads; shared evidence adjudication at completed Match publication. */

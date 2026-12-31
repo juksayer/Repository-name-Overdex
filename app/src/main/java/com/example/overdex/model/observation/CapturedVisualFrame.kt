@@ -25,6 +25,8 @@ data class CapturedVisualFrame(
     val statusBarBottomPx: Int = 0,
     /** Fixed at acquisition, before capture-side probes and any asynchronous readers. */
     val geometry: BattleFrameGeometry? = null,
+    /** Independently placed presentation windows, kept separate to avoid masking native pixels between them. */
+    val additionalOverlayRegions: List<com.example.overdex.model.AnchorRegion> = emptyList(),
 ) {
     init {
         if (geometry != null) {
