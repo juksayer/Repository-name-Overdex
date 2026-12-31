@@ -39,7 +39,7 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
     /** Used when the result and the publication barrier have already completed. */
     fun resolveCompleted(): List<LiveFinishingHitDecision> = faints.mapNotNull { faint ->
         diagnostic?.begin(faint.id.value, faint.id.value)
-        resolve(faint) ?: terminalHpOwner(faint, faint.payload as ActivePokemonFaintedWitnessed)
+        resolve(faint, completed = true) ?: terminalHpOwner(faint, faint.payload as ActivePokemonFaintedWitnessed)
     }
 
     fun accept(article: RealityArticle): List<LiveFinishingHitDecision> {
@@ -86,15 +86,16 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         }
         ChargeMoveUsedAnnounced -> row.sourceId.id == "CHARGE_MOVE_USED_ANNOUNCEMENT_WITNESS"
         is RawTestimony -> isConnectionInterruptionText(row.sourceId.id, p.data as? String) || row.sourceId.id == "PLAYER_SPECIES_OVERLAY_PIPELINE_OCR_RAW" ||
+            row.sourceId.id.endsWith("_HP_EFFECTIVENESS_TEXT_WITNESS") && isBlockedText(p) ||
             row.sourceId.id == "ANNOUNCEMENT_WITNESS" && (equippedBanner(p) != null || ownershipBanner(p) != null ||
                 DepartureCryFaint.entryName(p) != null || isBlockedText(p))
         is AudioCaptured -> p.cueKind == "LOCALIZED_CRY" || LiveDepartureMoveSoundWitness.retainedMoveClip(row, p)
         is ActiveHpBarMeasured -> p.fillColor in LIVE_COLORS || p.fillColor == "EMPTY"
-        is CompleteHpBarObserved -> p.status in setOf("LIVE_COLOR", "VISIBLE_EMPTY") || DepartureCryFaint.orange(p)
+        is CompleteHpBarObserved -> p.status in setOf("LIVE_COLOR", "VISIBLE_EMPTY") || p.chargeTransition
         is FastMoveUseObserved -> FastMoveUseEvidence.establishesUse(p.evidenceKinds)
         is FastMoveSoundMeasured -> p.audible && p.referenceMatchAccepted
-        is OpponentBattleResourceCountMeasured -> p.resource == OpponentBattleResource.SHIELDS || nativeBalls(row, ActivePokemonSide.OPPONENT) != null
-        is PlayerPokeBallCountMeasured -> nativeBalls(row, ActivePokemonSide.PLAYER) != null
+        is OpponentBattleResourceCountMeasured -> p.resource == OpponentBattleResource.SHIELDS || ballReading(row, ActivePokemonSide.OPPONENT) != null
+        is PlayerPokeBallCountMeasured -> ballReading(row, ActivePokemonSide.PLAYER) != null
         is SpeciesCheckMeasured -> p.reason == "SWITCH" && p.status == "OPENED"
         is ChargedMoveEnergySpent, is BattleCryLocalized, is RepeatCryDepartureCandidateObserved,
         is DepartureFastMoveSoundMeasured, is ActiveHpBarDamageTickMeasured, is FastMoveIdentified,
@@ -114,14 +115,14 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         return readings.distinctBy { (it.payload as ActivePokemonSpeciesWitnessed).speciesId }.singleOrNull()
     }
 
-    private fun resolve(faint: RealityArticle): LiveFinishingHitDecision? {
+    private fun resolve(faint: RealityArticle, completed: Boolean = false): LiveFinishingHitDecision? {
         val loss = faint.payload as ActivePokemonFaintedWitnessed
         val window = rows(faint.time - MAX_FAINT_DELAY, faint.time + CRY_TOLERANCE).toList()
         val measured = window.mapNotNull { row ->
             val candidate = when (val move = row.payload) {
                 is DepartureFastMoveSoundMeasured -> cryHit(faint, row, move)
                 is FastMoveUseObserved -> measuredHit(faint, row, move) ?: audibleHit(faint, row, move)
-                is ChargedMoveEnergySpent -> chargedHit(faint, row, move)
+                is ChargedMoveEnergySpent -> chargedHit(faint, row, move, completed)
                 else -> return@mapNotNull null
             }
             diagnostic?.candidate(faint.id.value, row.id.value, when {
@@ -165,8 +166,11 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         return confirmed.takeUnless { competingEvent(it, faint) } ?: finalCryOwner(faint, loss)
     }
 
-    private fun nativeBalls(row: RealityArticle, side: ActivePokemonSide): Int? {
-        if (row.sourceId.id != "${side.name}_POKE_BALLS_WITNESS" || !row.confident) return null
+    private fun nativeBalls(row: RealityArticle, side: ActivePokemonSide): Int? =
+        if (row.confident) ballReading(row, side) else null
+
+    private fun ballReading(row: RealityArticle, side: ActivePokemonSide): Int? {
+        if (row.sourceId.id != "${side.name}_POKE_BALLS_WITNESS" || row.confidence != null && !row.confident) return null
         return when (val p = row.payload) {
             is OpponentBattleResourceCountMeasured -> p.visibleCount.takeIf { side == ActivePokemonSide.OPPONENT &&
                 p.resource == OpponentBattleResource.POKE_BALLS && p.maximumCount == 3 }
@@ -375,14 +379,18 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
             listOf(tick.id.value, profile.id.value, counter.id.value, named.id.value))
     }
 
-    private fun countedLoss(faint: RealityArticle, loss: ActivePokemonFaintedWitnessed, impact: Long): List<String>? {
+    private fun countedLoss(faint: RealityArticle, loss: ActivePokemonFaintedWitnessed, impact: Long,
+                            requireCitedPair: Boolean = false): List<String>? {
         if (impact > faint.time) return null
         val counts = rows(0, faint.time).mapNotNull { row ->
-            nativeBalls(row, loss.side)?.let { it to row }
+            // Older native counters carry no individual score. Use those readings only as a pair
+            // explicitly cited by a confident count-based loss, never as independent final-ball proof.
+            (if (requireCitedPair) ballReading(row, loss.side) else nativeBalls(row, loss.side))?.let { it to row }
         }.toList()
         val after = counts.lastOrNull() ?: return null
         if (after.second.time < impact || after.second.id.value !in sources(faint)) return null
         val before = counts.lastOrNull { it.second.time < impact } ?: return null
+        if (requireCitedPair && (before.second.id.value !in sources(faint) || after.second.time != faint.time)) return null
         if (before.first != after.first + 1 || counts.any { (n, row) ->
                 row.time in impact..after.second.time && n != after.first ||
                     row.time <= before.second.time && n < before.first
@@ -461,7 +469,8 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         return profile to counter
     }
 
-    private fun chargedHit(faint: RealityArticle, row: RealityArticle, move: ChargedMoveEnergySpent): LiveFinishingHitDecision? {
+    private fun chargedHit(faint: RealityArticle, row: RealityArticle, move: ChargedMoveEnergySpent,
+                           completed: Boolean): LiveFinishingHitDecision? {
         val loss = faint.payload as ActivePokemonFaintedWitnessed
         if (move.side == loss.side || row.sourceId.id != "CHARGED_MOVE_ANNOUNCEMENT_INTERPRETER" ||
             move.basis !in NAMED_CHARGE_BASES || row.time > faint.time) return null
@@ -482,6 +491,9 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
             rows(0, row.time).mapNotNull { shieldCount(it, loss.side) }.lastOrNull()?.takeIf { it == 0 } else null
         if (loss.basis == TerminalChargedFaintResolver.BASIS && row.id.value in sources(faint)) {
             return decision(faint, row, faint, move.speciesName, move.moveName, "CHARGED", TERMINAL_CHARGE, sources(faint))
+        }
+        if (completed && phase != null && faint.confident && loss.basis == "${loss.side.name}_POKE_BALL_COUNT_DECREASE") {
+            countedCharge(faint, row, move, phase)?.let { return it }
         }
         if (before == null || (before > 0 && counts.none { (n, at) -> n == before && at > row.time })) return null
         val orange = cryImpact(faint)
@@ -511,6 +523,85 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         return decision(faint, row, impact, move.speciesName, move.moveName, "CHARGED", PHASE_CHARGE,
             listOfNotNull(profile.id.value, bar.id.value, phase?.id?.value) + shieldIds)
 
+    }
+
+    private val CompleteHpBarObserved.chargeTransition get() = DepartureCryFaint.orange(this) ||
+        (status == "UNRESOLVED_COLOR" && coherentDamageColor == true && liveColumns == 0 &&
+            damageColumns in 1..interiorColumns)
+
+    /** The count establishes the loss. A coherent orange transition times the receipt, even
+     * when the depleted part of the bar is unreadable. Never promote that frame to empty HP. */
+    private fun countedCharge(faint: RealityArticle, row: RealityArticle, move: ChargedMoveEnergySpent,
+                              phase: RealityArticle): LiveFinishingHitDecision? {
+        val loss = faint.payload as ActivePokemonFaintedWitnessed
+        val banner = sources(row).mapNotNull(byId::get).singleOrNull {
+            it.sourceId.id == "ANNOUNCEMENT_WITNESS" && it.time == row.time && it.payload is RawTestimony &&
+                it.payload.data.toString().substringBefore('!').trim().equals("${move.speciesName} used ${move.moveName}", true)
+        } ?: return null
+        val frames = rows(phase.time, minOf(faint.time, row.time + MAX_CHARGE_IMPACT)).filter {
+            it.sourceId.id == "COMPLETE_${loss.side.name}_HP_BAR_FRAME_WITNESS" && it.confident &&
+                it.payload is CompleteHpBarObserved && it.payload.side == loss.side && it.payload.complete
+        }.toList()
+        val impact = frames.firstOrNull { it.time >= row.time && (it.payload as CompleteHpBarObserved).chargeTransition }
+            ?: return null
+        val live = frames.lastOrNull { it.time < impact.time && survivalOf(it, loss) } ?: return null
+        val prior = live.payload as CompleteHpBarObserved
+        val damage = impact.payload as CompleteHpBarObserved
+        val start = prior.appearanceStartedAtNanos ?: return null
+        val entry = active(loss.side, start) ?: return null
+        if (entry.time != start || entry.id.value !in sources(faint) || start > live.time ||
+            damage.appearanceStartedAtNanos != start || damage.coherentDamageColor == false ||
+            !qualifiedCenteredDamage(damage.barLeft, damage.barTop, damage.barRight, damage.barBottom,
+                damage.sourceWidth, damage.sourceHeight, damage.interiorColumns, damage.liveColumns,
+                damage.damageColumns, damage.status, impact.confidence) ||
+            changedActor(loss.side, loss.speciesId, start, impact.time) ||
+            prior.sourceWidth != damage.sourceWidth || prior.sourceHeight != damage.sourceHeight ||
+            abs(prior.interiorColumns - damage.interiorColumns) > 1 ||
+            impact.time - live.time > MAX_CHARGE_IMPACT || faint.time - impact.time > MAX_CHARGE_IMPACT ||
+            sources(live).none { it in sources(impact) }) return null
+        // A later frame may show only part of the orange run. If its extent no longer
+        // accounts for the old live edge, require a distinct departure on this appearance.
+        val departure = rows(impact.time, impact.time + MAX_RECEIPT_TO_LOSS).mapNotNull { repeat ->
+            val p = repeat.payload as? RepeatCryDepartureCandidateObserved ?: return@mapNotNull null
+            if (p.side != loss.side || p.speciesId != loss.speciesId ||
+                p.possibleAppearanceIds.singleOrNull() != entry.id.value ||
+                changedActor(loss.side, loss.speciesId, impact.time, repeat.time)) return@mapNotNull null
+            val cry = p.cryOccurrenceIds.mapNotNull(byId::get).singleOrNull {
+                val sound = it.payload as? BattleCryLocalized ?: return@singleOrNull false
+                it.time == repeat.time && sound.speciesId == loss.speciesId &&
+                    qualifiedHandoffCry(it.sourceId.id, sound.speciesId, sound.referenceSha256,
+                        sound.durationNanos, sound.correlation)
+            } ?: return@mapNotNull null
+            repeat.id.value to cry.id.value
+        }.distinct().singleOrNull()
+        if (damage.damageColumns > prior.liveColumns + 2 ||
+            departure == null && prior.liveColumns - damage.damageColumns > 2) return null
+        val counts = countedLoss(faint, loss, impact.time, requireCitedPair = true) ?: return null
+
+        // The team badge can be hidden until after the replacement. A subsequent equal count
+        // is useful only before the next charge. Already spent shields cannot block a hit.
+        val before = rows(0, row.time).lastOrNull { shieldCount(it, loss.side) != null } ?: return null
+        val remaining = shieldCount(before, loss.side) ?: return null
+        val check = if (remaining == 0) rows(row.time, faint.time) else
+            rows(impact.time, impact.time + MAX_FAINT_DELAY)
+        val after = check.firstOrNull { shieldCount(it, loss.side) != null } ?: return null
+        if (remaining !in 0..2 || shieldCount(after, loss.side) != remaining ||
+            before.confidence != null && !before.confident || after.confidence != null && !after.confident) return null
+        if (rows(phase.time, maxOf(faint.time, after.time)).any { other ->
+            when (val p = other.payload) {
+                is RawTestimony -> isBlockedText(p) || isConnectionInterruptionText(other.sourceId.id, p.data as? String) ||
+                    (other.sourceId.id == "ANNOUNCEMENT_WITNESS" && bannerStart(p)?.let {
+                        !it.groupValues[1].equals(move.speciesName, true) || !it.groupValues[2].equals(move.moveName, true)
+                    } == true)
+                is ChargedMoveEnergySpent -> other.id != row.id
+                GetReadyWitnessed, AttackIncoming -> other.id != phase.id
+                MatchStarted, is MatchEnded, ObservationRestartedByUser, ObservationSessionStoppedByUser, ScreenIgnoredByUser -> true
+                else -> shieldCount(other, loss.side)?.let { it != remaining } == true
+            }
+        }) return null
+        return decision(faint, row, impact, move.speciesName, move.moveName, "CHARGED", COUNTED_CHARGE,
+            counts + listOf(phase, banner, live, impact, before, after).map { it.id.value } +
+                listOfNotNull(departure?.first, departure?.second), departure?.second)
     }
 
     /** A banner photographed during the final cry can name its charge after the independent faint.
@@ -1049,7 +1140,7 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         val from = when (link.basis) {
             CRY_EFFECT -> link.landingAtNanos - CRY_COMPETITION
             in BANNER_BASES -> minOf(link.landingAtNanos, link.moveSourceAtNanos) - MAX_PENDING_FAST
-            TERMINAL_CHARGE, PHASE_CHARGE, CRY_AFTER_CHARGE -> link.moveSourceAtNanos - MAX_PENDING_FAST
+            TERMINAL_CHARGE, PHASE_CHARGE, COUNTED_CHARGE, CRY_AFTER_CHARGE -> link.moveSourceAtNanos - MAX_PENDING_FAST
             DepartureCryFaint.IMPACT -> if (link.moveKind == "CHARGED") link.moveSourceAtNanos - MAX_PENDING_FAST else link.moveSourceAtNanos
             else -> minOf(link.moveSourceAtNanos, link.landingAtNanos)
         }
@@ -1142,6 +1233,7 @@ internal class LiveFinishingHitResolver(private val diagnostic: FinishingReviewD
         const val COUNTED_FAST = "SOURCE_LINKED_FAST_MOVE_ZERO_TICK_AND_BALL_LOSS"
         const val DIRECT_FAST = "SOURCE_LINKED_FAST_MOVE_DAMAGE_TO_ZERO"
         const val TERMINAL_CHARGE = "FINAL_CHARGE_CITED_BY_CONFIRMED_FAINT"
+        const val COUNTED_CHARGE = "NAMED_CHARGE_COHERENT_DAMAGE_AND_BALL_LOSS"
         const val PHASE_CHARGE = "PHASE_LINKED_CHARGED_IMPACT_TO_ZERO"
         private const val MAX_CHARGE_IMPACT = 3_500_000_000L
         private const val MAX_FAINT_DELAY = 12_000_000_000L

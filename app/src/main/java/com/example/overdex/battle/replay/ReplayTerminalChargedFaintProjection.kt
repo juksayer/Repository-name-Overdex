@@ -125,7 +125,7 @@ internal fun ArchivedRealityArticle.terminalPayload(): TestimonyPayload? =
                 p.barLeft, p.barTop, p.barRight, p.barBottom, p.sourceWidth, p.sourceHeight,
                 p.interiorColumns, p.liveColumns, p.damageColumns, p.status, p.candidateStartedAtNanos,
                 p.appearanceStartedAtNanos, p.railBrightness, p.backgroundBrightness,
-                p.backgroundMaskedColumns, p.unmaskedUncertainColumns)
+                p.backgroundMaskedColumns, p.unmaskedUncertainColumns, p.coherentDamageColor)
             is ArchivedActivePokemonSpeciesWitnessed -> ActivePokemonSpeciesWitnessed(ActivePokemonSide.valueOf(p.side),
                 p.speciesName, p.speciesId, p.ocrText, p.ocrMatchBasis)
             is ArchivedActiveHpBarMeasured -> ActiveHpBarMeasured(ActivePokemonSide.valueOf(p.side),

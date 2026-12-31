@@ -26,7 +26,7 @@ class PokemonRepository(
 
     // Existing OCR vocabulary only. Eligibility and category come from the form's pools.
     private val announcementMoves by lazy {
-        gameMasterLoader?.allMoves().orEmpty().filter { it.energy > 0 && it.energyGain == 0 }
+        gameMasterLoader?.ordinaryMoveDefinitions.orEmpty().filter { it.energy > 0 && it.energyGain == 0 }
             .map { it.name.lowercase() }.toSet()
     }
     override fun chargedMoveNames(): Set<String> = announcementMoves

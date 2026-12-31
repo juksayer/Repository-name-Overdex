@@ -5,6 +5,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 
 @Dao
 interface PokemonDao {
@@ -52,6 +53,15 @@ interface PokemonDao {
 
     @Query("SELECT * FROM pokemon ORDER BY id ASC")
     suspend fun getRegistrationCatalogue(): List<PokemonEntity>
+
+    @Query("SELECT id, fastMovesJson, chargedMovesJson FROM pokemon WHERE id BETWEEN 1 AND 1025")
+    suspend fun readMoveIndex(): List<PokemonMoveIndex>
+
+    @Update(entity = PokemonEntity::class)
+    suspend fun updateMoveIndex(rows: List<PokemonMoveIndex>): Int
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun seedMissing(rows: List<PokemonEntity>)
 
     @Query("SELECT COUNT(*) FROM pokemon")
     suspend fun getCount(): Int

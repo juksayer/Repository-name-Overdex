@@ -132,6 +132,8 @@ import com.example.overdex.data.local.toDomain
 import com.example.overdex.data.local.toEntity
 import com.example.overdex.data.local.PokedexDatabase
 import com.example.overdex.data.local.PokemonEntity
+import com.example.overdex.data.local.moveIndex
+import com.example.overdex.data.local.refreshMoveIndex
 import com.example.overdex.data.observation.DroidballObservationInput
 import com.example.overdex.model.*
 import com.example.overdex.model.navigation.ActionNode
@@ -1030,7 +1032,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     com.example.overdex.battle.observation.DroidballSessionPhase.NAVIGATION_IDLE,
                 ) },
             ))
-            observationDispatcher.register(com.example.overdex.battle.observation.StatChangeAttributionWitness(getApplication()))
+            observationDispatcher.register(com.example.overdex.battle.observation.StatChangeAttributionWitness(getApplication(), gameMasterLoader))
             observationDispatcher.register(com.example.overdex.battle.audio.ResultMusicWitness(
                 getApplication(), audioArtifactStore, isEnabled = { battleEvidenceLive() },
             ))
@@ -2282,6 +2284,8 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                 Log.d("STARTUP", "2: Database already populated. Skipping import.")
             }
 
+            val refreshed = withContext(Dispatchers.IO) { pokemonDao.refreshMoveIndex(gameMasterLoader) }
+            Log.d("STARTUP", "Updated move references for $refreshed Pokédex entries")
             DroidballDexEntry.install(pokemonDao)
             Log.d("STARTUP", "3: Initialization complete")
         }
@@ -2368,17 +2372,7 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                     Log.d("OVERDEX", "Move EnergyGain = ${bubble?.energyGain}")
                 }
 
-                fun importedMoves(ids: List<String>?, fast: Boolean) = ids.orEmpty().mapNotNull { moveId ->
-                    val move = gameMasterLoader.getMove(moveId) ?: return@mapNotNull null
-                    val type = try {
-                        PokemonType.valueOf(move.type.uppercase())
-                    } catch (e: Exception) {
-                        PokemonType.NORMAL
-                    }
-                    move.toDomainMove(type, isFast = fast)
-                }
-                val fastMoves = importedMoves(gameMasterPokemon?.fastMoves, fast = true)
-                val chargedMoves = importedMoves(gameMasterPokemon?.chargedMoves, fast = false)
+                val moves = gameMasterLoader.moveIndex(id)
                 pokemonEntities.add(
                     PokemonEntity(
                         id = id,
@@ -2402,8 +2396,8 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                         baseDefense = gameMasterPokemon?.baseStats?.def ?: 0,
                         baseStamina = gameMasterPokemon?.baseStats?.hp ?: 0,
 
-                        fastMovesJson = Json.encodeToString(fastMoves),
-                        chargedMovesJson = Json.encodeToString(chargedMoves),
+                        fastMovesJson = moves.fastMovesJson,
+                        chargedMovesJson = moves.chargedMovesJson,
 
                         spriteUrl = spriteUrl,
                         cryUrl = cryProvider.getCryUrl(id),
@@ -2415,13 +2409,13 @@ class PokedexViewModel(application: Application) : AndroidViewModel(application)
                 )
                 
                 if (pokemonEntities.size >= 100) {
-                    pokemonDao.insertAll(pokemonEntities)
+                    pokemonDao.seedMissing(pokemonEntities)
                     pokemonEntities.clear()
                 }
             }
 
             if (pokemonEntities.isNotEmpty()) {
-                pokemonDao.insertAll(pokemonEntities)
+                pokemonDao.seedMissing(pokemonEntities)
             }
             Log.d("PokedexViewModel", "Successfully imported 1025 Pokemon into Room")
         } catch (e: Exception) {
