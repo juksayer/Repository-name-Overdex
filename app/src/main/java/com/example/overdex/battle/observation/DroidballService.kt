@@ -388,7 +388,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     // A measured native badge anchors the live transparent HUD for this
     // attempt. HP recognition never decides whether the window stays open.
     @Volatile private var measureNativeHudDock = true
-    private data class NativeDockPlacement(val source: HpCropLookback.Source, val box: BattleHudOverlayGeometry.PanelBox)
+    private data class NativeDockPlacement(val source: HpCropLookback.Source, val box: BattleHudOverlayGeometry.PanelBox,
+                                           val badge: AnchorRegion)
     private val measuredNativeHudDock = androidx.compose.runtime.mutableStateOf<NativeDockPlacement?>(null)
     private val requiresNativeHudDock = androidx.compose.runtime.mutableStateOf(true)
     private val nativeHudDockEvidence = NativeHudDockEvidenceTracker()
@@ -1325,21 +1326,25 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 view.getLocationOnScreen(location)
                 fieldWindowScreenOffsetY = location[1] - params.y
             }
-            val topRoster = if (view != null && view.isShown && !registrationMode &&
-                overlayAnchoredToBattleHud && DroidballOverlayPresentation.battleBadgeSeen.value &&
-                !requiresNativeHudDock.value && fieldEditorOriginalPosition == null && !upperRosterRejected) {
-                BattleHudOverlayGeometry.upperRosterBox(bounds.width(), bounds.height(), battleHudBox.value,
+            fun rosterTarget(): BattleHudOverlayGeometry.PanelBox? {
+                if (view == null || !view.isShown || registrationMode || !overlayAnchoredToBattleHud ||
+                    !DroidballOverlayPresentation.battleBadgeSeen.value ||
+                    fieldEditorOriginalPosition != null || upperRosterRejected) return null
+                val display = displayBounds()
+                val measured = if (requiresNativeHudDock.value) {
+                    if (currentMeasuredNativeDock() == null) return null
+                    measuredNativeHudDock.value?.badge ?: return null
+                } else null
+                return BattleHudOverlayGeometry.upperRosterBox(display.width(), display.height(), battleHudBox.value,
                     badgeCalibration, resources.displayMetrics.density,
-                    maxOf(visibleStatusBarHeightPx, overlayWindowScreenOffsetY(view, params)))
-            } else null
+                    maxOf(visibleStatusBarHeightPx, overlayWindowScreenOffsetY(view, params)), measured)
+            }
+            val topRoster = rosterTarget()
             if (topRoster != upperRoster.value) {
-                // Apply on the UI queue rather than attach another window during drawing.
+                // Recheck native placement on the UI queue; never add a stale
+                // upper window after a match or display transition.
                 view?.post {
-                    if (overlayView === view && view.isShown && overlayAnchoredToBattleHud &&
-                        DroidballOverlayPresentation.battleBadgeSeen.value && !requiresNativeHudDock.value &&
-                        fieldEditorOriginalPosition == null)
-                        syncUpperRoster(topRoster)
-                    else syncUpperRoster(null)
+                    if (overlayView === view) syncUpperRoster(rosterTarget())
                 }
             }
             capturedOverlayRegion = if (view != null && view.isShown && !registrationMode &&
@@ -1781,6 +1786,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 return
             }
             val content = ComposeView(this).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 setContent {
                     val actual = upperRoster.value
                     if (actual != null) com.example.overdex.ui.components.BattleHudUpperRoster(
@@ -1788,6 +1794,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 }
             }
             val window = FrameLayout(this).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 addView(content, android.widget.FrameLayout.LayoutParams(
                     android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
                 setViewTreeLifecycleOwner(this@DroidballService)
@@ -1810,6 +1817,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             upperRosterParams = params
             upperRoster.value = target
             windowManager.addView(window, params)
+            Log.i("BATTLE_HUD_UPPER_ROSTER", "Placed left=${target.left} top=${target.top} width=${target.width} height=${target.height}")
         } catch (error: Exception) {
             upperRosterRejected = true
             syncUpperRoster(null)
@@ -1868,7 +1876,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         val box = BattleHudOverlayGeometry.measuredDefaultDockBox(
             bounds.width(), bounds.height(), (activeHudRegion.height * bounds.height()).roundToInt(),
             badge, resources) ?: return
-        measuredNativeHudDock.value = NativeDockPlacement(source, box)
+        upperRosterRejected = false
+        measuredNativeHudDock.value = NativeDockPlacement(source, box, badge)
         battleHudBox.value = box
         Log.i("DROIDBALL_NATIVE_HUD", "Docked match=${source.matchId} left=${box.left} top=${box.top} width=${box.width} height=${box.height}")
         val view = overlayView ?: return

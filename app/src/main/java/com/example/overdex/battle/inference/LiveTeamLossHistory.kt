@@ -19,9 +19,12 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
     private val terminalHistory = LiveTerminalChargedFaintHistory(side, onRebuild, cache)
     private val limits = TeamFaintLimits(side == ActivePokemonSide.PLAYER)
     private var countsChanged = false
+    var contradictedCountIds: Set<String> = emptySet()
+        private set
     fun faintLimits(): TeamFaintLimits {
         if (countsChanged) {
-            limits.updateCounts(observations.values.filterIsInstance<TeamLossObservation.Count>(),
+            limits.updateCounts(observations.values.filterIsInstance<TeamLossObservation.Count>()
+                .filterNot { it.articleId in contradictedCountIds },
                 conflictingObservations.filterIsInstance<TeamLossObservation.Count>().map { it.atNanos }.toSet())
             countsChanged = false
         }
@@ -52,6 +55,7 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
         val at = article.monotonicTimeNanos ?: return null
         if (count.first != side || at < attemptFrom || article.id.value in conflictingIds) return null
         val counts = observations.values.filterIsInstance<TeamLossObservation.Count>()
+            .filterNot { it.articleId in contradictedCountIds }
         val before = counts.filter { it.atNanos < at }.minOfOrNull { it.count } ?: return null
         if (before - count.second != 1 || counts.any { it.atNanos >= at }) return null
         return TeamLossResolver.resolve(observations.values.toList() + conflictingObservations + benchSurvival +
@@ -74,6 +78,7 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
             countsChanged = true
             attemptFrom = at
             observations.clear(); conflictingIds.clear(); conflictingObservations.clear(); sources.clear()
+            contradictedCountIds = emptySet()
             benchEvidence.clear()
             benchSurvival = emptyList()
             val changed = resolutions.isNotEmpty()
@@ -162,9 +167,14 @@ internal class LiveTeamLossHistory(private val side: ActivePokemonSide,
 
     private fun reconcile(): Boolean {
         val input = observations.values.toList() + conflictingObservations + benchSurvival
+        val rejected = TeamLossResolver.contradictedCountIds(input)
+        if (rejected != contradictedCountIds) {
+            contradictedCountIds = rejected
+            countsChanged = true
+        }
         val compute = {
             onRebuild?.invoke("team_loss_${side.name}", input.size)
-            TeamLossResolver.resolve(input)
+            TeamLossResolver.resolve(input, null, rejected)
         }
         resolutions = cache?.team(side, input, compute) ?: compute()
         return true

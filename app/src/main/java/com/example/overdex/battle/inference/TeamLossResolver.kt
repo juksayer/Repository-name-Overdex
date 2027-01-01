@@ -124,10 +124,69 @@ object TeamLossResolver {
         var resolvedCandidates: List<TeamLossCandidate> = emptyList(),
     )
 
+    /**
+     * A higher count cannot resurrect a Pokémon. Revisit a transient lower count
+     * only when two later count observations restore the previous number AND
+     * independently named, positive HP demonstrates that the same appearance
+     * continued. A lone rise, a new identity, a qualified departure cry or
+     * an empty charged bar is insufficient to retract the earlier count.
+     * The original count and all contradictory evidence remain in the ledger.
+     */
+    internal fun contradictedCountIds(observations: List<TeamLossObservation>): Set<String> {
+        val clean = observations.groupBy { it.articleId }.values
+            .mapNotNull { copies -> copies.distinct().singleOrNull()?.takeIf { it.articleId.isNotBlank() } }
+        val counts = clean.filterIsInstance<TeamLossObservation.Count>()
+            .filter { it.count in 1..3 }.groupBy { it.atNanos }.toSortedMap().values
+            .mapNotNull { group -> group.takeIf { it.map { row -> row.count }.distinct().size == 1 }?.first() }
+        if (counts.size < 4) return emptySet()
+        val identities = clean.filterIsInstance<TeamLossObservation.Identity>().sortedBy { it.atNanos }
+        val alive = clean.filterIsInstance<TeamLossObservation.Alive>().filter {
+            it.qualifiedNativeBar || it.ordinaryLiveBar || it.liveProfile
+        }
+        val cries = clean.filterIsInstance<TeamLossObservation.LocalizedCry>()
+        val empties = clean.filterIsInstance<TeamLossObservation.ChargedEmpty>()
+        val contradicted = linkedSetOf<String>()
+        var baseline = counts.first()
+        for (i in 1 until counts.size) {
+            val low = counts[i]
+            if (low.articleId in contradicted) continue
+            if (low.count == baseline.count) {
+                baseline = low
+                continue
+            }
+            if (low.count > baseline.count) continue
+            val returnIndex = (i + 1 until counts.size).firstOrNull { counts[it].count >= baseline.count }
+            val returned = returnIndex?.let(counts::get)
+            val repeated = returnIndex?.let { counts.getOrNull(it + 1) }
+            var refuted = false
+            if (baseline.count - low.count == 1 && returned?.count == baseline.count &&
+                repeated?.count == baseline.count &&
+                counts.subList(i, requireNotNull(returnIndex)).all { it.count == low.count }) {
+                val owner = identities.lastOrNull { it.atNanos <= baseline.atNanos && it.exactNativeBadge }
+                val exactAfter = identities.firstOrNull { it.atNanos > low.atNanos && it.atNanos <= repeated.atNanos &&
+                    it.exactNativeBadge && it.speciesId != null && owner != null && it.speciesId == owner.speciesId &&
+                    speciesKey(it.speciesName) == speciesKey(owner.speciesName) }
+                if (owner?.speciesId != null && exactAfter != null &&
+                    identities.filter { it.atNanos in owner.atNanos..repeated.atNanos }.all {
+                        speciesKey(it.speciesName) == speciesKey(owner.speciesName) &&
+                            (it.speciesId == null || it.speciesId == owner.speciesId)
+                    } && alive.any { it.atNanos in exactAfter.atNanos..repeated.atNanos } &&
+                    cries.none { it.speciesId == owner.speciesId && it.atNanos in low.atNanos..repeated.atNanos } &&
+                    empties.none { it.atNanos in low.atNanos..repeated.atNanos }) {
+                    contradicted += counts.subList(i, requireNotNull(returnIndex)).map { it.articleId }
+                    refuted = true
+                }
+            }
+            if (!refuted) baseline = low
+        }
+        return contradicted
+    }
+
     fun resolve(observations: List<TeamLossObservation>): List<TeamLossResolution> =
         resolve(observations, null)
 
-    internal fun resolve(observations: List<TeamLossObservation>, opening: ConfirmedOpeningLead?): List<TeamLossResolution> {
+    internal fun resolve(observations: List<TeamLossObservation>, opening: ConfirmedOpeningLead?,
+        contradictedCounts: Set<String> = contradictedCountIds(observations)): List<TeamLossResolution> {
         // Duplicate deliveries have one vote. An ID with contradictory contents has none.
         val sourceGroups = observations.groupBy { it.articleId }
         val invalidGroups = sourceGroups.filter { (id, copies) -> id.isBlank() || copies.distinct().size > 1 }
@@ -169,7 +228,7 @@ object TeamLossResolver {
         }
 
         val countGroups = clean.filterIsInstance<TeamLossObservation.Count>()
-            .filter { it.count in 0..3 }.groupBy { it.atNanos }
+            .filter { it.count in 0..3 && it.articleId !in contradictedCounts }.groupBy { it.atNanos }
         val conflictingCountTimes = countGroups.filterValues { group -> group.map { it.count }.distinct().size > 1 }.keys +
             invalid.filterIsInstance<TeamLossObservation.Count>().map { it.atNanos }
         val counts = countGroups.filterKeys { it !in conflictingCountTimes }.values.map { it.first() }

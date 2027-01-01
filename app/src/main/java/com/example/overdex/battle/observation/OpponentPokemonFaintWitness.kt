@@ -179,6 +179,7 @@ internal class TeamFaintTracker(
 
     private val deliveredOwners = mutableMapOf<String, Long>()
     private val countSlots = mutableMapOf<Int, String>()
+    private val deliveredCountSources = mutableMapOf<Int, String>()
     private val cries = linkedMapOf<String, RealityArticle>()
 
     val resolutions get() = history.resolutions
@@ -197,6 +198,16 @@ internal class TeamFaintTracker(
     }
 
     fun decisions(): List<TeamFaintDecision> {
+        // A corrected provisional count must not permanently occupy its
+        // future KO slot. Leave the original Article in the ledger; a later
+        // independently supported loss can now receive its own source clock.
+        val invalidated = deliveredCountSources.filterValues { it in history.contradictedCountIds }
+        for ((slot, id) in invalidated) {
+            val key = countSlots.remove(slot)
+            deliveredCountSources.remove(slot)
+            val at = history.source(id)?.monotonicTimeNanos
+            if (key != null && at != null && deliveredOwners[key] == at) deliveredOwners.remove(key)
+        }
         val reservedDecisions = reservations.resolutions.mapNotNull { faint ->
             if (!faint.committed) return@mapNotNull null
             val key = TeamLossResolver.speciesKey(faint.owner.speciesName)
@@ -228,6 +239,7 @@ internal class TeamFaintTracker(
                 }
                 if (!reserve(key, loss.sourceAtNanos)) return@mapNotNull null
                 countSlots[slot] = key
+                deliveredCountSources[slot] = loss.lossId
                 // An aggregate confirms losses over an interval. A cry near its
                 // final count cannot date or corroborate every earlier departure.
                 val cry = if (aggregate) null else cries.values.filter { evidence ->

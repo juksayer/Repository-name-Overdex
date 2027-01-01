@@ -240,12 +240,26 @@ internal object OpponentBattleResourceCounter {
         // real ball may touch one crop edge when calibration is tight.
         removeEdgeBackground(outline, width, height)
         val outlinePixels = IntArray(3)
-        for (y in 0 until height) for (x in 0 until width) {
-            if (outline[y * width + x]) outlinePixels[(x * 3 / width).coerceAtMost(2)]++
+        val outlineColumns = IntArray(3)
+        val minimumColumnPixels = maxOf(1, height / 12)
+        for (x in 0 until width) {
+            val slot = (x * 3 / width).coerceAtMost(2)
+            var columnPixels = 0
+            for (y in 0 until height) {
+                if (outline[y * width + x]) columnPixels++
+            }
+            outlinePixels[slot] += columnPixels
+            if (columnPixels >= minimumColumnPixels) outlineColumns[slot]++
         }
-        // Each of the three fixed slots retains an outline even when its ball
-        // darkens. Requiring the badge and slots rejects black masks and sky.
-        if (outlinePixels.any { it < maxOf(2, width * height / 400) }) return null
+        // A ball is a substantial silhouette in each of the three slots,
+        // not an arbitrary dark fragment. On the 8a a shifted 99–101px
+        // strip contained two whole balls and a 4–8-column fragment where
+        // the missing third slot should be. Two such crops still aren't
+        // a valid count. Use width relative to the crop and the other
+        // balls, retaining geometry tolerance and the visible-cap policy.
+        val minimumSlotColumns = maxOf(3, width / 10, (outlineColumns.maxOrNull()!! + 1) / 2)
+        if (outlinePixels.any { it < maxOf(2, width * height / 400) } ||
+            outlineColumns.any { it < minimumSlotColumns }) return null
         return count(width, height, { x, y -> if (covered(x, y, overlayBounds)) 0 else pixelAt(x, y) }, 3, ::isBrightPokeBallRed)
             .takeIf { it in 1..3 } // The last native ball stays lit through the result transition.
     }

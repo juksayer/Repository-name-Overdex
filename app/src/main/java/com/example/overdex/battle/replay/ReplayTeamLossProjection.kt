@@ -88,9 +88,13 @@ internal class ReplayTeamLossProjection(archive: MatchArchive, reviewedHandoffs:
         }
         if (side == "PLAYER") observations + PlayerBenchSurvivalEvidence.observations(sourceArticles) else observations
     }
+    private val contradictedCountsBySide = observationsBySide.mapValues { (_, rows) ->
+        TeamLossResolver.contradictedCountIds(rows)
+    }
     val faintLimits = observationsBySide.mapValues { (side, rows) ->
         com.example.overdex.battle.inference.TeamFaintLimits(side == "PLAYER").also { limits ->
-            limits.updateCounts(rows.filterIsInstance<TeamLossObservation.Count>())
+            val contradicted = contradictedCountsBySide.getValue(side)
+            limits.updateCounts(rows.filterIsInstance<TeamLossObservation.Count>().filterNot { it.articleId in contradicted })
             uniqueSources.values.mapNotNull { (it.payload as? ArchivedMatchEnded)?.result }
                 .mapNotNull { name -> com.example.overdex.model.BattleResult.entries.find { it.name == name } }
                 .forEach(limits::result)
@@ -101,7 +105,7 @@ internal class ReplayTeamLossProjection(archive: MatchArchive, reviewedHandoffs:
     }.keys
     private val baselineResolutions = observationsBySide.mapValues { (side, observations) ->
         val opening = if (side == "PLAYER") confirmedOpeningLead(observations) else null
-        TeamLossResolver.resolve(observations, opening)
+        TeamLossResolver.resolve(observations, opening, contradictedCountsBySide.getValue(side))
     }
     internal val playerCountResolutions: List<TeamLossResolution>
         get() = baselineResolutions.getValue("PLAYER")

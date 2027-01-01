@@ -3335,6 +3335,26 @@ faint. Two eligible source frames must still agree on the decrease. A living
 switch with an unchanged count and a hidden badge cannot submit a drop. The
 shield reader's cadence and faint attribution remain separate.
 
+**BALL-REVIEW-01 — missing slot and contradictory count (December 31, 2026).**
+The Pixel 8a 14:40 and 15:22 fixtures contain raw opponent count pairs from
+an x524–625 strip at 672px width; the correctly aligned x542–656 strip has
+three substantial silhouettes. The shifted strip has two whole balls and a
+fragment of a third. A missing/fragmentary slot is unavailable, not a spent
+ball. Apply this gate on both sides and in acquired and published readers.
+Keep original readings and capture times; a later greater number is a
+contradiction, never resurrection. For a one-count drop, two subsequently
+restored readings of the prior count plus the same uninterrupted exact native
+identity and independently measured positive HP can reject the provisional
+drop. A competing localized cry, charged empty bar, changed identity, lone
+larger reading or missing survival proof cannot authorize that correction.
+Existing independent departure and HP witnesses retain their own conclusions;
+the count resolver's retraction does not disprove an independently verified
+faint. Do not erase raw testimony; re-evaluate the affected count slot and
+rebuild the derived timeline. These are conservative first checks, not a claim
+that all witness disagreements are resolved; a future dedicated cross-witness
+review should enumerate independent HP, cry, departure burst, phase, identity
+and count evidence for each competing outcome. Physical acceptance pending.
+
 **HUD placement experiment (December 31, 2026).** Once a native opponent badge
 has supplied a verified bottom edge, keep the transparent HUD docked there for
 the same capture source and match, including charge-camera passages when the

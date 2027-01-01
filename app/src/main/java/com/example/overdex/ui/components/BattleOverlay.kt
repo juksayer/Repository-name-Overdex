@@ -105,16 +105,21 @@ internal object BattleHudOverlayGeometry {
      */
     internal fun upperRosterBox(displayWidth: Int, displayHeight: Int, dock: PanelBox,
                                 calibration: BattleCalibration, density: Float,
-                                statusBottom: Int): PanelBox? {
-        if (dock.badgeJointPx <= 0 || dock.height - dock.badgeJointPx > 100 * density) return null
-        val badge = calibration.opponentTeamInfoRegion
+                                statusBottom: Int, measuredBadge: com.example.overdex.model.AnchorRegion? = null): PanelBox? {
+        if (dock.badgeJointPx <= 0 || measuredBadge == null && dock.height - dock.badgeJointPx > 100 * density) return null
+        val badge = measuredBadge ?: calibration.opponentTeamInfoRegion
         val badgeTop = kotlin.math.floor(badge.y * displayHeight).toInt()
         val left = maxOf(dock.left, kotlin.math.ceil(badge.x * displayWidth).toInt()) + 2
+        // On the native badge the type icons sit in the rightmost portion just
+        // above the name. Reserve that strip even when saved type crops lag.
+        val usableFraction = if (measuredBadge != null) .67f else 1f
         var right = minOf(dock.left + dock.width,
-            kotlin.math.floor((badge.x + badge.width) * displayWidth).toInt()) - 2
+            kotlin.math.floor((badge.x + badge.width * usableFraction) * displayWidth).toInt()) - 2
+        val minimumWidth = 3 * (if (measuredBadge != null) 17 else 23) * density
+        val minimumHeight = (if (measuredBadge != null) 16 else 19) * density
         var bottom = badgeTop - 2
         val top = maxOf(statusBottom + 2, badgeTop - (34 * density).roundToInt(), 0)
-        val protected = protectedRegions(calibration) + with(calibration) {
+        val protected = protectedRegions(calibration.copy(opponentTeamInfoRegion = badge)) + with(calibration) {
             listOf(trainerActiveTypeRegion, opponentActiveTypeRegion, decisionTimerRegion,
                 pointerCoordinatesRegion, exitIconRegion, trainerHpRegion, opponentHpRegion,
                 chargedImpactHpRegion, countdownRegion, vsScreenRegion, chargeMoveExecutionRegion)
@@ -125,13 +130,13 @@ internal object BattleHudOverlayGeometry {
             val t = kotlin.math.floor(region.y * displayHeight).toInt() - 1
             val b = kotlin.math.ceil((region.y + region.height) * displayHeight).toInt() + 1
             if (l >= right || r <= left || t >= bottom || b <= top) continue
-            if (l > left && l - left >= 3 * 23 * density) right = minOf(right, l)
+            if (l > left && l - left >= minimumWidth) right = minOf(right, l)
             else if (t > top) bottom = minOf(bottom, t)
             else return null
         }
         val w = right - left
         val h = bottom - top
-        return if (w >= 3 * 23 * density && h >= 19 * density)
+        return if (w >= minimumWidth && h >= minimumHeight)
             PanelBox(left, top, w, h) else null
     }
 
