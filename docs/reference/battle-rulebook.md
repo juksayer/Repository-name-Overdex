@@ -3635,3 +3635,56 @@ columns to five orange with four uncertain, retained impact and departure),
 controls are the initial fixtures. The pending Current Work terminal brick
 is narrower than this contract; the entire matrix has not been validated
 as a whole.
+
+**HUD-ANNOUNCEMENT-01 — native text territory (trainer direction, January 1,
+2027).** If a live HUD dock intersects the announcement or QTE grade crop,
+retain the native badge seam but split the visible surface into a short, wide
+Fast Move crossbar and an independent right-aligned Charged Move stem. Reserve
+the calibrated announcement and grade band in full; the stem begins below it
+and must also clear the result crop, QTE glyph territory and inactive-player
+cards. A transparent window spanning that gap is not equivalent to no window:
+its rectangular OCR exclusion can remove native letters. Keep each actual
+window footprint separate. If there is insufficient safe space, report
+overflow instead of spreading text through protected territory. This is a
+presentation constraint, not battle testimony; HP occlusion and reader failure
+do not prove a loss. The original 13:19 Pixel 8a archive `b50519e7` has eight
+truncated move names and native full banners visible behind the old HUD. The
+new geometry tests use the recorded physical size and measured native badge;
+a new phone recording must verify actual text and touch clearance.
+
+**CHARGE-06c — clipped right edge with repeated native evidence (January 1,
+2027).** Resolve a partial printed move name only when the named active actor
+is independently side-located before the matching trusted Get Ready/Attack
+Incoming phase; the original banner supplies a source-linked typed Used cue;
+and two different native announcement crops and OCR geometries independently
+retain the same left prefix at the HUD mask edge. Compare that prefix with
+the exhaustive mechanical definitions of the match-pinned catalogue. A
+unique definition can support one inferred named spend on the original
+Used clock; preserve its derivation basis and raw evidence. A competing
+prefix, ambiguous side/name/form or legal move, foreign or unpinned pool,
+missing native phase/crop or reused image is not permission to guess. Do
+not resolve names by arbitrary edit distance or award a second spend for
+the same banner. Jan 1 live-inference fixtures recover four Brutal Swings in
+`b50519e7` and four uniquely supported charges in `93b0b3b1`; ambiguous Ear,
+Dr and Dra, a lone ending Ro, and opponent reads without the requisite
+phase stay unresolved. The fixtures re-run retained source rows; existing
+archives are unchanged, and automatic completed-archive re-review is not
+implemented by this brick.
+
+**HUD-ANNOUNCEMENT-02 — actual upper clearance, January 1, 2027.** The
+13:58 Pixel 8a recording shows the fallback roster and a narrow right-hand
+charge list, but 12 of 13 native charge announcements acquired names and
+all accepted ball counts followed 3→2→1. The device status-bar rectangle ends
+at 121px, and the captured native badge starts about 162–167px. The old 16dp
+sprite minimum fits the 104-row badge sample only at exactly 121px and fails
+at 122px; slightly higher badge positions also fail. Allow compact measured
+sprites down to 12dp, still entirely outside the actual status, badge and
+type territories. The measured crossbar reserves only the actual badge
+bottom clearance instead of the full decorative joint; the independent
+noninteractive stem may extend to the safe display edge, with smaller
+internal gutters and an overflow-safe two-column fast-move crossbar. Do not
+relax the announcement, QTE, result or inactive-card crop protections.
+The recorded native badge image, real 121px status height, shifted 101-row
+badge control, unsafe status/type controls, and existing HUD/badge tests
+pass offline; real overlay placement and legibility need a new physical
+recording. No witness confidence, timing or battle inference changes.

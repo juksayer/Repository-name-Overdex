@@ -384,12 +384,13 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     @Volatile private var visibleStatusBarHeightPx = 0
     @Volatile private var capturedOverlayRegion: AnchorRegion? = null
     @Volatile private var capturedUpperRosterRegion: AnchorRegion? = null
+    @Volatile private var capturedChargeStemRegion: AnchorRegion? = null
     @Volatile private var capturedDockCornerRegions: List<AnchorRegion> = emptyList()
     // A measured native badge anchors the live transparent HUD for this
     // attempt. HP recognition never decides whether the window stays open.
     @Volatile private var measureNativeHudDock = true
     private data class NativeDockPlacement(val source: HpCropLookback.Source, val box: BattleHudOverlayGeometry.PanelBox,
-                                           val badge: AnchorRegion)
+                                           val badge: AnchorRegion, val stem: BattleHudOverlayGeometry.PanelBox?)
     private val measuredNativeHudDock = androidx.compose.runtime.mutableStateOf<NativeDockPlacement?>(null)
     private val requiresNativeHudDock = androidx.compose.runtime.mutableStateOf(true)
     private val nativeHudDockEvidence = NativeHudDockEvidenceTracker()
@@ -401,6 +402,12 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
     private var upperRosterParams: WindowManager.LayoutParams? = null
     private val upperRoster = androidx.compose.runtime.mutableStateOf<BattleHudOverlayGeometry.PanelBox?>(null)
     private var upperRosterRejected = false
+    private var lastUpperRosterGeometryDiagnostic: String? = null
+    private var chargeStemView: FrameLayout? = null
+    private var chargeStemParams: WindowManager.LayoutParams? = null
+    private val chargeStem = androidx.compose.runtime.mutableStateOf<BattleHudOverlayGeometry.PanelBox?>(null)
+    private var chargeStemRejected = false
+    private var chargeStemOccupiedHeightPx = 0 // UI thread; reported by measured content
     // The renderer and native window share one physical canvas for this overlay.
     private var fieldBodyCanvasWidthPx = 1
     private var fieldWindowScreenOffsetY: Int? = null
@@ -748,8 +755,14 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     // feed before doing the optional crop copies.
                     val hpRows = if (hpLookback != null || switchBadge != null || opponentBalls != null)
                         HpRgbaRows(buffer, rowStride, pixelStride) else null
-                    val frameHudRegion = capturedOverlayRegion
-                    val frameAdditionalOverlayRegions = listOfNotNull(capturedUpperRosterRegion) + capturedDockCornerRegions
+                    // The tall, read-only stem is most relevant to the HP reader.
+                    // The top crossbar, roster and corners remain distinct footprints;
+                    // never mask the blank native text band by joining their rectangles.
+                    val frameStemRegion = capturedChargeStemRegion
+                    val frameCrossbarRegion = capturedOverlayRegion
+                    val frameHudRegion = frameStemRegion ?: frameCrossbarRegion
+                    val frameAdditionalOverlayRegions = listOfNotNull(capturedUpperRosterRegion,
+                        frameCrossbarRegion.takeIf { frameStemRegion != null }) + capturedDockCornerRegions
                     val statusBarBottom = capturedStatusBarBottom(visibleStatusBarHeightPx, height, imgHeight)
                     val hpSource = if (attempt != null)
                         HpCropLookback.Source(streamId, attempt, imgWidth, imgHeight, hpMatch.matchId, width, height)
@@ -1263,6 +1276,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                             maxBattlePanelHeightPx = battleHudBox.value.height,
                             badgeJointPx = battleHudBox.value.badgeJointPx,
                             rosterAboveBadge = upperRoster.value != null,
+                            chargeStemActive = chargeStem.value != null,
                             battleDockAvailable = !requiresNativeHudDock.value || currentMeasuredNativeDock() != null,
                             overlapsNativeBadge = battleHudBox.value.badgeJointPx == 0 && battleHudBox.value.top < badgeCalibration.opponentTeamInfoRegion.let {
                                 ((it.y + it.height) * bounds.height()).roundToInt()
@@ -1335,9 +1349,25 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                     if (currentMeasuredNativeDock() == null) return null
                     measuredNativeHudDock.value?.badge ?: return null
                 } else null
-                return BattleHudOverlayGeometry.upperRosterBox(display.width(), display.height(), battleHudBox.value,
-                    badgeCalibration, resources.displayMetrics.density,
-                    maxOf(visibleStatusBarHeightPx, overlayWindowScreenOffsetY(view, params)), measured)
+                val statusBottom = maxOf(visibleStatusBarHeightPx, overlayWindowScreenOffsetY(view, params))
+                val target = BattleHudOverlayGeometry.upperRosterBox(display.width(), display.height(), battleHudBox.value,
+                    badgeCalibration, resources.displayMetrics.density, statusBottom, measured)
+                val diagnostic = "statusBottom=$statusBottom measuredBadge=$measured dock=${battleHudBox.value} target=$target"
+                if (diagnostic != lastUpperRosterGeometryDiagnostic) {
+                    lastUpperRosterGeometryDiagnostic = diagnostic
+                    Log.i("BATTLE_HUD_UPPER_ROSTER", diagnostic)
+                }
+                return target
+            }
+            fun stemTarget(): BattleHudOverlayGeometry.PanelBox? {
+                if (view == null || !view.isShown || registrationMode || !overlayAnchoredToBattleHud ||
+                    !DroidballOverlayPresentation.battleBadgeSeen.value || fieldEditorOriginalPosition != null ||
+                    chargeStemRejected || !requiresNativeHudDock.value || currentMeasuredNativeDock() == null) return null
+                return measuredNativeHudDock.value?.stem
+            }
+            val targetStem = stemTarget()
+            if (targetStem != chargeStem.value) view?.post {
+                if (overlayView === view) syncChargeStem(stemTarget())
             }
             val topRoster = rosterTarget()
             if (topRoster != upperRoster.value) {
@@ -1412,6 +1442,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                 } else android.view.View.INVISIBLE
                 if (!showField) {
                     syncUpperRoster(null)
+                    syncChargeStem(null)
                     capturedOverlayRegion = null
                     capturedUpperRosterRegion = null
                     capturedDockCornerRegions = emptyList()
@@ -1564,6 +1595,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         _frames.resetReplayCache()
         if (open) {
             syncUpperRoster(null)
+            syncChargeStem(null)
             // Let Android screenshots include the editor. fieldEditorBlocksCapture
             // pauses our visual readers, so its text cannot become game evidence.
             if (fieldEditorOriginalPosition == null) fieldEditorOriginalPosition = params.x to params.y
@@ -1809,6 +1841,8 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
                         v.width != current.width || v.height != current.height) {
                         v.visibility = android.view.View.INVISIBLE
                         upperRosterRejected = true
+                        Log.w("BATTLE_HUD_UPPER_ROSTER", "Rejected native placement expected=$current " +
+                            "actual=${location[0]},${location[1]} ${v.width}x${v.height} offset=$screenOffsetY")
                         v.post { syncUpperRoster(null) }
                     }
                 }
@@ -1822,6 +1856,99 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             upperRosterRejected = true
             syncUpperRoster(null)
             Log.e("BATTLE_HUD_UPPER_ROSTER", "Unable to place independent roster strip", error)
+        }
+    }
+
+    /** A separate non-interactive window: the actual window boundary, capture
+     * mask, and native touch territory all agree. The announcement/QTE region
+     * is empty even when the charged-move list has many wrapped rows. */
+    private fun syncChargeStem(target: BattleHudOverlayGeometry.PanelBox?) {
+        if (target == null) {
+            val old = chargeStemView
+            capturedChargeStemRegion = null
+            chargeStemOccupiedHeightPx = 0
+            chargeStemView = null
+            chargeStemParams = null
+            chargeStem.value = null
+            if (old?.isAttachedToWindow == true) runCatching { windowManager.removeView(old) }
+            return
+        }
+        if (chargeStemRejected || chargeStem.value == target) return
+        val main = overlayView ?: return
+        val mainParams = overlayParams ?: return
+        val offset = overlayWindowScreenOffsetY(main, mainParams)
+        val params = chargeStemParams ?: WindowManager.LayoutParams(
+            target.width, target.height, mainParams.type,
+            droidballOverlayWindowFlags(false) or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            // Android permits touch through a single non-touchable overlay
+            // within its maximum obscuring-opacity bound.
+            alpha = 0.8f
+        }
+        params.width = target.width
+        params.height = target.height
+        params.x = target.left
+        params.y = target.top - offset
+        if (params.y < 0) return
+        try {
+            val existing = chargeStemView
+            if (existing?.isAttachedToWindow == true) {
+                chargeStem.value = target
+                windowManager.updateViewLayout(existing, params)
+                return
+            }
+            val content = ComposeView(this).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                setContent {
+                    com.example.overdex.ui.components.BattleHudChargeStem {
+                        chargeStemOccupiedHeightPx = it
+                    }
+                }
+            }
+            val window = FrameLayout(this).apply {
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                addView(content, android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
+                setViewTreeLifecycleOwner(this@DroidballService)
+                setViewTreeViewModelStoreOwner(this@DroidballService)
+                setViewTreeSavedStateRegistryOwner(this@DroidballService)
+                addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                    val current = chargeStem.value ?: return@addOnLayoutChangeListener
+                    val location = IntArray(2)
+                    v.getLocationOnScreen(location)
+                    if (location[0] != current.left || location[1] != current.top ||
+                        v.width != current.width || v.height != current.height) {
+                        v.visibility = android.view.View.INVISIBLE
+                        chargeStemRejected = true
+                        v.post { syncChargeStem(null) }
+                    }
+                }
+            }
+            window.viewTreeObserver.addOnPreDrawListener {
+                val current = chargeStem.value
+                val display = displayBounds()
+                val location = IntArray(2)
+                window.getLocationOnScreen(location)
+                // Do not treat unused transparent stem space as masked pixels.
+                val occupied = chargeStemOccupiedHeightPx.coerceIn(0, window.height)
+                capturedChargeStemRegion = if (current != null && window.isShown && occupied > 0 &&
+                    location[0] == current.left && location[1] == current.top) {
+                    AnchorRegion(location[0].toFloat() / display.width(), location[1].toFloat() / display.height(),
+                        window.width.toFloat() / display.width(), occupied.toFloat() / display.height())
+                } else null
+                true
+            }
+            chargeStemView = window
+            chargeStemParams = params
+            chargeStem.value = target
+            windowManager.addView(window, params)
+            Log.i("BATTLE_HUD_CHARGE_STEM", "Placed left=${target.left} top=${target.top} width=${target.width} height=${target.height}")
+        } catch (error: Exception) {
+            chargeStemRejected = true
+            syncChargeStem(null)
+            Log.e("BATTLE_HUD_CHARGE_STEM", "Unable to place independent charge stem", error)
         }
     }
 
@@ -1873,11 +2000,16 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
             evidence.badge.region(BattleRegionId.OPPONENT_POKE_BALLS, width, height),
             evidence.badge.region(BattleRegionId.OPPONENT_SHIELDS, width, height),
         )
-        val box = BattleHudOverlayGeometry.measuredDefaultDockBox(
+        val fullDock = BattleHudOverlayGeometry.measuredDefaultDockBox(
             bounds.width(), bounds.height(), (activeHudRegion.height * bounds.height()).roundToInt(),
             badge, resources) ?: return
+        val seven = com.example.overdex.ui.components.BattleHudSevenLayout.resolve(bounds.width(), bounds.height(), fullDock,
+            badgeCalibration, this.resources.displayMetrics.density, badge)
+        val box = seven.crossbar
         upperRosterRejected = false
-        measuredNativeHudDock.value = NativeDockPlacement(source, box, badge)
+        lastUpperRosterGeometryDiagnostic = null
+        chargeStemRejected = false
+        measuredNativeHudDock.value = NativeDockPlacement(source, box, badge, seven.stem)
         battleHudBox.value = box
         Log.i("DROIDBALL_NATIVE_HUD", "Docked match=${source.matchId} left=${box.left} top=${box.top} width=${box.width} height=${box.height}")
         val view = overlayView ?: return
@@ -1969,6 +2101,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
 
         overlayAnchoredToBattleHud = false
         syncUpperRoster(null)
+        syncChargeStem(null)
         draggedBattleHudLayout = null
         draggedBattleHudOffsetY = null
         if (wasAnchored) {
@@ -2174,6 +2307,7 @@ class DroidballService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedSt
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         
         syncUpperRoster(null)
+        syncChargeStem(null)
         try {
             overlayView?.let { 
                 if (it.isAttachedToWindow) {

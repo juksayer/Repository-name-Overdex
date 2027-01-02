@@ -163,7 +163,8 @@ class Match(
     private val fastMoveUseInference = FastMoveUseInference(onRebuild = rebuildCounter("fast_move"), faintHistoryCache = faintHistoryCache)
     private val chargedMoveAnnouncementInference = ChargedMoveAnnouncementInference(
         pokemonKnowledge, rebuildCounter("charge"), faintHistoryCache, ::battleHasStartedAt, ::selectedCardForNickname,
-        opponentReferenceAt = { name, at -> opponentForms.chargedMovesAt(name, at) })
+        opponentReferenceAt = { name, at -> opponentForms.chargedMovesAt(name, at) },
+        recordedGameMaster = recordedGameMaster)
     private val chargeMoveQteVibrationInference = ChargeMoveQteVibrationInference()
 
     /** Owned by this match and baselined by the session at the accepted start boundary. */
@@ -1241,10 +1242,13 @@ class Match(
     }
 
     private suspend fun appendChargedMoveAnnouncement(article: RealityArticle) {
+        if (isRawPlayerSpecies(article)) {
+            chargedMoveAnnouncementInference.observeNativePlayerIdentity(article)
+            return
+        }
         chargedMoveAnnouncementInference
-            .takeUnless { isRawPlayerSpecies(article) }
-            ?.acceptAll(playerIdentityInference.projectFaint(article), ::chargeRosterAt)
-            ?.forEach { derivation ->
+            .acceptAll(playerIdentityInference.projectFaint(article), ::chargeRosterAt)
+            .forEach { derivation ->
                 val derivedArticle = RealityArticle(
                     id = ArticleId(UUID.randomUUID().toString()),
                     perceivedAt = derivation.observedArticle.perceivedAt,

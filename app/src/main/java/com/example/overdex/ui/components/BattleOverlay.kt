@@ -98,47 +98,10 @@ internal object BattleHudOverlayGeometry {
             announcementRegion, qteProgressTextRegion)
     }
 
-    /**
-     * An independent roster window fits above the badge only where it cannot
-     * touch the native status, type, timer, name, count or pointer crops.
-     * Never represent the two windows by a rectangle spanning the native badge.
-     */
     internal fun upperRosterBox(displayWidth: Int, displayHeight: Int, dock: PanelBox,
                                 calibration: BattleCalibration, density: Float,
-                                statusBottom: Int, measuredBadge: com.example.overdex.model.AnchorRegion? = null): PanelBox? {
-        if (dock.badgeJointPx <= 0 || measuredBadge == null && dock.height - dock.badgeJointPx > 100 * density) return null
-        val badge = measuredBadge ?: calibration.opponentTeamInfoRegion
-        val badgeTop = kotlin.math.floor(badge.y * displayHeight).toInt()
-        val left = maxOf(dock.left, kotlin.math.ceil(badge.x * displayWidth).toInt()) + 2
-        // On the native badge the type icons sit in the rightmost portion just
-        // above the name. Reserve that strip even when saved type crops lag.
-        val usableFraction = if (measuredBadge != null) .67f else 1f
-        var right = minOf(dock.left + dock.width,
-            kotlin.math.floor((badge.x + badge.width * usableFraction) * displayWidth).toInt()) - 2
-        val minimumWidth = 3 * (if (measuredBadge != null) 17 else 23) * density
-        val minimumHeight = (if (measuredBadge != null) 16 else 19) * density
-        var bottom = badgeTop - 2
-        val top = maxOf(statusBottom + 2, badgeTop - (34 * density).roundToInt(), 0)
-        val protected = protectedRegions(calibration.copy(opponentTeamInfoRegion = badge)) + with(calibration) {
-            listOf(trainerActiveTypeRegion, opponentActiveTypeRegion, decisionTimerRegion,
-                pointerCoordinatesRegion, exitIconRegion, trainerHpRegion, opponentHpRegion,
-                chargedImpactHpRegion, countdownRegion, vsScreenRegion, chargeMoveExecutionRegion)
-        }
-        for (region in protected) {
-            val l = kotlin.math.floor(region.x * displayWidth).toInt() - 1
-            val r = kotlin.math.ceil((region.x + region.width) * displayWidth).toInt() + 1
-            val t = kotlin.math.floor(region.y * displayHeight).toInt() - 1
-            val b = kotlin.math.ceil((region.y + region.height) * displayHeight).toInt() + 1
-            if (l >= right || r <= left || t >= bottom || b <= top) continue
-            if (l > left && l - left >= minimumWidth) right = minOf(right, l)
-            else if (t > top) bottom = minOf(bottom, t)
-            else return null
-        }
-        val w = right - left
-        val h = bottom - top
-        return if (w >= minimumWidth && h >= minimumHeight)
-            PanelBox(left, top, w, h) else null
-    }
+                                statusBottom: Int, measuredBadge: com.example.overdex.model.AnchorRegion? = null): PanelBox? =
+        BattleHudUpperRosterGeometry.resolve(displayWidth, displayHeight, dock, calibration, density, statusBottom, measuredBadge)
 
     fun defaultPanelBox(displayWidth: Int, displayHeight: Int, height: Int,
                         calibration: BattleCalibration, density: Float): PanelBox {
@@ -480,6 +443,7 @@ fun BattleOverlay(
     onJourneyOffsetChanged: (bodyWidths: Float) -> Unit = {},
     recentRecordText: String? = null,
     battleDockAvailable: Boolean = true,
+    chargeStemActive: Boolean = false,
 ) {
     val requestedMode by DroidballOverlayPresentation.mode.collectAsState()
     val expanded by DroidballOverlayPresentation.expanded.collectAsState()
@@ -602,6 +566,7 @@ fun BattleOverlay(
                 overlapsNativeBadge,
                 badgeJointPx,
                 rosterAboveBadge,
+                chargeStemActive,
                 fieldMenuWidthPx,
                 fieldMenuHeightPx,
                 fieldBody.takeIf { journey.fieldOwnsBody },
@@ -624,6 +589,7 @@ private fun OverlayPanel(
     overlapsNativeBadge: Boolean,
     badgeJointPx: Int,
     rosterAboveBadge: Boolean,
+    chargeStemActive: Boolean,
     fieldMenuWidthPx: Int,
     fieldMenuHeightPx: Int,
     fieldBody: (@Composable () -> Unit)?,
@@ -672,6 +638,7 @@ private fun OverlayPanel(
             val moves = remember(opponentMoves) {
                 opponentMoves?.let { pool -> hudMoveRows(pool.fastMoves, pool.chargedMoves) }.orEmpty()
             }
+            val panelMoves = if (chargeStemActive) moves.filter { it.isFast } else moves
             val moveLabels = remember(moves) { BattleHudMoveLabels.forPool(moves.map { it.move.name }) }
             val status: @Composable () -> Unit = {
                 Column(Modifier.fillMaxWidth()) {
@@ -746,7 +713,7 @@ private fun OverlayPanel(
                         Box(Modifier.padding(end = 2.dp)) { status() }
                     }
                 } else {
-                    FitBattleHudMoves(moveModifier, moves, moveColumn, status)
+                    FitBattleHudMoves(moveModifier, panelMoves, moveColumn, status, fullWidthColumn = chargeStemActive, fastCrossbar = chargeStemActive)
                 }
             }
             // Once explicitly selected, keep the experiment reachable after
@@ -765,18 +732,30 @@ private fun FitBattleHudMoves(
     rows: List<HudMoveRow>,
     moves: @Composable (List<HudMoveRow>) -> Unit,
     status: @Composable () -> Unit,
+    fullWidthColumn: Boolean = false,
+    fastCrossbar: Boolean = false,
+    gutterDp: Dp = 4.dp,
+    onOccupiedHeight: ((Int) -> Unit)? = null,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val gutter = 4.dp.roundToPx()
+        val gutter = gutterDp.roundToPx()
         val start = gutter
         val bottom = 2.dp.roundToPx()
-        val (fastWidth, chargedWidth) = hudSplitColumnWidths(width - start - gutter)
+        val grid = fastCrossbar && rows.size > 2
+        val (fastWidth, chargedWidth) = if (grid) {
+            val usable = ((width - 3 * gutter) / 2).coerceAtLeast(1)
+            usable to usable
+        } else if (fullWidthColumn) {
+            val usable = (width - start - gutter).coerceAtLeast(1)
+            usable to usable
+        } else hudSplitColumnWidths(width - start - gutter)
         val items = rows.mapIndexed { i, row ->
             subcompose(i) { moves(listOf(row)) }.single().measure(Constraints.fixedWidth(if (row.isFast) fastWidth else chargedWidth))
         }
-        val placements = fitSplitHudMoves(rows, items.map { it.height }, height - bottom)
+        val placements = if (grid) fitHudMoves(rows, items.map { it.height }, height - bottom, twoColumns = true)
+            else fitSplitHudMoves(rows, items.map { it.height }, height - bottom)
         val contentHeight = placements.maxOfOrNull { it.top + items[it.index].height + bottom } ?: 0
         val unplaced = rows.size - placements.size
         // If a protected crop really prevents all rows from fitting, don't let a
@@ -795,14 +774,52 @@ private fun FitBattleHudMoves(
             }.single().measure(Constraints.fixedWidth(width)).takeIf { it.height <= height - statusTop }
         } else null
         val usedHeight = statusTop + (statusRow?.height ?: 0)
+        onOccupiedHeight?.invoke(usedHeight)
         layout(width, usedHeight.coerceAtLeast(constraints.minHeight)) {
             for ((index, column, top) in placements) {
-                items[index].placeRelative(start + if (column == 1) fastWidth + gutter else 0, top)
+                items[index].placeRelative(start + if ((!fullWidthColumn || grid) && column == 1) fastWidth + gutter else 0, top)
             }
             overflow?.placeRelative(0, contentHeight)
             statusRow?.placeRelative(0, statusTop)
         }
     }
+}
+
+/** Right-hand, independently attached charge column. No native announcement,
+ * QTE grade, or inactive-card pixels lie inside its WindowManager rectangle. */
+@Composable
+internal fun BattleHudChargeStem(onOccupiedHeight: (Int) -> Unit) {
+    val pool by DroidballOverlayPresentation.activeOpponentMovePossibilities.collectAsState()
+    val forecast by DroidballOverlayPresentation.opponentEnergyHud.collectAsState()
+    val estimate = forecast.active?.takeIf { it.speciesName.equals(pool?.speciesName, ignoreCase = true) }
+    val rows = remember(pool) { pool?.let { hudMoveRows(emptyList(), it.chargedMoves) }.orEmpty() }
+    val labels = remember(rows) { BattleHudMoveLabels.forPool(rows.map { it.move.name }) }
+    val context = LocalContext.current
+    val prefs = remember(context) { ODXFiAppearancePreferences(context.applicationContext) }
+    var appearance by remember(prefs) { mutableStateOf(prefs.read().hud) }
+    DisposableEffect(prefs) {
+        val unsubscribe = prefs.observeHud { appearance = it }
+        onDispose { unsubscribe() }
+    }
+    val readable = appearance.copy(fontSp = appearance.fontSp.coerceAtLeast(11))
+    val gain = pool?.fastMoves?.firstOrNull { it.name.equals(estimate?.assumedMoveName, true) }?.energy
+    FitBattleHudMoves(
+        Modifier.fillMaxWidth().testTag("battle-hud-charge-stem"), rows,
+        moves = { selected ->
+            Column(Modifier.fillMaxWidth()) {
+                selected.forEach { row ->
+                    MovePossibilityLine(listOf(row.move), labels, readable,
+                        energy = estimate?.energy, fastGain = gain, compactIcons = true,
+                        possibleTypes = row.possibleTypes)
+                }
+            }
+        },
+        status = {},
+        fullWidthColumn = true,
+        // Reclaim narrow side padding without reducing the readable font.
+        gutterDp = 1.dp,
+        onOccupiedHeight = onOccupiedHeight,
+    )
 }
 
 /** The compact, separately attached top strip shares the same roster state and taps. */
